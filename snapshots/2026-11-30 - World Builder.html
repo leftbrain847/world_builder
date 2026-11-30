@@ -1,0 +1,2019 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta name="sprint-public" content="yes">
+<meta charset="utf-8">
+<title>World Builder</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+/* VOICE occasion: a game, quiet and adult, 1920s
+   IDEA the city as a deco transit poster you can reach into; the side panel is the morning paper
+   PICTURE the live city map, every one of ~60 people moving on it
+   COLOUR jade ground, brass rules, paper panels, one coral accent for the hand
+   TYPE Futura/Avenir Next (system) display + system-ui text
+   LAYOUT laptop: map left, paper right; phone: bar, map, tabs sheet */
+:root{color-scheme:light dark;--jade:#0e3a34;--jade2:#16524a;--brass:#d9b45b;--coral:#e4573d;--bg:light-dark(#f4efe3,#101c1a);--ink:light-dark(#1d1b17,#eee6d2);--soft:light-dark(#6c665a,#a59d8a);--line:light-dark(#d9d0bb,#2b3a36);--card:light-dark(#fbf8f0,#162623)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;background:var(--jade);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
+.disp{font-family:"Futura","Avenir Next","Century Gothic","Trebuchet MS",system-ui,sans-serif}
+#app{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%}
+header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));background:var(--jade);color:#f4efe3;border-bottom:2px solid var(--brass)}
+header h1{font-size:19px;margin:0;letter-spacing:.04em;font-weight:700;color:var(--brass)}
+#clock{font-variant-numeric:tabular-nums;font-size:14px;opacity:.95;white-space:nowrap}
+.speeds{margin-left:auto;display:flex;gap:4px}
+.speeds button{min-width:44px;height:36px;border-radius:6px;border:1px solid #3d6d64;background:transparent;color:#f4efe3;font:600 14px system-ui;cursor:pointer}
+.speeds button.on{background:var(--brass);color:#1d1b17;border-color:var(--brass)}
+main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
+#mapwrap{position:relative;min-height:0;background:var(--jade)}
+#map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer}
+#hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);pointer-events:none;background:#0e3a34e8;color:#f4efe3;border:1px solid var(--brass);border-radius:6px;padding:6px 10px;font-size:13px}
+#toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:min(92%,520px);background:#1d1b17ee;color:#f4efe3;border:1px solid var(--brass);border-radius:8px;padding:10px 14px;font-size:14px;line-height:1.35;pointer-events:none;transition:opacity .3s;opacity:0}
+#toast.on{opacity:1}
+@media(max-width:820px){#toast{font-size:13px;padding:8px 12px}}
+aside{display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg);border-left:2px solid var(--brass);min-height:0}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line)}
+nav button{height:46px;border:0;background:none;color:var(--soft);font:600 14px system-ui;cursor:pointer;border-bottom:3px solid transparent}
+nav button.on{color:var(--ink);border-bottom-color:var(--coral)}
+.pane{overflow-y:auto;padding:14px 16px 28px;min-height:0}
+.mast{text-align:center;border-bottom:3px double var(--ink);padding-bottom:6px;margin-bottom:10px}
+.mast b{display:block;font-size:26px;letter-spacing:.02em;line-height:1.1}
+.mast span{font-size:13px;color:var(--soft)}
+.story{padding:9px 0;border-bottom:1px solid var(--line)}
+.story time{display:block;font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.story p{margin:2px 0 0}
+.story.big p{font-weight:650;font-size:16px}
+.story.hand{border-left:3px solid var(--coral);padding-left:9px}
+a.who{color:inherit;text-decoration:underline;text-decoration-color:var(--brass);text-underline-offset:2px;cursor:pointer}
+.row{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line);cursor:pointer}
+.row:hover{background:var(--card)}
+.dot{width:14px;height:14px;border-radius:50%;border:2px solid #1d1b17}
+.row small,.muted{color:var(--soft);font-size:13px}
+.rung{font-size:13px;white-space:nowrap;color:var(--soft)}
+.rung i{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--line);margin-left:2px}
+.rung i.f{background:var(--brass)}
+.tools{display:flex;gap:6px;flex-wrap:wrap;margin:8px 0 12px}
+.tools input,.tools select{font:16px system-ui;height:40px;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.tools input{flex:1 1 140px}
+.btn{height:40px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 14px system-ui;cursor:pointer}
+.btn:active{transform:translateY(1px)}
+.btn.hand{border-color:var(--coral);color:var(--coral)}
+.btn.on{background:var(--brass);color:#1d1b17;border-color:var(--brass)}
+h2{font-size:24px;line-height:1.1;margin:2px 0 2px}
+h3{font-size:14px;margin:16px 0 6px;color:var(--soft);font-weight:650}
+.bars{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:4px 10px;align-items:center;font-size:13px}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}
+.bar>b{display:block;height:100%;background:var(--jade2)}
+.bar.need>b{background:var(--coral)}
+.ladder{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;font-size:12.5px;text-align:center}
+.ladder div{padding:6px 2px;border-radius:5px;background:var(--card);border:1px solid var(--line);color:var(--soft)}
+.ladder div.f{background:var(--jade2);color:#f4efe3;border-color:var(--jade2)}
+.ladder div.now{outline:2px solid var(--brass)}
+ul.plain{list-style:none;margin:0;padding:0}
+ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.nudge{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 0;border-bottom:1px solid var(--line)}
+.nudge.off{opacity:.45;text-decoration:line-through}
+.empty{color:var(--soft);padding:18px 0}
+#intro{position:fixed;inset:0;display:grid;place-items:center;background:#0e3a34e6;z-index:5;padding:16px}
+#intro .card{max-width:460px;background:var(--bg);color:var(--ink);border:2px solid var(--brass);border-radius:10px;padding:22px 22px 18px;box-shadow:0 0 0 6px var(--jade),0 0 0 7px var(--brass)}
+#intro h2{font-size:34px;margin:0 0 8px}
+#intro p{margin:0 0 10px}
+@media(max-width:820px){
+  main{grid-template-columns:1fr;grid-template-rows:minmax(0,56fr) minmax(0,44fr)}
+  aside{border-left:0;border-top:2px solid var(--brass)}
+  header h1{font-size:16px}
+  header{gap:8px}
+  #clock{font-size:13px}
+  .speeds button{min-width:40px}
+}
+@media(max-width:520px){header h1{display:none}.speeds button{min-width:38px;height:34px}}
+@media(prefers-reduced-motion:reduce){#toast{transition:none}}
+body{margin:0}
+</style>
+<div id="app">
+  <header>
+    <h1 class="disp">WORLD BUILDER</h1>
+    <span id="clock">Mon, Mar 3, 1924 · 6:00 am</span>
+    <div class="speeds" role="group" aria-label="Speed">
+      <button data-s="0" aria-label="Pause">❚❚</button>
+      <button data-s="1" class="on">1×</button>
+      <button data-s="4">4×</button>
+      <button data-s="16">16×</button>
+    </div>
+  </header>
+  <main>
+    <div id="mapwrap">
+      <canvas id="map" aria-label="City map"></canvas>
+      <div id="hint">Tap anyone to look inside. Hold and drag a person to drop them somewhere new.</div>
+      <div id="toast" role="status"></div>
+    </div>
+    <aside>
+      <nav>
+        <button data-tab="paper" class="on">Paper</button>
+        <button data-tab="people">People</button>
+        <button data-tab="look">Look</button>
+        <button data-tab="hand">Hand</button>
+      </nav>
+      <div class="pane" id="pane"></div>
+    </aside>
+  </main>
+</div>
+<div id="intro" hidden>
+  <div class="card">
+    <h2 class="disp">Boomtown, 1924</h2>
+    <p>A river city on the make. About sixty people live here, work here, lie to each other and fall in love. None of them is the hero until you pick one.</p>
+    <p>Tap anyone to see what they want, who they trust and what they remember. Hold and drag a person to drop them somewhere they shouldn't be, then watch what happens. They won't know it was you. They'll make up their own reasons.</p>
+    <p class="muted">Every touch is kept in the Hand tab. Take one back and the city replays without it.</p>
+    <div class="tools"><button class="btn on" id="go">Open the city</button></div>
+  </div>
+</div>
+
+<script>
+(() => {
+  // engine/mold.js
+  var TICKS_PER_DAY = 144;
+  function makeRng(seed) {
+    let s = (hashString(String(seed)) || 1) >>> 0;
+    return { s };
+  }
+  function rand(state) {
+    let t = state.rng.s = state.rng.s + 1831565813 >>> 0;
+    t = Math.imul(t ^ t >>> 15, t | 1);
+    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  }
+  var chance = (st, p) => rand(st) < p;
+  var pick = (st, arr) => arr[Math.floor(rand(st) * arr.length)];
+  function pickWeighted(st, items, weightOf) {
+    let total = 0;
+    for (const it of items) total += Math.max(0, weightOf(it));
+    if (total <= 0) return null;
+    let r = rand(st) * total;
+    for (const it of items) {
+      r -= Math.max(0, weightOf(it));
+      if (r <= 0) return it;
+    }
+    return items[items.length - 1];
+  }
+  function hashString(str) {
+    let h = 2166136261 >>> 0;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619) >>> 0;
+    }
+    return h >>> 0;
+  }
+  var clamp = (v, lo = 0, hi = 1) => v < lo ? lo : v > hi ? hi : v;
+  var hourOf = (tick) => Math.floor(tick % TICKS_PER_DAY / 6);
+  var dayOf = (tick) => Math.floor(tick / TICKS_PER_DAY);
+  var DEFAULT_TUNING = {
+    walkTilesPerTick: 5,
+    encounterChance: 0.035,
+    // per being per tick while at a place with others
+    gossipChance: 0.5,
+    hungerPerTick: 1 / 60,
+    restPerTick: 1 / 110,
+    socialPerTick: 1 / 80,
+    memoryCap: 40,
+    traitDrift: 0.04,
+    // how far one formative memory can move a trait (rung 2+)
+    ladder: { remember: 6, reflect: 16, noticeOddities: 2, resistOddities: 5 },
+    director: {
+      newPlayerTicks: 2 * TICKS_PER_DAY,
+      // guaranteed drama window for a fresh world
+      newPlayerBeats: [14, 50, 100, 170, 240],
+      quietTicksBeforeDrama: 70,
+      tensionDecay: 0.97
+    },
+    electionEveryDays: 5,
+    firstElectionDay: 3,
+    movementMinMembers: 4
+  };
+  function createWorld(lens, seed, tuning = {}) {
+    const st = {
+      v: 1,
+      lens: lens.id,
+      seed: String(seed),
+      tick: (lens.startHour ?? 0) * 6,
+      rng: makeRng(seed),
+      tuning: deepMerge(structuredClone(DEFAULT_TUNING), tuning),
+      land: null,
+      places: [],
+      things: [],
+      beings: [],
+      bonds: {},
+      events: [],
+      nextId: 1,
+      director: { tension: 0, lastDrama: 0, beatsDone: 0, log: [], start: (lens.startHour ?? 0) * 6 },
+      roles: {},
+      // emergent: who holds what, e.g. roles.mayor
+      movements: [],
+      meta: { ripples: 0, appliedNudges: [] }
+    };
+    lens.build(st, api);
+    return st;
+  }
+  var bondKey = (a, b) => a < b ? `${a}|${b}` : `${b}|${a}`;
+  function bond(st, a, b) {
+    const k = bondKey(a, b);
+    let bd = st.bonds[k];
+    if (!bd) bd = st.bonds[k] = { trust: 0, grudge: 0, met: 0, kin: 0, romance: 0 };
+    return bd;
+  }
+  var peekBond = (st, a, b) => st.bonds[bondKey(a, b)];
+  function bondsOf(st, id) {
+    const out = [];
+    for (const k in st.bonds) {
+      const [a, b] = k.split("|").map(Number);
+      if (a === id || b === id) out.push({ other: a === id ? b : a, ...st.bonds[k] });
+    }
+    return out;
+  }
+  function addBeing(st, spec) {
+    const b = {
+      id: st.nextId++,
+      name: spec.name,
+      age: spec.age ?? 30,
+      job: spec.job ?? null,
+      work: spec.work ?? null,
+      home: spec.home,
+      traits: { ...spec.traits },
+      born: { ...spec.traits },
+      needs: { hunger: rand(st) * 0.5, rest: rand(st) * 0.4, social: rand(st) * 0.5 },
+      cash: spec.cash ?? 10,
+      owes: {},
+      // id -> amount
+      x: spec.x,
+      y: spec.y,
+      at: spec.at ?? spec.home,
+      goal: spec.at ?? spec.home,
+      lockUntil: 0,
+      jailedUntil: 0,
+      memories: [],
+      notable: 0,
+      formative: 0,
+      oddities: 0,
+      awareness: 0,
+      beliefs: {},
+      // key -> {claim, strength, since, source}
+      avoid: {},
+      // placeId -> weight
+      likes: {},
+      // placeId -> weight
+      movement: null,
+      gone: false,
+      tags: spec.tags ?? [],
+      drama: 0
+      // how much story has happened to them (for surfacing nobodies)
+    };
+    const home = placeById(st, b.home);
+    if (home) {
+      b.x = home.x + home.w / 2;
+      b.y = home.y + home.h / 2;
+    }
+    st.beings.push(b);
+    return b;
+  }
+  var beingById = (st, id) => st.beings.find((b) => b.id === id);
+  var placeById = (st, id) => st.places.find((p) => p.id === id);
+  var present = (st, placeId) => st.beings.filter((b) => !b.gone && b.at === placeId && b.goal === placeId);
+  function remember(st, b, m) {
+    const mem = { t: st.tick, ...m };
+    b.memories.push(mem);
+    if (Math.abs(m.valence ?? 0) >= 0.5) b.notable++;
+    b.drama += Math.abs(m.valence ?? 0) * (m.weight ?? 1);
+    if (b.memories.length > st.tuning.memoryCap) {
+      let idx = 0, low = Infinity;
+      for (let i = 0; i < b.memories.length - 5; i++) {
+        const v = Math.abs(b.memories[i].valence ?? 0);
+        if (v < low) {
+          low = v;
+          idx = i;
+        }
+      }
+      b.memories.splice(idx, 1);
+    }
+    if (b.awareness >= 1 && m.where != null && m.valence != null) {
+      if (m.valence <= -0.5) b.avoid[m.where] = (b.avoid[m.where] ?? 0) + -m.valence;
+      if (m.valence >= 0.5) b.likes[m.where] = (b.likes[m.where] ?? 0) + m.valence * 0.6;
+    }
+    if (b.awareness >= 2 && m.shapes) {
+      for (const [trait, dir] of Object.entries(m.shapes)) {
+        b.traits[trait] = clamp(b.traits[trait] + dir * st.tuning.traitDrift);
+      }
+      b.formative++;
+    }
+  }
+  function believe(st, b, key, claim, strength, source) {
+    const cur = b.beliefs[key];
+    if (!cur || cur.claim === claim) {
+      b.beliefs[key] = { claim, strength: clamp((cur?.strength ?? 0) + strength), since: cur?.since ?? st.tick, source };
+    } else if (strength > cur.strength) {
+      b.beliefs[key] = { claim, strength: clamp(strength - cur.strength * 0.5), since: st.tick, source };
+    } else {
+      cur.strength = clamp(cur.strength - strength * 0.3);
+    }
+  }
+  function logEvent(st, e) {
+    const ev = { id: st.events.length + 1, t: st.tick, weight: 1, who: [], ...e };
+    st.events.push(ev);
+    st.director.tension += ev.weight;
+    if (st.events.length > 4e3) st.events.splice(0, 1e3);
+    return ev;
+  }
+  function addThing(st, spec) {
+    const t = { id: st.nextId++, kind: spec.kind, props: spec.props ?? [], value: spec.value ?? 0, place: spec.place ?? null, holder: spec.holder ?? null };
+    st.things.push(t);
+    return t;
+  }
+  function step(st, lens) {
+    const T = st.tuning;
+    const hour = hourOf(st.tick);
+    if (st.land) landStep(st, lens);
+    for (const b of st.beings) {
+      if (b.gone) continue;
+      b.needs.hunger = clamp(b.needs.hunger + T.hungerPerTick);
+      b.needs.rest = clamp(b.needs.rest + (hour >= 22 || hour < 6 ? T.restPerTick * 1.5 : T.restPerTick));
+      b.needs.social = clamp(b.needs.social + T.socialPerTick);
+      if (st.tick >= b.lockUntil && st.tick >= b.jailedUntil) {
+        if (b.at === b.goal || st.tick % 3 === b.id % 3) chooseGoal(st, lens, b, hour);
+      }
+      move(st, b);
+      if (b.at === b.goal) satisfy(st, lens, b);
+    }
+    const byPlace = /* @__PURE__ */ new Map();
+    for (const b of st.beings) {
+      if (b.gone || b.at !== b.goal || b.at == null) continue;
+      if (!byPlace.has(b.at)) byPlace.set(b.at, []);
+      byPlace.get(b.at).push(b);
+    }
+    for (const [placeId, group] of byPlace) {
+      if (group.length < 2) continue;
+      const place = placeById(st, placeId);
+      const asleep = (hour >= 23 || hour < 6) && place.props?.includes("home");
+      for (const a of group) {
+        if (!chance(st, T.encounterChance * (place.social ?? 1) * (asleep ? 0.1 : 1))) continue;
+        const others = group.filter((o) => o !== a);
+        const b = pickWeighted(st, others, (o) => 1 + (peekBond(st, a.id, o.id)?.trust ?? 0) * 2 + (peekBond(st, a.id, o.id)?.grudge ?? 0));
+        if (b) encounter(st, lens, a, b, place);
+      }
+    }
+    lens.tick?.(st, api);
+    if (st.tick % TICKS_PER_DAY === TICKS_PER_DAY - 1) endOfDay(st, lens);
+    director(st, lens);
+    st.tick++;
+  }
+  function landStep(st, lens) {
+    const L = st.land;
+    if (L.surge > 0) {
+      L.level = Math.min(L.level + 0.02, L.baseLevel + L.surge);
+      if (L.level >= L.baseLevel + L.surge - 1e-6) L.surge = 0;
+    } else if (L.level > L.baseLevel) {
+      L.level = Math.max(L.baseLevel, L.level - 4e-3);
+    }
+    const newly = [];
+    for (const p of st.places) {
+      const h = L.height[Math.floor(p.y + p.h / 2) * L.w + Math.floor(p.x + p.w / 2)] ?? 1;
+      const wasFlooded = p.flooded;
+      p.flooded = h < L.level;
+      if (p.flooded && !wasFlooded) {
+        newly.push(p);
+        for (const b of present(st, p.id)) {
+          b.goal = b.home === p.id ? lens.refugeFor?.(st, b) ?? b.home : b.home;
+          remember(st, b, { kind: "flood", text: `Waded out of the ${p.name} as the river came in`, valence: -0.7, where: p.id, shapes: { nerve: 1 } });
+        }
+      }
+    }
+    if (newly.length) logEvent(st, { type: "flood", where: newly[0].id, places: newly.map((p) => p.id), weight: 2 + newly.length, text: lens.text.flooded(newly) });
+    for (const p of st.places) if (p.burning > 0) {
+      p.burning--;
+      if (p.burning === 0) logEvent(st, { type: "rebuilt", where: p.id, weight: 1, text: lens.text.reopened(p) });
+    }
+  }
+  var placeOpen = (p) => !p.flooded && !(p.burning > 0) && !p.closed;
+  function chooseGoal(st, lens, b, hour) {
+    const T = st.tuning;
+    let goal = null;
+    if (b.jailedUntil > st.tick) return;
+    const work = placeById(st, b.work);
+    const shift = lens.shiftFor(b);
+    const onShift = work && shift && hour >= shift[0] && hour < shift[1] && placeOpen(work);
+    if (b.needs.rest > 0.85 || hour >= 23 || hour < 6) goal = b.home;
+    else if (onShift && b.needs.hunger < 0.9) goal = b.work;
+    else if (b.needs.hunger > 0.6) {
+      const food = st.places.filter((p) => p.props?.includes("food") && placeOpen(p));
+      goal = pickWeighted(st, food, (p) => scorePlace(st, b, p) / (1 + dist(b, p) / 20))?.id ?? b.home;
+    } else {
+      const opts = st.places.filter((p) => placeOpen(p) && (p.props?.includes("leisure") || p.id === b.home || b.movement && p.id === movementHall(st, b)));
+      goal = pickWeighted(st, opts, (p) => scorePlace(st, b, p) * lens.affinity(b, p, hour) / (1 + dist(b, p) / 25))?.id ?? b.home;
+    }
+    if (goal != null && goal !== b.goal) b.goal = goal;
+  }
+  function movementHall(st, b) {
+    return st.movements.find((m) => m.id === b.movement)?.hall;
+  }
+  function scorePlace(st, b, p) {
+    let s = 1;
+    if (b.awareness >= 1) {
+      s += (b.likes[p.id] ?? 0) - (b.avoid[p.id] ?? 0) * 1.5;
+      for (const o of st.beings) {
+        if (o.gone || o.at !== p.id || o === b) continue;
+        const bd = peekBond(st, b.id, o.id);
+        if (bd) s += bd.trust * 0.5 + bd.romance - bd.grudge * (1 - b.traits.nerve) * 0.6;
+      }
+    }
+    return Math.max(0.05, s);
+  }
+  var dist = (b, p) => Math.hypot(b.x - (p.x + p.w / 2), b.y - (p.y + p.h / 2));
+  function move(st, b) {
+    const p = placeById(st, b.goal);
+    if (!p) return;
+    const tx = p.x + p.w / 2 + b.id * 37 % 7 / 7 * (p.w - 1) - (p.w - 1) / 2;
+    const ty = p.y + p.h / 2 + b.id * 53 % 5 / 5 * (p.h - 1) - (p.h - 1) / 2;
+    const dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy);
+    const sp = st.tuning.walkTilesPerTick;
+    if (d <= sp) {
+      b.x = tx;
+      b.y = ty;
+      if (b.at !== b.goal) arrive(st, b, p);
+    } else {
+      b.x += dx / d * sp;
+      b.y += dy / d * sp;
+      b.at = null;
+    }
+  }
+  function arrive(st, b, p) {
+    b.at = p.id;
+  }
+  function satisfy(st, lens, b) {
+    const p = placeById(st, b.at);
+    if (!p) return;
+    if (p.id === b.home) b.needs.rest = clamp(b.needs.rest - 0.03);
+    if (p.props?.includes("food") && b.needs.hunger > 0.3 && b.cash >= 1) {
+      b.needs.hunger = 0;
+      b.cash -= 1;
+      p.till = (p.till ?? 0) + 1;
+    } else if (p.id === b.home && b.needs.hunger > 0.7) {
+      b.needs.hunger = clamp(b.needs.hunger - 0.5);
+    }
+    const others = present(st, p.id).length - 1;
+    if (others > 0) b.needs.social = clamp(b.needs.social - 0.02 * Math.min(others, 4));
+    if (p.props?.includes("leisure") && b.cash > 2 && chance(st, 0.05)) {
+      b.cash -= 1;
+      p.till = (p.till ?? 0) + 1;
+    }
+  }
+  function encounter(st, lens, a, b, place) {
+    const bd = bond(st, a.id, b.id);
+    const first = bd.met === 0;
+    bd.met++;
+    const ta = a.traits, tb = b.traits;
+    const opinionOfB = a.beliefs[`about:${b.id}`];
+    const sour = (opinionOfB?.claim === "crook" ? opinionOfB.strength : 0) + bd.grudge;
+    const options = [
+      ["chat", 2 + ta.warmth * 2 + bd.trust - sour],
+      ["gossip", 1 + ta.curiosity * 1.5 + (Object.keys(a.beliefs).length ? 1 : 0)],
+      ["argue", 0.12 + (1 - ta.warmth) * 0.5 + sour * 1.2 + (a.needs.rest > 0.8 ? 0.3 : 0)],
+      ["loan", a.cash > 15 && b.cash < 5 ? 0.6 + ta.warmth + ta.ambition * 0.5 : 0],
+      ["tip", ta.ambition > 0.5 ? 0.4 + bd.trust : 0],
+      ["swindle", ta.honesty < 0.3 && b.cash > 3 ? 0.1 + (1 - ta.honesty) * 0.5 + ta.ambition * 0.3 : 0],
+      ["court", !first && ta.warmth > 0.45 && tb.warmth > 0.45 && a.age > 18 && b.age > 18 && Math.abs(a.age - b.age) < 15 && !hasPartner(st, a, b) && !hasPartner(st, b, a) ? 0.3 + bd.trust : 0],
+      ["fight", bd.grudge > 0.8 && ta.nerve > 0.55 ? bd.grudge * ta.nerve * 1.5 : 0],
+      ["recruit", a.movement && !b.movement ? 0.8 + ta.ambition : 0],
+      ["collect", a.owes && b.owes[a.id] > 0 ? 1.5 : 0]
+    ];
+    const kind = pickWeighted(st, options, (o) => o[1])?.[0] ?? "chat";
+    const ctx = { a, b, place, first, bd };
+    const T = lens.text;
+    switch (kind) {
+      case "chat": {
+        const warmth = (ta.warmth + tb.warmth) / 2;
+        bd.trust = clamp(bd.trust + 0.05 + warmth * 0.08, -1, 1);
+        if (first) logEvent(st, { type: "meet", who: [a.id, b.id], where: place.id, weight: 0.3, text: T.meet(ctx) });
+        if (bd.trust > 0.6 && !bd.friends) {
+          bd.friends = true;
+          logEvent(st, { type: "friends", who: [a.id, b.id], where: place.id, weight: 1.5, text: T.friends(ctx) });
+          remember(st, a, { kind: "friend", who: b.id, where: place.id, valence: 0.6, text: `Became friends with ${b.name}`, shapes: { warmth: 1 } });
+          remember(st, b, { kind: "friend", who: a.id, where: place.id, valence: 0.6, text: `Became friends with ${a.name}`, shapes: { warmth: 1 } });
+        }
+        break;
+      }
+      case "gossip": {
+        const keys = Object.keys(a.beliefs).filter((k) => a.beliefs[k].strength > 0.25 && k !== `about:${b.id}`);
+        if (!keys.length) {
+          bd.trust = clamp(bd.trust + 0.03, -1, 1);
+          break;
+        }
+        const key = pickWeighted(st, keys, (k) => a.beliefs[k].strength);
+        const bel = a.beliefs[key];
+        const credulity = 0.25 + (1 - tb.curiosity) * 0.25 + Math.max(0, bd.trust) * 0.4;
+        if (chance(st, st.tuning.gossipChance)) {
+          believe(st, b, key, bel.claim, bel.strength * credulity, a.id);
+          bd.trust = clamp(bd.trust + 0.03, -1, 1);
+          if (key.startsWith("sky")) {
+            b.oddities += 0.34;
+          }
+          const w = key.startsWith("sky") ? 1.2 : 0.6;
+          logEvent(st, { type: "gossip", who: [a.id, b.id], where: place.id, weight: w, key, claim: bel.claim, text: T.gossip(ctx, key, bel.claim, st) });
+        }
+        break;
+      }
+      case "argue": {
+        bd.trust = clamp(bd.trust - 0.15, -1, 1);
+        bd.grudge = clamp(bd.grudge + 0.25 + (1 - tb.warmth) * 0.15, 0, 2);
+        const ev = logEvent(st, { type: "argue", who: [a.id, b.id], where: place.id, weight: bd.grudge > 1 ? 2.2 : 1, text: T.argue(ctx) });
+        remember(st, a, { kind: "argue", who: b.id, where: place.id, valence: bd.grudge > 1 ? -0.6 : -0.3, text: `Words with ${b.name} at the ${place.name}`, weight: ev.weight });
+        remember(st, b, { kind: "argue", who: a.id, where: place.id, valence: bd.grudge > 1 ? -0.6 : -0.3, text: `${a.name} picked a fight at the ${place.name}`, weight: ev.weight });
+        if (bd.grudge > 1 && !bd.feud) {
+          bd.feud = true;
+          logEvent(st, { type: "feud", who: [a.id, b.id], where: place.id, weight: 3, text: T.feud(ctx) });
+          a.beliefs[`about:${b.id}`] = { claim: "enemy", strength: 0.8, since: st.tick };
+          b.beliefs[`about:${a.id}`] = { claim: "enemy", strength: 0.8, since: st.tick };
+        }
+        break;
+      }
+      case "loan": {
+        const amt = Math.min(Math.floor(a.cash * 0.4), 10 + Math.floor(rand(st) * 15));
+        a.cash -= amt;
+        b.cash += amt;
+        b.owes[a.id] = (b.owes[a.id] ?? 0) + amt;
+        bd.trust = clamp(bd.trust + 0.15, -1, 1);
+        logEvent(st, { type: "loan", who: [a.id, b.id], where: place.id, weight: 1.2, amt, text: T.loan(ctx, amt) });
+        remember(st, b, { kind: "debt", who: a.id, where: place.id, valence: 0.4, text: `Borrowed $${amt} from ${a.name}` });
+        break;
+      }
+      case "collect": {
+        const due = b.owes[a.id];
+        if (b.cash >= due) {
+          b.cash -= due;
+          a.cash += due;
+          delete b.owes[a.id];
+          bd.trust = clamp(bd.trust + 0.1, -1, 1);
+          logEvent(st, { type: "repaid", who: [b.id, a.id], where: place.id, weight: 0.8, text: T.repaid(ctx, due) });
+        } else {
+          bd.grudge = clamp(bd.grudge + 0.3, 0, 2);
+          bd.trust = clamp(bd.trust - 0.2, -1, 1);
+          logEvent(st, { type: "default", who: [a.id, b.id], where: place.id, weight: 1.8, text: T.defaulted(ctx, due) });
+          remember(st, a, { kind: "stiffed", who: b.id, where: place.id, valence: -0.6, text: `${b.name} couldn't pay back $${due}`, shapes: { warmth: -1 } });
+          remember(st, b, { kind: "shame", who: a.id, where: place.id, valence: -0.5, text: `Couldn't pay ${a.name} back`, shapes: { nerve: -1 } });
+        }
+        break;
+      }
+      case "tip": {
+        const amt = 3 + Math.floor(rand(st) * 12);
+        b.cash += amt;
+        bd.trust = clamp(bd.trust + 0.12, -1, 1);
+        logEvent(st, { type: "tip", who: [a.id, b.id], where: place.id, weight: 0.9, amt, text: T.tip(ctx, amt) });
+        remember(st, b, { kind: "tip", who: a.id, where: place.id, valence: 0.5, text: `A tip from ${a.name} paid $${amt}`, shapes: { ambition: 1 } });
+        break;
+      }
+      case "swindle": {
+        const amt = Math.min(b.cash, 2 + Math.floor(rand(st) * 10));
+        b.cash -= amt;
+        a.cash += amt;
+        a.drama += 0.5;
+        const caught = chance(st, 0.2 + tb.curiosity * 0.5);
+        if (caught) {
+          bd.grudge = clamp(bd.grudge + 0.8, 0, 2);
+          bd.trust = clamp(bd.trust - 0.6, -1, 1);
+          believe(st, b, `about:${a.id}`, "crook", 0.9, b.id);
+          logEvent(st, { type: "swindle_caught", who: [a.id, b.id], where: place.id, weight: 2.5, amt, text: T.swindleCaught(ctx, amt) });
+          remember(st, b, { kind: "robbed", who: a.id, where: place.id, valence: -0.9, text: `Caught ${a.name} lifting $${amt}`, shapes: { warmth: -1, nerve: 1 }, weight: 2 });
+          remember(st, a, { kind: "caught", who: b.id, where: place.id, valence: -0.6, text: `${b.name} caught me`, shapes: { honesty: 1 } });
+        } else {
+          remember(st, a, { kind: "score", who: b.id, where: place.id, valence: 0.5, text: `Lifted $${amt} off ${b.name}`, shapes: { honesty: -1 } });
+          remember(st, b, { kind: "loss", where: place.id, valence: -0.5, text: `Lost $${amt} at the ${place.name}, somehow` });
+        }
+        break;
+      }
+      case "court": {
+        bd.romance = clamp(bd.romance + 0.2 + rand(st) * 0.15);
+        if (bd.romance >= 0.8 && !bd.couple) {
+          bd.couple = true;
+          logEvent(st, { type: "couple", who: [a.id, b.id], where: place.id, weight: 2.5, text: T.couple(ctx) });
+          remember(st, a, { kind: "love", who: b.id, where: place.id, valence: 0.9, text: `Fell for ${b.name}`, shapes: { warmth: 1 }, weight: 2 });
+          remember(st, b, { kind: "love", who: a.id, where: place.id, valence: 0.9, text: `Fell for ${a.name}`, shapes: { warmth: 1 }, weight: 2 });
+        }
+        break;
+      }
+      case "fight": {
+        const aWins = chance(st, 0.5 + (ta.nerve - tb.nerve) * 0.5);
+        const [w, l] = aWins ? [a, b] : [b, a];
+        l.needs.rest = 1;
+        l.lockUntil = st.tick + 12;
+        l.goal = l.home;
+        bd.grudge = clamp(bd.grudge + 0.4, 0, 2);
+        const ev = logEvent(st, { type: "fight", who: [w.id, l.id], where: place.id, weight: 3.5, text: T.fight({ ...ctx, w, l }) });
+        remember(st, w, { kind: "fight", who: l.id, where: place.id, valence: -0.4, text: `Put ${l.name} down at the ${place.name}`, shapes: { nerve: 1, warmth: -1 }, weight: ev.weight });
+        remember(st, l, { kind: "beaten", who: w.id, where: place.id, valence: -0.9, text: `${w.name} beat me at the ${place.name}`, shapes: { nerve: -1 }, weight: ev.weight });
+        lens.onFight?.(st, api, w, l, place);
+        break;
+      }
+      case "recruit": {
+        const m = st.movements.find((x) => x.id === a.movement);
+        if (m && chance(st, Math.min(0.9, 0.2 + (b.beliefs.sky?.strength ?? 0) * 0.6 + tb.piety * 0.3 + Math.max(0, bd.trust) * 0.3))) {
+          joinMovement(st, lens, b, m, a);
+        } else if (m) {
+          bd.trust = clamp(bd.trust - 0.05, -1, 1);
+          believe(st, b, `about:${a.id}`, "zealot", 0.3, b.id);
+        }
+        break;
+      }
+    }
+    a.needs.social = clamp(a.needs.social - 0.1);
+    b.needs.social = clamp(b.needs.social - 0.1);
+  }
+  function hasPartner(st, a, except) {
+    for (const k in st.bonds) {
+      const bd = st.bonds[k];
+      if (!bd.couple) continue;
+      const [x, y] = k.split("|").map(Number);
+      if ((x === a.id || y === a.id) && x !== except.id && y !== except.id) return true;
+    }
+    return false;
+  }
+  function joinMovement(st, lens, b, m, by) {
+    b.movement = m.id;
+    m.members.push(b.id);
+    believe(st, b, "sky", m.claim, 0.5, by?.id ?? null);
+    logEvent(st, { type: "joined", who: [b.id, by?.id].filter(Boolean), where: m.hall, weight: 1.5, text: lens.text.joined(b, m, by) });
+    remember(st, b, { kind: "faith", where: m.hall, valence: 0.6, text: `Joined ${m.name}`, shapes: { piety: 1 } });
+  }
+  function maybeFormMovement(st, lens) {
+    const T = st.tuning;
+    const groups = {};
+    for (const b of st.beings) {
+      if (b.gone || b.movement) continue;
+      const s = b.beliefs.sky;
+      if (s && s.strength >= 0.45) (groups[s.claim] ??= []).push(b);
+    }
+    for (const [claim, members] of Object.entries(groups)) {
+      if (members.length < T.movementMinMembers) continue;
+      if (st.movements.some((m2) => m2.claim === claim && !m2.dissolved)) {
+        const m2 = st.movements.find((x) => x.claim === claim && !x.dissolved);
+        for (const b of members) if (chance(st, 0.4)) joinMovement(st, lens, b, m2, null);
+        continue;
+      }
+      members.sort((x, y) => x.beliefs.sky.since - y.beliefs.sky.since || x.id - y.id);
+      const founder = members[0];
+      const hall = lens.hallFor(st, founder, claim) ?? founder.home;
+      const m = { id: st.nextId++, claim, name: lens.movementName(st, claim, founder), founder: founder.id, leader: founder.id, hall, members: [], born: st.tick };
+      st.movements.push(m);
+      logEvent(st, { type: "movement", who: [founder.id], where: hall, weight: 4.5, text: lens.text.movement(m, founder, st) });
+      for (const b of members) joinMovement(st, lens, b, m, b === founder ? null : founder);
+    }
+  }
+  function climbLadder(st, lens, b) {
+    const L = st.tuning.ladder;
+    let rung = 0;
+    if (b.notable >= L.remember) rung = 1;
+    if (rung === 1 && b.notable >= L.reflect) rung = 2;
+    if (rung === 2 && b.oddities >= L.noticeOddities && b.traits.curiosity + b.traits.nerve > 0.9) rung = 3;
+    if (rung === 3 && b.oddities >= L.resistOddities && b.traits.nerve > 0.5 && (b.beliefs.sky?.strength ?? 0) > 0.5) rung = 4;
+    if (rung > b.awareness) {
+      b.awareness = rung;
+      const w = [0, 0.4, 1, 3, 5][rung];
+      logEvent(st, { type: "wake", who: [b.id], where: b.at, weight: w, rung, text: lens.text.wake(b, rung) });
+      remember(st, b, { kind: "wake", valence: 0.3 * rung, text: lens.text.wakeMemory(rung) });
+      if (rung === 3) believe(st, b, "sky", lens.watcherClaim, 0.6, b.id);
+    }
+  }
+  function endOfDay(st, lens) {
+    for (const b of st.beings) {
+      if (b.gone) continue;
+      const w = lens.wage(st, b);
+      if (w > 0) b.cash += w;
+      if (b.cash < 0) b.cash = 0;
+      climbLadder(st, lens, b);
+      for (const k in b.beliefs) {
+        b.beliefs[k].strength *= 0.985;
+        if (b.beliefs[k].strength < 0.05) delete b.beliefs[k];
+      }
+      for (const k in b.avoid) {
+        b.avoid[k] *= 0.95;
+      }
+    }
+    for (const k in st.bonds) {
+      st.bonds[k].grudge *= 0.97;
+    }
+    maybeFormMovement(st, lens);
+    for (const m of st.movements) {
+      if (m.dissolved) continue;
+      m.members = m.members.filter((id) => !beingById(st, id)?.gone && beingById(st, id)?.movement === m.id);
+      if (m.members.length < 2) {
+        m.dissolved = true;
+        logEvent(st, { type: "movement_end", where: m.hall, weight: 2, text: lens.text.movementEnd(m) });
+        continue;
+      }
+      const best = topBy(m.members.map((id) => beingById(st, id)), (b) => standingInside(st, b, m.members));
+      if (best && best.id !== m.leader) {
+        const old = beingById(st, m.leader);
+        m.leader = best.id;
+        logEvent(st, { type: "movement_leader", who: [best.id, old?.id].filter(Boolean), where: m.hall, weight: 3, text: lens.text.newLeader(m, best, old) });
+        remember(st, best, { kind: "rise", valence: 0.8, text: `Took the lead of ${m.name}`, shapes: { ambition: 1 } });
+        if (old) remember(st, old, { kind: "fall", valence: -0.7, text: `Lost ${m.name} to ${best.name}`, shapes: { ambition: -1 } });
+      }
+    }
+    for (const p of st.places) {
+      if (!p.props?.includes("work")) continue;
+      const staff = st.beings.filter((b) => !b.gone && b.work === p.id);
+      const top = topBy(staff, (b) => standing(st, b) + b.traits.ambition);
+      const cur = beingById(st, p.boss);
+      const margin = cur && !cur.gone && cur.work === p.id ? standing(st, cur) + cur.traits.ambition + 0.6 : -Infinity;
+      if (top && p.boss !== top.id && staff.length > 1 && standing(st, top) + top.traits.ambition > margin) {
+        const old = beingById(st, p.boss);
+        p.boss = top.id;
+        if (old) logEvent(st, { type: "boss", who: [top.id, old.id], where: p.id, weight: 2, text: lens.text.newBoss(p, top, old) });
+        else p.boss = top.id;
+      }
+    }
+    const day = dayOf(st.tick);
+    const E = st.tuning;
+    const isElection = (d) => d >= E.firstElectionDay && (d - E.firstElectionDay) % E.electionEveryDays === 0;
+    if (isElection(day + 1)) announceRace(st, lens, day + 1);
+    if (isElection(day)) election(st, lens);
+  }
+  function standing(st, b) {
+    let s = 0;
+    for (const k in st.bonds) {
+      const [x, y] = k.split("|").map(Number);
+      if (x !== b.id && y !== b.id) continue;
+      s += st.bonds[k].trust - st.bonds[k].grudge * 0.5;
+    }
+    return s + Math.log10(1 + b.cash) * 0.5;
+  }
+  function standingInside(st, b, ids) {
+    let s = b.traits.ambition;
+    for (const id of ids) if (id !== b.id) s += peekBond(st, b.id, id)?.trust ?? 0;
+    return s;
+  }
+  var topBy = (arr, f) => {
+    let best = null, bv = -Infinity;
+    for (const x of arr) {
+      if (!x) continue;
+      const v = f(x);
+      if (v > bv) {
+        bv = v;
+        best = x;
+      }
+    }
+    return best;
+  };
+  function candidates(st) {
+    const alive = st.beings.filter((b) => !b.gone && b.age >= 25 && !(b.jailedUntil > st.tick));
+    const ranked = alive.filter((b) => b.traits.ambition > 0.45).map((b) => ({ b, s: standing(st, b) })).sort((x, y) => y.s - x.s || x.b.id - y.b.id);
+    const cands = ranked.slice(0, 3).map((r) => r.b);
+    const incumbent = beingById(st, st.roles.mayor);
+    if (incumbent && !incumbent.gone && !cands.includes(incumbent)) cands.push(incumbent);
+    return cands;
+  }
+  function announceRace(st, lens, day) {
+    const cands = candidates(st);
+    if (cands.length < 2) return;
+    st.roles.race = { day, cands: cands.map((c) => c.id) };
+    logEvent(st, { type: "race", who: cands.map((c) => c.id), where: lens.cityHall?.(st), weight: 3, text: lens.text.race(cands, st) });
+    for (const c of cands) c.drama += 1;
+  }
+  function election(st, lens) {
+    const alive = st.beings.filter((b) => !b.gone && b.age >= 25);
+    const announced = (st.roles.race?.cands ?? []).map((id) => beingById(st, id)).filter((b) => b && !b.gone);
+    const cands = announced.length >= 2 ? announced : candidates(st);
+    if (cands.length < 2) return;
+    const votes = new Map(cands.map((c) => [c.id, 0]));
+    for (const v of alive) {
+      const choice = topBy(cands, (c) => (c === v ? 2 : 0) + (peekBond(st, v.id, c.id)?.trust ?? 0) - (peekBond(st, v.id, c.id)?.grudge ?? 0) + (v.beliefs[`about:${c.id}`]?.claim === "crook" ? -1 : 0) + (v.movement && c.movement === v.movement ? 0.8 : 0) + rand(st) * 0.3);
+      votes.set(choice.id, votes.get(choice.id) + 1);
+    }
+    const winner = topBy(cands, (c) => votes.get(c.id) + c.id * 1e-6);
+    const prev = st.roles.mayor;
+    st.roles.mayor = winner.id;
+    st.roles.race = null;
+    const tally = cands.map((c) => ({ id: c.id, votes: votes.get(c.id) }));
+    logEvent(st, { type: "election", who: cands.map((c) => c.id), where: lens.cityHall?.(st), weight: prev === winner.id ? 3 : 5, tally, text: lens.text.election(winner, beingById(st, prev), tally, st) });
+    remember(st, winner, { kind: "elected", valence: 0.9, text: "Won the mayor's race", shapes: { ambition: 1, nerve: 1 }, weight: 3 });
+    for (const c of cands) if (c !== winner) remember(st, c, { kind: "lost", valence: -0.6, text: `Lost the mayor's race to ${winner.name}`, weight: 2 });
+  }
+  function director(st, lens) {
+    const D = st.director, T = st.tuning.director;
+    D.tension *= T.tensionDecay;
+    let fire = false;
+    const age = st.tick - D.start;
+    if (age < T.newPlayerTicks) {
+      const beat = T.newPlayerBeats[D.beatsDone];
+      if (beat != null && age >= beat) {
+        fire = true;
+        D.beatsDone++;
+      }
+    } else if (st.tick - D.lastDrama > T.quietTicksBeforeDrama && D.tension < 3 && chance(st, 0.05)) {
+      fire = true;
+    }
+    if (!fire) return;
+    const recent = (id) => D.log.some((x) => x.drama === id && st.tick - x.t < 2 * 144);
+    const drama = pickWeighted(st, lens.dramas, (d) => d.weight(st, api) * (recent(d.id) ? 0.1 : 1));
+    if (!drama) return;
+    D.lastDrama = st.tick;
+    D.log.push({ t: st.tick, drama: drama.id });
+    drama.run(st, api);
+  }
+  function applyNudge(st, lens, n) {
+    st.meta.appliedNudges.push(n.id);
+    const h = lens.hand;
+    switch (n.type) {
+      case "move": {
+        const b = beingById(st, n.being), p = placeById(st, n.place);
+        if (!b || b.gone || !p) return logEvent(st, { type: "nudge_miss", weight: 0, nudge: n.id, text: "The hand closed on nothing." });
+        if (b.awareness >= 4 && chance(st, 0.7)) {
+          b.lockUntil = 0;
+          b.goal = b.home;
+          b.oddities++;
+          believe(st, b, "sky", lens.watcherClaim, 0.4, b.id);
+          logEvent(st, { type: "resist", who: [b.id], where: p.id, weight: 4, nudge: n.id, text: h.resisted(b, p) });
+          remember(st, b, { kind: "resist", where: p.id, valence: 0.4, text: h.resistMemory(p), shapes: { nerve: 1 } });
+          return;
+        }
+        b.x = p.x + p.w / 2;
+        b.y = p.y + p.h / 2;
+        b.at = p.id;
+        b.goal = p.id;
+        b.lockUntil = st.tick + 9;
+        b.jailedUntil = Math.min(b.jailedUntil, st.tick);
+        oddity(st, lens, b, p, "moved", n);
+        logEvent(st, { type: "moved", who: [b.id], where: p.id, weight: 1, nudge: n.id, text: h.moved(b, p) });
+        return;
+      }
+      case "fortune": {
+        const b = beingById(st, n.being);
+        if (!b || b.gone) return;
+        const amt = n.amount ?? 40;
+        if (amt >= 0) b.cash += amt;
+        else b.cash = Math.max(0, b.cash + amt);
+        oddity(st, lens, b, placeById(st, b.at), amt >= 0 ? "windfall" : "loss", n);
+        logEvent(st, { type: amt >= 0 ? "windfall" : "loss", who: [b.id], where: b.at, weight: 1.5, nudge: n.id, text: amt >= 0 ? h.windfall(b, amt) : h.loss(b, -amt) });
+        remember(st, b, { kind: amt >= 0 ? "windfall" : "loss", where: b.at, valence: amt >= 0 ? 0.7 : -0.7, text: amt >= 0 ? `Found $${amt}, no idea from where` : `$${-amt} gone, just gone`, shapes: amt >= 0 ? { ambition: 1 } : { nerve: -1 } });
+        return;
+      }
+      case "rumor": {
+        const target = beingById(st, n.being);
+        if (!target || target.gone) return;
+        const claim = n.claim === "good" ? "good sort" : "crook";
+        const hearers = bondsOf(st, target.id).filter((x) => x.met > 0).sort((x, y) => y.met - x.met || x.other - y.other).slice(0, 4);
+        for (const hb of hearers) {
+          const o = beingById(st, hb.other);
+          if (o && !o.gone) believe(st, o, `about:${target.id}`, claim, 0.6, null);
+        }
+        logEvent(st, { type: "rumor", who: [target.id], where: target.at, weight: 1.2, nudge: n.id, text: h.rumor(target, claim) });
+        return;
+      }
+      case "luck": {
+        const p = placeById(st, n.place);
+        if (!p) return;
+        if (n.kind === "fire") {
+          burn(st, lens, p, true);
+        } else {
+          p.prosperity = (p.prosperity ?? 1) + 0.5;
+          for (const b of st.beings) if (b.work === p.id && !b.gone) {
+            b.cash += 15;
+            oddity(st, lens, b, p, "boom", n);
+          }
+          logEvent(st, { type: "boom", where: p.id, weight: 2, nudge: n.id, text: h.boom(p) });
+        }
+        return;
+      }
+      case "ripple": {
+        st.meta.ripples++;
+        for (const b of st.beings) {
+          if (b.gone) continue;
+          if (b.awareness >= 2 || b.traits.curiosity > 0.8) {
+            b.oddities += 1;
+            remember(st, b, { kind: "dejavu", valence: -0.3, text: h.dejavuMemory() });
+            if (b.awareness >= 3) believe(st, b, "sky", lens.watcherClaim, 0.3, b.id);
+          }
+        }
+        logEvent(st, { type: "ripple", weight: 2, nudge: n.id, text: h.ripple(st) });
+        return;
+      }
+    }
+  }
+  function oddity(st, lens, b, p, kind, n) {
+    b.oddities++;
+    b.drama += 1;
+    const reading = lens.interpret(st, b, kind, api);
+    if (reading) {
+      believe(st, b, reading.key, reading.claim, reading.strength, null);
+      remember(st, b, { kind: "oddity", where: p?.id, valence: reading.valence ?? 0, text: reading.memory });
+    }
+  }
+  function burn(st, lens, p, byHand) {
+    p.burning = 2 * TICKS_PER_DAY;
+    p.till = 0;
+    logEvent(st, { type: "fire", where: p.id, weight: 4.5, byHand, text: lens.text.fire(p) });
+    for (const b of present(st, p.id)) {
+      remember(st, b, { kind: "fire", where: p.id, valence: -0.9, text: `Got out of the ${p.name} fire`, shapes: { nerve: 1 }, weight: 3 });
+      b.goal = b.home;
+    }
+    for (const b of st.beings) if (b.work === p.id && !b.gone) remember(st, b, { kind: "fire", where: p.id, valence: -0.6, text: `The ${p.name} burned; no shifts for a while` });
+  }
+  function runTo(lens, seed, nudges, tick, tuning, from) {
+    const st = from ? structuredClone(from) : createWorld(lens, seed, tuning);
+    const queue = [...nudges].filter((n) => !n.removed).sort((a, b) => a.t - b.t || a.id - b.id);
+    let qi = 0;
+    while (qi < queue.length && queue[qi].t < st.tick) qi++;
+    while (st.tick < tick) {
+      while (qi < queue.length && queue[qi].t === st.tick) applyNudge(st, lens, queue[qi++]);
+      step(st, lens);
+    }
+    return st;
+  }
+  function deepMerge(a, b) {
+    for (const k in b) {
+      if (b[k] && typeof b[k] === "object" && !Array.isArray(b[k])) a[k] = deepMerge(a[k] ?? {}, b[k]);
+      else a[k] = b[k];
+    }
+    return a;
+  }
+  var api = { rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, burn, placeById, beingById, present, standing, TICKS_PER_DAY, hourOf, dayOf };
+
+  // lens/boomtown.js
+  var FIRST = ["Agnes", "Albert", "Alma", "Amos", "Anna", "Arthur", "Bea", "Benny", "Bessie", "Calvin", "Carmela", "Clara", "Clyde", "Cora", "Dolores", "Dominic", "Edna", "Elijah", "Esther", "Ezra", "Fannie", "Floyd", "Frances", "Frank", "Gus", "Hattie", "Hazel", "Henry", "Hiram", "Ida", "Ira", "Irene", "Jack", "Josephine", "Leon", "Lillian", "Lou", "Mabel", "Mae", "Marvin", "Maude", "Milton", "Minnie", "Myrtle", "Nell", "Nora", "Opal", "Otis", "Pearl", "Ray", "Rosa", "Ruby", "Sadie", "Saul", "Silas", "Stella", "Teddy", "Thelma", "Vera", "Viola", "Walter", "Willa", "Wilbur", "Zelda"];
+  var LAST = ["Abernathy", "Baker", "Bianchi", "Brennan", "Castellano", "Coleman", "Dawson", "DeLuca", "Doyle", "Esposito", "Fitzgerald", "Greenberg", "Hale", "Hartley", "Jablonski", "Kaminski", "Keller", "Kowalski", "Lindqvist", "Marchetti", "McCarthy", "Morrow", "Novak", "O'Hara", "Pruitt", "Quinlan", "Reyes", "Rosen", "Schultz", "Sorensen", "Sullivan", "Tate", "Thibodeaux", "Vance", "Washington", "Weiss", "Whitfield", "Young"];
+  var PLACES = [
+    { key: "docks", name: "Pier Nine Docks", x: 5, y: 3, w: 6, h: 7, props: ["work"], social: 1 },
+    { key: "warehouse", name: "River Warehouse", x: 5, y: 12, w: 5, h: 5, props: ["work"], social: 0.8 },
+    { key: "railyard", name: "Union Rail Yard", x: 5, y: 44, w: 6, h: 8, props: ["work"], social: 0.8 },
+    { key: "ironworks", name: "Ironworks", x: 13, y: 44, w: 9, h: 8, props: ["work"], social: 0.7 },
+    { key: "cityhall", name: "City Hall", x: 15, y: 3, w: 7, h: 5, props: ["work", "civic"], social: 0.6 },
+    { key: "bank", name: "First Savings Bank", x: 24, y: 3, w: 5, h: 4, props: ["work"], social: 0.5 },
+    { key: "clarion", name: "Daily Clarion", x: 30, y: 3, w: 5, h: 4, props: ["work"], social: 1.2 },
+    { key: "precinct", name: "Third Precinct", x: 15, y: 11, w: 5, h: 4, props: ["work", "jail"], social: 0.6 },
+    { key: "diner", name: "Lucky Star Diner", x: 23, y: 10, w: 4, h: 4, props: ["work", "food"], social: 1.4 },
+    { key: "jazz", name: "Blue Note Club", x: 12, y: 19, w: 5, h: 4, props: ["work", "leisure"], social: 1.5 },
+    { key: "backroom", name: "Barber's Back Room", x: 19, y: 19, w: 4, h: 4, props: ["work", "leisure", "speakeasy"], social: 1.6 },
+    { key: "church", name: "St. Brigid's", x: 27, y: 17, w: 5, h: 5, props: ["work", "leisure", "faith"], social: 0.9 },
+    { key: "park", name: "Riverside Park", x: 12, y: 27, w: 7, h: 5, props: ["leisure"], social: 1 },
+    { key: "market", name: "Market Hall", x: 21, y: 27, w: 5, h: 4, props: ["work", "food", "leisure"], social: 1.1 },
+    { key: "board1", name: "Canal St. Boarding House", x: 5, y: 22, w: 4, h: 4, props: ["home"] },
+    { key: "board2", name: "Water St. Boarding House", x: 5, y: 30, w: 4, h: 4, props: ["home"] },
+    { key: "tenA", name: "Tenement Row East", x: 13, y: 36, w: 5, h: 3, props: ["home"] },
+    { key: "tenB", name: "Tenement Row West", x: 20, y: 36, w: 5, h: 3, props: ["home"] },
+    { key: "elm1", name: "Elm Street Flats", x: 28, y: 27, w: 5, h: 3, props: ["home"] },
+    { key: "elm2", name: "Elm Street Houses", x: 28, y: 36, w: 5, h: 3, props: ["home"] },
+    { key: "hill", name: "Hilltop Houses", x: 28, y: 46, w: 5, h: 4, props: ["home"] }
+  ];
+  var JOBS = [
+    ["dockworker", "docks", 7, [6, 14], 4, ["board1", "board2", "tenA"], "Dockworker"],
+    ["hand", "warehouse", 4, [7, 15], 4, ["board1", "board2", "tenA"], "Warehouse hand"],
+    ["railman", "railyard", 4, [8, 16], 4, ["tenA", "tenB"], "Rail man"],
+    ["ironworker", "ironworks", 11, [7, 17], 5, ["tenA", "tenB", "board2"], "Ironworker"],
+    ["clerk", "cityhall", 4, [9, 17], 5, ["elm1", "tenB"], "City clerk"],
+    ["banker", "bank", 3, [9, 16], 12, ["hill", "elm2"], "Banker"],
+    ["reporter", "clarion", 3, [10, 19], 5, ["elm1", "tenB"], "Reporter"],
+    ["patrolman", "precinct", 4, [8, 18], 5, ["elm1", "tenB", "elm2"], "Patrolman"],
+    ["cook", "diner", 3, [6, 15], 3, ["board1", "tenB"], "Diner cook"],
+    ["musician", "jazz", 3, [18, 23], 3, ["board2", "tenA", "elm1"], "Musician"],
+    ["barber", "backroom", 2, [10, 22], 4, ["tenB", "elm1"], "Barber"],
+    ["preacher", "church", 1, [8, 13], 2, ["elm2"], "Preacher"],
+    ["grocer", "market", 3, [7, 16], 4, ["tenA", "elm1"], "Grocer"],
+    ["drifter", null, 5, null, 0, ["board1", "board2"], "Out of work"],
+    ["heir", null, 2, null, 6, ["hill"], "Family money"]
+  ];
+  var SKY = {
+    providence: "Providence is moving among us",
+    watchers: "Someone is watching this city",
+    above: "A hand reaches down from above the city"
+  };
+  var t2 = (n) => n.split(" ")[0];
+  var boomtown = {
+    id: "boomtown_1924",
+    title: "Boomtown, 1924",
+    watcherClaim: SKY.above,
+    epoch: { year: 1924, month: 2, day: 3 },
+    // Monday, March 3, 1924
+    startHour: 6,
+    build(st, api2) {
+      const w = 36, h = 56, height = new Array(w * h);
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const river = x < 4 ? 0 : 0.08 + (x - 4) * 0.028;
+        const wobble = Math.sin(y * 0.35 + x * 0.2) * 0.02 + (api2.rand(st) - 0.5) * 0.01;
+        height[y * w + x] = Math.max(0, river + wobble);
+      }
+      st.land = { w, h, height, level: 0.04, baseLevel: 0.04, surge: 0 };
+      for (const p of PLACES) st.places.push({ id: st.nextId++, ...p, prosperity: 1, till: 0, burning: 0, flooded: false, boss: null });
+      const byKey = Object.fromEntries(st.places.map((p) => [p.key, p]));
+      const used = /* @__PURE__ */ new Set();
+      const name = () => {
+        for (let i = 0; i < 50; i++) {
+          const n = `${api2.pick(st, FIRST)} ${api2.pick(st, LAST)}`;
+          if (!used.has(n)) {
+            used.add(n);
+            return n;
+          }
+        }
+        return `${api2.pick(st, FIRST)} ${api2.pick(st, LAST)} ${used.size}`;
+      };
+      const r = () => api2.rand(st);
+      const trait = () => Math.round((r() * 0.6 + r() * 0.4) * 100) / 100;
+      for (const [job, wk, count, , , homes] of JOBS) {
+        for (let i = 0; i < count; i++) {
+          const traits = { ambition: trait(), warmth: trait(), nerve: trait(), honesty: trait(), piety: trait(), curiosity: trait() };
+          if (job === "preacher") traits.piety = 0.85 + r() * 0.15;
+          if (job === "reporter") traits.curiosity = Math.max(traits.curiosity, 0.6);
+          const home = byKey[api2.pick(st, homes)].id;
+          api2.addBeing(st, {
+            name: name(),
+            age: 18 + Math.floor(r() * 45),
+            job,
+            work: wk ? byKey[wk].id : null,
+            home,
+            traits,
+            cash: job === "heir" || job === "banker" ? 120 + Math.floor(r() * 200) : 5 + Math.floor(r() * 25)
+          });
+        }
+      }
+      const people = st.beings;
+      for (let i = 0; i < people.length; i++) for (let j = i + 1; j < people.length; j++) {
+        const a = people[i], b = people[j];
+        if (a.work && a.work === b.work) {
+          const bd = api2.bond(st, a.id, b.id);
+          bd.trust = 0.1 + r() * 0.2;
+          bd.met = 1;
+        } else if (a.home === b.home && r() < 0.5) {
+          const bd = api2.bond(st, a.id, b.id);
+          bd.trust = r() * 0.2;
+          bd.met = 1;
+        }
+        if (a.name.split(" ")[1] === b.name.split(" ")[1] && r() < 0.7) {
+          const bd = api2.bond(st, a.id, b.id);
+          bd.kin = 1;
+          bd.trust = 0.4 + r() * 0.3;
+          bd.met = 2;
+        }
+      }
+    },
+    shiftFor(b) {
+      const j = JOBS.find((x) => x[0] === b.job);
+      if (!j || !j[3]) return null;
+      if (b.job === "patrolman") return b.id % 2 ? [6, 14] : [14, 22];
+      return j[3];
+    },
+    wage(st, b) {
+      const j = JOBS.find((x) => x[0] === b.job);
+      if (!j || b.jailedUntil > st.tick) return 0;
+      const p = st.places.find((x) => x.id === b.work);
+      if (p && (p.burning > 0 || p.flooded || p.closed)) return 0;
+      let w = j[4] * (p?.prosperity ?? 1);
+      if (p && p.boss === b.id) w += 3;
+      if (p?.props.includes("speakeasy") || p?.key === "jazz") {
+        w += Math.floor((p.till ?? 0) / Math.max(1, st.beings.filter((x) => x.work === p.id).length));
+      }
+      return Math.round(w);
+    },
+    affinity(b, p, hour) {
+      const t = b.traits, evening = hour >= 18;
+      switch (p.key) {
+        case "jazz":
+          return evening ? 1 + t.warmth + (1 - t.piety) : 0.15;
+        case "backroom":
+          return evening ? 0.6 + (1 - t.honesty) + (1 - t.piety) * 0.8 : 0.3;
+        case "church":
+          return 0.3 + t.piety * 2.2 + (hour < 12 ? 0.5 : 0);
+        case "park":
+          return hour >= 8 && hour < 19 ? 0.6 + t.curiosity : 0.1;
+        case "market":
+          return hour >= 7 && hour < 17 ? 0.6 + t.ambition * 0.4 : 0.05;
+        default:
+          return p.id === b.home ? 1 + b.needs.rest * 2 + (1 - t.warmth) * 0.5 : 0.8;
+      }
+    },
+    refugeFor: (st) => st.places.find((p) => p.key === "church").id,
+    cityHall: (st) => st.places.find((p) => p.key === "cityhall")?.id,
+    hallFor(st, founder, claim) {
+      const k = claim === SKY.providence ? "church" : claim === SKY.watchers ? "park" : null;
+      return k ? st.places.find((p) => p.key === k).id : founder.home;
+    },
+    movementName(st, claim, founder) {
+      const last = founder.name.split(" ").slice(1).join(" ");
+      if (claim === SKY.providence) return `the ${last} Circle of Providence`;
+      if (claim === SKY.watchers) return `the Watchers of the ${["Fourth Ward", "River Ward", "Iron District"][founder.id % 3]}`;
+      return `the Society of the Hand`;
+    },
+    // misreading: the hand's touch means different things to different people
+    interpret(st, b, kind, api2) {
+      const t = b.traits, p = st.places.find((x) => x.id === b.at);
+      const where = p ? `the ${p.name}` : "the street";
+      const what = {
+        moved: `Found myself at ${where} with no memory of walking there`,
+        windfall: "Money where there was none",
+        loss: "Money gone from a buttoned pocket",
+        boom: "Good fortune fell on the whole shop at once"
+      }[kind] ?? "Something strange";
+      if (b.awareness >= 3) return { key: "sky", claim: SKY.above, strength: 0.5, valence: 0.2, memory: `${what}. It's happening again. Something moves us.` };
+      if (t.piety > 0.62) return { key: "sky", claim: SKY.providence, strength: 0.4, valence: 0.5, memory: `${what}. Providence, surely.` };
+      if (t.curiosity > 0.66) return { key: "sky", claim: SKY.watchers, strength: 0.35, valence: 0.1, memory: `${what}. Someone is behind this.` };
+      if (t.nerve < 0.33) return { key: "self", claim: "losing my grip", strength: 0.4, valence: -0.5, memory: `${what}. Am I losing my mind?` };
+      if (t.ambition > 0.62) return { key: "luck", claim: "my luck has turned", strength: 0.4, valence: 0.6, memory: `${what}. My luck is turning.` };
+      return { key: "odd", claim: "strange times", strength: 0.2, valence: 0, memory: `${what}. Strange times.` };
+    },
+    tick(st, api2) {
+      const back = st.places.find((p) => p.key === "backroom");
+      for (const th of st.things) {
+        if (th.kind !== "crate" || th.sold) continue;
+        if (th.holder == null && th.place != null) {
+          const takers = api2.present(st, th.place).filter((b) => b.traits.honesty < 0.45 && b.traits.nerve > 0.4);
+          if (takers.length && api2.chance(st, 0.1)) {
+            const b = takers[Math.floor(api2.rand(st) * takers.length)];
+            th.holder = b.id;
+            th.place = null;
+            b.goal = back.id;
+            b.lockUntil = st.tick + 8;
+            api2.logEvent(st, { type: "smuggle", who: [b.id], where: b.at, weight: 1.5, text: `${b.name} shoulders a crate off the Pier Nine boat and heads uptown.` });
+            api2.remember(st, b, { kind: "smuggle", where: b.at, valence: 0.3, text: "Carried a crate for the back room", shapes: { honesty: -1, nerve: 1 } });
+          }
+        } else if (th.holder != null) {
+          const b = api2.beingById(st, th.holder);
+          if (!b || b.gone) {
+            th.holder = null;
+            th.place = back.id;
+            continue;
+          }
+          if (b.at === back.id) {
+            th.sold = true;
+            th.holder = null;
+            const pay = 12 + Math.floor(api2.rand(st) * 10);
+            b.cash += pay;
+            back.till += 8;
+            api2.logEvent(st, { type: "sold", who: [b.id], where: back.id, weight: 1.2, text: `A crate changes hands behind the barber's chair. ${t2(b.name)} walks out $${pay} heavier.` });
+            api2.remember(st, b, { kind: "paid", where: back.id, valence: 0.6, text: `$${pay} for one crate`, shapes: { ambition: 1 } });
+          }
+        }
+      }
+      for (const b of st.beings) if (b.jailedUntil && b.jailedUntil === st.tick) {
+        api2.logEvent(st, { type: "released", who: [b.id], where: b.at, weight: 0.8, text: `${b.name} walks out of the Third Precinct, squinting at the light.` });
+        b.goal = b.home;
+      }
+    },
+    onFight(st, api2, w, l, place) {
+      const cop = api2.present(st, place.id).find((b) => b.job === "patrolman" && b !== w && b !== l) ?? (api2.chance(st, 0.25) ? st.beings.find((b) => b.job === "patrolman" && !b.gone && b.at === b.work) : null);
+      if (!cop) return;
+      if (w.traits.honesty < 0.3 && w.cash > 20 && cop.traits.honesty < 0.45) {
+        w.cash -= 10;
+        cop.cash += 10;
+        api2.logEvent(st, { type: "bribe", who: [w.id, cop.id], where: place.id, weight: 2.5, text: `Officer ${cop.name} looks the other way. ${t2(w.name)}'s ten dollars help.` });
+        api2.remember(st, cop, { kind: "bribe", who: w.id, valence: 0.3, text: `Took $10 from ${w.name}`, shapes: { honesty: -1 } });
+        return;
+      }
+      arrest(st, api2, w, cop, place, "brawling");
+    },
+    dramas: [
+      { id: "stranger", weight: (st) => st.tick < 2 * TICKS_PER_DAY ? 2 : 0.8, run(st, api2) {
+        const yard = st.places.find((p) => p.key === "railyard");
+        const homes = st.places.filter((p) => p.props.includes("home"));
+        const r = () => api2.rand(st);
+        const ex = () => r() < 0.5 ? r() * 0.25 : 0.75 + r() * 0.25;
+        const b = api2.addBeing(st, {
+          name: `${api2.pick(st, FIRST)} ${api2.pick(st, LAST)}`,
+          age: 22 + Math.floor(r() * 35),
+          job: "drifter",
+          work: null,
+          home: api2.pick(st, homes).id,
+          traits: { ambition: ex(), warmth: ex(), nerve: ex(), honesty: ex(), piety: ex(), curiosity: ex() },
+          cash: 30 + Math.floor(r() * 120),
+          tags: ["stranger"]
+        });
+        b.x = yard.x + 2;
+        b.y = yard.y + 2;
+        b.at = yard.id;
+        b.goal = yard.id;
+        b.lockUntil = st.tick + 4;
+        b.drama += 2;
+        api2.logEvent(st, { type: "stranger", who: [b.id], where: yard.id, weight: 3.5, text: `A stranger steps off the 4:10 from Chicago with a good suitcase and no one waiting. The name on the luggage tag says ${b.name}.` });
+      } },
+      { id: "fire", weight: (st) => st.tick > 40 ? 1 : 0.2, run(st, api2) {
+        const opts = st.places.filter((p) => !p.props.includes("home") && !p.burning && !p.flooded);
+        api2.burn(st, boomtown, api2.pick(st, opts), false);
+      } },
+      { id: "flood", weight: (st) => st.land.surge > 0 || st.land.level > st.land.baseLevel + 0.01 ? 0 : 0.6, run(st, api2) {
+        st.land.surge = 0.14 + api2.rand(st) * 0.12;
+        api2.logEvent(st, { type: "rain", weight: 2.5, text: "Three days of rain upriver. The water at Pier Nine is the colour of coffee and climbing." });
+      } },
+      { id: "shipment", weight: () => 1.2, run(st, api2) {
+        const docks = st.places.find((p) => p.key === "docks");
+        const n = 3 + Math.floor(api2.rand(st) * 3);
+        for (let i = 0; i < n; i++) api2.addThing(st, { kind: "crate", props: ["contraband", "valuable"], value: 20, place: docks.id });
+        api2.logEvent(st, { type: "shipment", where: docks.id, weight: 2, text: `A boat with no lights ties up at Pier Nine. ${n} crates marked "machine parts" sit on the boards by morning.` });
+      } },
+      { id: "raid", weight: (st) => st.events.some((e) => e.type === "sold" && e.t > st.tick - 3 * TICKS_PER_DAY) ? 2 : 0.3, run(st, api2) {
+        const back = st.places.find((p) => p.key === "backroom");
+        const cops = st.beings.filter((b) => b.job === "patrolman" && !b.gone);
+        const caught = api2.present(st, back.id).filter((b) => b.job !== "patrolman");
+        api2.logEvent(st, { type: "raid", where: back.id, weight: 4.5, text: caught.length ? `Whistles on Fourth Street: the Third Precinct raids the barber's back room. ${caught.length} hauled out the front.` : "The Third Precinct kicks in the barber's back room and finds only bottles of hair tonic. Someone talked." });
+        for (const b of caught) arrest(st, api2, b, cops[0], back, "drinking");
+        back.closed = true;
+        back.reopen = st.tick + TICKS_PER_DAY;
+      } },
+      { id: "layoff", weight: (st) => st.tick > 3 * TICKS_PER_DAY ? 0.7 : 0.2, run(st, api2) {
+        const iw = st.places.find((p) => p.key === "ironworks");
+        const staff = st.beings.filter((b) => b.work === iw.id && !b.gone && b.id !== iw.boss);
+        const cut = staff.sort((a, b) => api2.standing(st, a) - api2.standing(st, b)).slice(0, 3);
+        for (const b of cut) {
+          b.work = null;
+          b.job = "drifter";
+          api2.remember(st, b, { kind: "fired", where: iw.id, valence: -0.9, text: "Let go from the Ironworks", shapes: { ambition: -1, honesty: -1 }, weight: 2 });
+        }
+        if (cut.length) api2.logEvent(st, { type: "layoff", who: cut.map((b) => b.id), where: iw.id, weight: 3.5, text: `The Ironworks cuts ${cut.length} at the gate: ${cut.map((b) => b.name).join(", ")}. No reason given.` });
+      } },
+      { id: "hiring", weight: (st) => st.beings.filter((b) => b.job === "drifter" && !b.gone).length > 3 ? 1 : 0.1, run(st, api2) {
+        const yard = st.places.find((p) => p.key === "railyard");
+        const idle = st.beings.filter((b) => b.job === "drifter" && !b.gone);
+        const hired = idle.sort((a, b) => api2.standing(st, b) - api2.standing(st, a) || a.id - b.id).slice(0, 2);
+        for (const b of hired) {
+          b.job = "railman";
+          b.work = yard.id;
+          api2.remember(st, b, { kind: "hired", where: yard.id, valence: 0.8, text: "Hired on at the Rail Yard", shapes: { ambition: 1 }, weight: 2 });
+        }
+        if (hired.length) api2.logEvent(st, { type: "hiring", who: hired.map((b) => b.id), where: yard.id, weight: 2, text: `Union Rail lands a freight contract and hires on ${hired.map((b) => b.name).join(" and ")}.` });
+      } },
+      { id: "scoop", weight: (st) => st.beings.some((b) => b.job === "reporter" && !b.gone) ? 0.8 : 0, run(st, api2) {
+        const reps = st.beings.filter((b) => b.job === "reporter" && !b.gone);
+        const rep = reps[Math.floor(api2.rand(st) * reps.length)];
+        const ab = Object.entries(rep.beliefs).filter(([k]) => k.startsWith("about:")).sort((a, b) => b[1].strength - a[1].strength)[0];
+        const target = ab ? api2.beingById(st, Number(ab[0].slice(6))) : st.beings.filter((b) => !b.gone).sort((a, b) => api2.standing(st, b) - api2.standing(st, a))[0];
+        const claim = ab ? ab[1].claim : target.traits.honesty < 0.4 ? "crook" : "good sort";
+        for (const b of st.beings) if (!b.gone && b !== target && api2.chance(st, 0.45)) api2.believe(st, b, `about:${target.id}`, claim, 0.35, rep.id);
+        const headline = claim === "crook" ? `QUESTIONS SWIRL AROUND ${target.name.toUpperCase()}` : claim === "enemy" ? `${target.name.toUpperCase()}: A CITY DIVIDED?` : claim === "zealot" ? `WHO IS ${target.name.toUpperCase()} PREACHING TO?` : `${target.name.toUpperCase()}, PILLAR OF THE WARD`;
+        api2.logEvent(st, { type: "scoop", who: [rep.id, target.id], where: st.places.find((p) => p.key === "clarion").id, weight: 3.5, text: `The Clarion runs ${rep.name}'s story: "${headline}"` });
+        api2.remember(st, target, { kind: "press", valence: claim === "good sort" ? 0.7 : -0.8, text: `The Clarion wrote about me`, weight: 2 });
+      } }
+    ],
+    hand: {
+      moved: (b, p) => `${b.name} blinks and finds the ${p.name} all around them.`,
+      resisted: (b, p) => `${b.name} feels the pull toward the ${p.name}, plants their feet, and walks the other way. "Not this time," they mutter at the sky.`,
+      resistMemory: (p) => `Felt the hand reach for me and walked out of the ${p.name}`,
+      windfall: (b, amt) => `${b.name} finds $${amt} folded inside a hatband that wasn't there this morning.`,
+      loss: (b, amt) => `$${amt} vanishes from ${b.name}'s coat between one block and the next.`,
+      rumor: (b, claim) => claim === "crook" ? `Word starts going round that ${b.name} can't be trusted. Nobody can say who said it first.` : `People start saying ${b.name} is the decent sort. Nobody can say who said it first.`,
+      boom: (p) => `Orders flood into the ${p.name} out of nowhere. Bonuses all round.`,
+      ripple: (st) => st.meta.ripples > 1 ? "The city shivers again. A few people stop mid-sentence, sure they've said all this before." : "For a moment the whole city feels like a song heard twice. A few people stop mid-sentence.",
+      dejavuMemory: () => "D\xE9j\xE0 vu, strong enough to make me sit down"
+    },
+    text: {
+      meet: ({ a, b, place }) => `${a.name} and ${b.name} cross paths for the first time at the ${place.name}.`,
+      friends: ({ a, b, place }) => `${a.name} and ${b.name} have become fast friends. The ${place.name} is their spot now.`,
+      gossip: ({ a, b }, key, claim, st) => {
+        if (key.startsWith("about:")) {
+          const who = st.beings.find((x) => x.id === Number(key.slice(6)));
+          return `${t2(a.name)} tells ${t2(b.name)} that ${who?.name ?? "someone"} is ${claim === "crook" ? "a crook" : claim === "enemy" ? "trouble" : claim === "zealot" ? "some kind of zealot" : "a good sort"}.`;
+        }
+        if (key === "sky") return `${t2(a.name)} leans in close to ${t2(b.name)}: "${claim}."`;
+        return `${t2(a.name)} tells ${t2(b.name)}: "${claim}."`;
+      },
+      argue: ({ a, b, place }) => `Raised voices at the ${place.name}: ${a.name} and ${b.name}.`,
+      feud: ({ a, b }) => `It's a feud now. ${a.name} and ${b.name} won't sit in the same room.`,
+      loan: ({ a, b }, amt) => `${a.name} lends ${b.name} $${amt}, "just till Friday".`,
+      repaid: ({ a, b }, amt) => `${b.name} pays ${a.name} back the $${amt}. Square.`,
+      defaulted: ({ a, b }, amt) => `${a.name} comes for the $${amt}. ${b.name} doesn't have it.`,
+      tip: ({ a, b }, amt) => `${a.name} slips ${b.name} a tip on a dog at the track. It pays $${amt}.`,
+      swindleCaught: ({ a, b, place }, amt) => `${b.name} catches ${a.name}'s hand in their pocket at the ${place.name}. $${amt}.`,
+      couple: ({ a, b }) => `${a.name} and ${b.name} are stepping out together. The whole ward has noticed.`,
+      fight: ({ w, l, place }) => `Fists at the ${place.name}! ${w.name} puts ${l.name} on the floor.`,
+      joined: (b, m, by) => by ? `${b.name} joins ${m.name}, brought in by ${by.name}.` : `${b.name} is among the first of ${m.name}.`,
+      movement: (m, f, st) => `Something new in the city: ${m.name}. ${f.name} and a handful of others meet at ${st.places.find((p) => p.id === m.hall)?.name ?? "a kitchen table"}, convinced "${m.claim.toLowerCase()}".`,
+      movementEnd: (m) => `${m.name[0].toUpperCase() + m.name.slice(1)} quietly stops meeting.`,
+      newLeader: (m, b, old) => old ? `${b.name} pushes ${old.name} aside and takes the lead of ${m.name}.` : `${b.name} now leads ${m.name}.`,
+      newBoss: (p, b, old) => `At the ${p.name}, ${b.name} is calling the shots now, not ${old.name}.`,
+      race: (cands, st) => `The mayor's race is on for tomorrow: ${cands.map((c) => c.name).join(", ")}. Every bar stool in the city has an opinion.`,
+      election: (w, prev, tally, st) => {
+        const by = tally.map((t) => `${st.beings.find((b) => b.id === t.id).name} ${t.votes}`).join(", ");
+        return prev && prev.id === w.id ? `MAYOR ${w.name.toUpperCase()} HOLDS CITY HALL (${by})` : `${w.name.toUpperCase()} ELECTED MAYOR (${by})`;
+      },
+      fire: (p) => `FIRE AT THE ${p.name.toUpperCase()}! The night sky over the ward goes orange.`,
+      flooded: (ps) => ps.length === 1 ? `The river is in the ${ps[0].name}. Everyone out.` : `THE RIVER IS IN THE CITY. Water in the ${ps.slice(0, -1).map((p) => p.name).join(", ")} and the ${ps[ps.length - 1].name}.`,
+      reopened: (p) => `The ${p.name} opens its doors again.`,
+      wake: (b, rung) => [
+        "",
+        `${b.name} has started remembering.`,
+        `${b.name} isn't the same person who arrived. Something has changed in them.`,
+        `${b.name} has started looking up at the sky a lot. They think something is watching.`,
+        `${b.name} has stopped asking what is watching. Now they want it to know they know.`
+      ][rung],
+      wakeMemory: (rung) => ["", "The days have started to stick", "I am not who I was", "Something is watching us", "I will not be moved"][rung]
+    }
+  };
+  function arrest(st, api2, b, cop, place, why) {
+    const jail = st.places.find((p) => p.key === "jail" || p.props.includes("jail"));
+    b.jailedUntil = st.tick + TICKS_PER_DAY;
+    b.lockUntil = b.jailedUntil;
+    b.goal = jail.id;
+    b.at = jail.id;
+    b.x = jail.x + jail.w / 2;
+    b.y = jail.y + jail.h / 2;
+    api2.logEvent(st, { type: "arrest", who: [b.id, cop?.id].filter(Boolean), where: place.id, weight: 3, text: `${b.name} is arrested at the ${place.name} for ${why}${cop ? ` by Officer ${cop.name}` : ""}.` });
+    api2.remember(st, b, { kind: "arrest", who: cop?.id, where: place.id, valence: -0.9, text: `Arrested for ${why}`, shapes: { honesty: 1, nerve: -1 }, weight: 3 });
+    if (cop) {
+      const bd = api2.bond(st, b.id, cop.id);
+      bd.grudge = Math.min(2, bd.grudge + 0.6);
+    }
+  }
+  var baseTick = boomtown.tick;
+  boomtown.tick = function(st, api2) {
+    baseTick.call(this, st, api2);
+    for (const p of st.places) if (p.closed && p.reopen === st.tick) {
+      p.closed = false;
+      api2.logEvent(st, { type: "reopen", where: p.id, weight: 0.8, text: `The ${p.name} is pouring again, quieter this time.` });
+    }
+  };
+
+  // web/app.js
+  {
+    let load = function() {
+      let saved = null;
+      try {
+        saved = window.claude?.hot?.data?.seed ? window.claude.hot.data : JSON.parse(localStorage.getItem(CFG.storageKey) || "null");
+      } catch {
+        saved = null;
+      }
+      if (saved?.seed) {
+        seed = saved.seed;
+        nudges = saved.nudges ?? [];
+        follows = new Set(saved.follows ?? []);
+        nextNudge = nudges.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+        world = runTo(boomtown, seed, nudges, saved.tick ?? boomtown.startHour * 6);
+        return true;
+      }
+      fresh(String(Date.now() % 1e9));
+      return false;
+    }, fresh = function(s) {
+      seed = s;
+      nudges = [];
+      nextNudge = 1;
+      follows = /* @__PURE__ */ new Set();
+      checkpoints = /* @__PURE__ */ new Map();
+      sel = null;
+      ride = false;
+      world = createWorld(boomtown, seed);
+      checkpoints.set(world.tick, structuredClone(world));
+    }, save = function() {
+      const data = { seed, nudges, tick: world.tick, follows: [...follows] };
+      try {
+        localStorage.setItem(CFG.storageKey, JSON.stringify(data));
+      } catch {
+      }
+      return data;
+    }, advance = function(n) {
+      for (let i = 0; i < n; i++) {
+        for (const b of world.beings) prevPos.set(b.id, [b.x, b.y]);
+        step(world, boomtown);
+        if (world.tick % CFG.checkpointEvery === 0) {
+          checkpoints.set(world.tick, structuredClone(world));
+          if (checkpoints.size > CFG.keepCheckpoints) checkpoints.delete(checkpoints.keys().next().value);
+        }
+      }
+      const fresh2 = world.events.slice(lastEventCount);
+      lastEventCount = world.events.length;
+      const big = fresh2.filter((e) => e.weight >= CFG.slowDownWeight);
+      if (big.length) {
+        toast(big[big.length - 1].text);
+        if (speed > 1) setSpeed(1);
+      } else {
+        const mine = fresh2.filter((e) => e.who?.some((id) => follows.has(id)) && e.weight >= 1);
+        if (mine.length) toast("\u2605 " + mine[mine.length - 1].text);
+      }
+      if (fresh2.length) dirty = true;
+    }, setSpeed = function(s) {
+      speed = s;
+      document.querySelectorAll(".speeds button").forEach((b) => b.classList.toggle("on", Number(b.dataset.s) === s));
+    }, nudge = function(n) {
+      n.id = nextNudge++;
+      n.t = world.tick;
+      nudges.push(n);
+      applyNudge(world, boomtown, n);
+      lastEventCount = world.events.length;
+      const last2 = world.events[world.events.length - 1];
+      if (last2?.nudge === n.id) toast(last2.text, true);
+      save();
+      dirty = true;
+    }, removeNudge = function(id) {
+      const n = nudges.find((x) => x.id === id);
+      if (!n || n.removed) return;
+      n.removed = true;
+      const target = world.tick;
+      let from = null;
+      for (const [t, cp] of checkpoints) if (t <= n.t && (!from || t > from.tick)) from = cp;
+      for (const t of [...checkpoints.keys()]) if (t > n.t) checkpoints.delete(t);
+      world = runTo(boomtown, seed, nudges, target, void 0, from);
+      lastEventCount = world.events.length;
+      nudge({ type: "ripple", undo: id });
+      toast(`Took back touch #${id}. The city ran again without it.`, true);
+    }, describe = function(n) {
+      const who = n.being ? B(n.being)?.name ?? "someone" : "";
+      const where = n.place ? P(n.place)?.name ?? "somewhere" : "";
+      switch (n.type) {
+        case "move":
+          return `Dropped ${who} at the ${where}`;
+        case "fortune":
+          return n.amount >= 0 ? `Gave ${who} $${n.amount}` : `Took $${-n.amount} from ${who}`;
+        case "rumor":
+          return `Started a ${n.claim === "good" ? "good" : "bad"} rumor about ${who}`;
+        case "luck":
+          return n.kind === "fire" ? `Set the ${where} on fire` : `Sent a boom to the ${where}`;
+        case "ripple":
+          return `Took back touch #${n.undo}; the city felt it`;
+        default:
+          return n.type;
+      }
+    }, dateOf = function(tick) {
+      const d = new Date(Date.UTC(boomtown.epoch.year, boomtown.epoch.month, boomtown.epoch.day + dayOf(tick)));
+      return `${DOW[dayOf(tick) % 7]}, ${d.toLocaleString("en-US", { month: "short", timeZone: "UTC" })} ${d.getUTCDate()}`;
+    }, timeOf = function(tick) {
+      const h = hourOf(tick), m = tick % 6 * 10;
+      return `${(h + 11) % 12 + 1}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+    }, layout = function() {
+      const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      cv.width = Math.round(r.width * dpr);
+      cv.height = Math.round(r.height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const L = world.land, pad = 8;
+      let s = Math.min((r.width - pad * 2) / L.w, (r.height - pad * 2) / L.h);
+      let ox = (r.width - L.w * s) / 2, oy = (r.height - L.h * s) / 2;
+      if (ride && sel?.kind === "being") {
+        const b = B(sel.id), z = 2.4;
+        s *= z;
+        ox = r.width / 2 - b.x * s;
+        oy = r.height / 2 - b.y * s;
+      }
+      view = { s, ox, oy, w: r.width, h: r.height };
+      dirty = true;
+    }, drawLand = function() {
+      const L = world.land, s = view.s;
+      for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+        const h = L.height[y * L.w + x];
+        if (h < L.level) {
+          const deep = Math.min(1, (L.level - h) * 8);
+          ctx.fillStyle = `rgb(${Math.round(110 - deep * 50)},${Math.round(165 - deep * 50)},${Math.round(180 - deep * 30)})`;
+        } else {
+          const k = Math.min(1, h / 0.95);
+          ctx.fillStyle = `rgb(${Math.round(196 + k * 40)},${Math.round(208 + k * 18)},${Math.round(176 + k * 22)})`;
+        }
+        ctx.fillRect(sx(x), sy(y), s + 0.6, s + 0.6);
+      }
+      ctx.fillStyle = "#efe8d4";
+      for (const x of [11.3, 22.2]) ctx.fillRect(sx(x), sy(0), s * 0.9, L.h * s);
+      for (const y of [9.6, 17.4, 25.3, 33.8, 42.3]) ctx.fillRect(sx(4), sy(y), (L.w - 4) * s, s * 0.9);
+      ctx.strokeStyle = "#d9b45b55";
+      ctx.lineWidth = 1;
+      for (const x of [11.3, 22.2]) {
+        ctx.beginPath();
+        ctx.moveTo(sx(x + 0.45), sy(0));
+        ctx.lineTo(sx(x + 0.45), sy(L.h));
+        ctx.stroke();
+      }
+    }, drawPlaces = function(time) {
+      const s = view.s;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const p of world.places) {
+        const x = sx(p.x), y = sy(p.y), w = p.w * s, h = p.h * s;
+        const home = p.props.includes("home");
+        ctx.fillStyle = home ? "#cbbd98" : PLACE_FILL[p.key] ?? "#555";
+        ctx.fillRect(x, y, w, h);
+        if (home) {
+          ctx.fillStyle = "#b4a47c";
+          for (let i = 0; i < p.w; i++) ctx.fillRect(x + i * s + s * 0.15, y + s * 0.15, s * 0.7, h - s * 0.3);
+        }
+        ctx.strokeStyle = sel?.kind === "place" && sel.id === p.id ? "#e4573d" : "#d9b45b";
+        ctx.lineWidth = sel?.kind === "place" && sel.id === p.id ? 3 : 1.2;
+        ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+        if (p.burning > 0) {
+          const f = 0.55 + 0.25 * Math.sin(time / 120 + p.id);
+          ctx.fillStyle = `rgba(240,110,40,${f})`;
+          ctx.fillRect(x, y, w, h);
+        }
+        if (p.flooded) {
+          ctx.fillStyle = "rgba(70,130,160,.55)";
+          ctx.fillRect(x, y, w, h);
+        }
+        if (p.closed) {
+          ctx.save();
+          ctx.beginPath();
+          ctx.rect(x, y, w, h);
+          ctx.clip();
+          ctx.strokeStyle = "rgba(0,0,0,.35)";
+          ctx.lineWidth = 3;
+          for (let i = -h; i < w; i += 9) {
+            ctx.beginPath();
+            ctx.moveTo(x + i, y + h);
+            ctx.lineTo(x + i + h, y);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+        if (drag?.over === p.id) {
+          ctx.strokeStyle = "#e4573d";
+          ctx.lineWidth = 3;
+          ctx.strokeRect(x - 2, y - 2, w + 4, h + 4);
+        }
+        const label = SHORT[p.key] ?? p.name;
+        const fs = Math.max(11, Math.min(14, s * 1.1));
+        ctx.font = `700 ${fs}px "Futura","Avenir Next",system-ui,sans-serif`;
+        if (ctx.measureText(label).width < w + 18) {
+          const ly = y + h - fs * 0.75;
+          ctx.lineWidth = 3;
+          ctx.strokeStyle = home ? "#cbbd98" : PLACE_FILL[p.key] ?? "#555";
+          ctx.strokeText(label, x + w / 2, ly);
+          ctx.fillStyle = home ? "#2a261d" : "#f4efe3";
+          ctx.fillText(label, x + w / 2, ly);
+        }
+      }
+    }, drawPeople = function(alpha, time) {
+      const s = view.s, r = Math.max(3.2, Math.min(7, s * 0.42));
+      for (const b of world.beings) {
+        if (b.gone || drag?.id === b.id) continue;
+        const pp = prevPos.get(b.id) ?? [b.x, b.y];
+        const x = sx(pp[0] + (b.x - pp[0]) * alpha), y = sy(pp[1] + (b.y - pp[1]) * alpha);
+        if (b.awareness >= 3) {
+          ctx.beginPath();
+          ctx.arc(x, y, r + 3 + Math.sin(time / 300 + b.id) * 1.2, 0, 7);
+          ctx.fillStyle = "rgba(217,180,91,.45)";
+          ctx.fill();
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, 7);
+        ctx.fillStyle = GROUP[b.job] ?? "#888";
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#1d1b17";
+        ctx.stroke();
+        if (b.tags.includes("stranger")) {
+          ctx.beginPath();
+          ctx.arc(x, y, r * 0.4, 0, 7);
+          ctx.fillStyle = "#1d1b17";
+          ctx.fill();
+        }
+        if (follows.has(b.id)) star(x, y - r - 6, 5);
+        if (sel?.kind === "being" && sel.id === b.id) {
+          ctx.beginPath();
+          ctx.arc(x, y, r + 5, 0, 7);
+          ctx.lineWidth = 2.5;
+          ctx.strokeStyle = "#e4573d";
+          ctx.stroke();
+          nameTag(b.name, x, y - r - (follows.has(b.id) ? 18 : 10));
+        }
+      }
+      if (drag?.lifted) {
+        const b = B(drag.id);
+        ctx.beginPath();
+        ctx.arc(drag.x, drag.y + 10, r * 1.4, 0, 7);
+        ctx.fillStyle = "rgba(0,0,0,.25)";
+        ctx.fill();
+        ctx.beginPath();
+        ctx.arc(drag.x, drag.y - 6, r * 1.6, 0, 7);
+        ctx.fillStyle = GROUP[b.job] ?? "#888";
+        ctx.fill();
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = "#e4573d";
+        ctx.stroke();
+        nameTag(b.name + (drag.over ? " \u2192 " + (SHORT[P(drag.over).key] ?? P(drag.over).name) : ""), drag.x, drag.y - r * 1.6 - 16);
+      }
+    }, star = function(x, y, r) {
+      ctx.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = -Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.45 : r;
+        ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+      }
+      ctx.closePath();
+      ctx.fillStyle = "#d9b45b";
+      ctx.fill();
+      ctx.strokeStyle = "#1d1b17";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }, nameTag = function(text, x, y) {
+      ctx.font = "600 13px system-ui,sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      const w = ctx.measureText(text).width + 12;
+      const cx = Math.max(w / 2 + 4, Math.min(view.w - w / 2 - 4, x));
+      ctx.fillStyle = "#1d1b17e8";
+      ctx.beginPath();
+      ctx.roundRect(cx - w / 2, y - 11, w, 22, 5);
+      ctx.fill();
+      ctx.fillStyle = "#f4efe3";
+      ctx.fillText(text, cx, y);
+    }, draw = function(alpha, time) {
+      if (ride) layout();
+      ctx.fillStyle = "#0e3a34";
+      ctx.fillRect(0, 0, view.w, view.h);
+      drawLand();
+      drawPlaces(time);
+      drawPeople(alpha, time);
+      const h = hourOf(world.tick) + world.tick % 6 / 6;
+      const dark = h >= 20 || h < 5 ? 0.32 : h >= 18 ? (h - 18) * 0.16 : h < 7 ? (7 - h) * 0.16 : 0;
+      if (dark > 0) {
+        ctx.fillStyle = `rgba(10,20,40,${dark})`;
+        ctx.fillRect(0, 0, view.w, view.h);
+      }
+    }, hitBeing = function(px, py) {
+      let best = null, bd = 18;
+      for (const b of world.beings) {
+        if (b.gone) continue;
+        const d = Math.hypot(sx(b.x) - px, sy(b.y) - py);
+        if (d < bd) {
+          bd = d;
+          best = b;
+        }
+      }
+      return best;
+    }, hitPlace = function(px, py) {
+      const x = (px - view.ox) / view.s, y = (py - view.oy) / view.s;
+      return world.places.find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
+    }, select = function(kind, id) {
+      sel = { kind, id };
+      if (kind !== "being") ride = false;
+      setTab("look");
+      layout();
+    }, setTab = function(t) {
+      tab = t;
+      document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+      render();
+    }, linkNames = function(text, ids) {
+      let out = esc(text);
+      for (const id of ids ?? []) {
+        const b = B(id);
+        if (!b) continue;
+        const n = esc(b.name);
+        out = out.split(n).join(`<a class="who" data-id="${id}">${n}</a>`);
+      }
+      return out;
+    }, paper = function() {
+      const evs = world.events.filter((e) => e.weight >= CFG.paperMinWeight || e.nudge || paperMine && e.who?.some((id) => follows.has(id))).filter((e) => !paperMine || e.who?.some((id) => follows.has(id)) || e.nudge).slice(-80).reverse();
+      return `<div class="mast"><b class="disp">The Daily Clarion</b><span>${esc(dateOf(world.tick))}, 1924 \xB7 ${world.beings.filter((b) => !b.gone).length} souls \xB7 ${world.roles.mayor ? "Mayor " + esc(B(world.roles.mayor)?.name) : "No mayor yet"}</span></div>
+      <div class="tools"><button class="btn ${paperMine ? "" : "on"}" data-act="paperAll">Whole city</button><button class="btn ${paperMine ? "on" : ""}" data-act="paperMine">\u2605 My people (${follows.size})</button></div>
+      ${evs.length ? evs.map((e) => `<div class="story ${e.weight >= 3.5 ? "big" : ""} ${e.nudge ? "hand" : ""}"><time>${stamp(e.t)}${e.nudge ? " \xB7 your hand" : ""}</time><p>${linkNames(e.text, e.who)}</p></div>`).join("") : `<p class="empty">${paperMine ? "Star someone in the Look tab and their story collects here." : "Nothing yet. The city is waking up."}</p>`}`;
+    }, recentDrama = function(b) {
+      return b.memories.filter((m) => world.tick - m.t < 2 * TICKS_PER_DAY).reduce((s, m) => s + Math.abs(m.valence ?? 0) * (m.weight ?? 1), 0) + b.oddities * 0.5;
+    }, people = function() {
+      const q = peopleQuery.toLowerCase();
+      let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? "").includes(q)));
+      const key = { watch: (b) => -recentDrama(b), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
+      list.sort((a, b) => {
+        const x = key(a), y = key(b);
+        return x < y ? -1 : x > y ? 1 : a.id - b.id;
+      });
+      return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
+      ${list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? "#888"}"></span><span><b>${follows.has(b.id) ? "\u2605 " : ""}${esc(b.name)}</b><br><small>${esc(jobName(b))} \xB7 ${esc(whereNow(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join("")}`;
+    }, jobName = function(b) {
+      const map = { dockworker: "Dockworker", hand: "Warehouse hand", railman: "Rail man", ironworker: "Ironworker", clerk: "City clerk", banker: "Banker", reporter: "Reporter", patrolman: "Police officer", cook: "Diner cook", musician: "Musician", barber: "Barber", preacher: "Preacher", grocer: "Grocer", drifter: "Out of work", heir: "Family money" };
+      let s = map[b.job] ?? b.job;
+      if (world.roles.mayor === b.id) s = "Mayor \xB7 " + s;
+      const bossOf = world.places.find((p) => p.boss === b.id);
+      if (bossOf) s += ` (runs the ${SHORT[bossOf.key] ?? bossOf.name})`;
+      if (b.tags.includes("stranger")) s += ", new in town";
+      return s;
+    }, whereNow = function(b) {
+      if (b.jailedUntil > world.tick) return "in a cell at the precinct";
+      if (b.at == null) return "walking to the " + (P(b.goal)?.name ?? "somewhere");
+      return b.at === b.home ? "at home" : "at the " + P(b.at)?.name;
+    }, thought = function(b) {
+      const n = b.needs;
+      if (b.jailedUntil > world.tick) return "Counting the bricks in the wall.";
+      if (b.awareness >= 4) return `"I know you're there. I can feel you choosing."`;
+      if (b.awareness >= 3) return `"Someone is watching this city. I'd bet my life on it."`;
+      const lastBig = [...b.memories].reverse().find((m) => Math.abs(m.valence ?? 0) >= 0.6 && world.tick - m.t < TICKS_PER_DAY);
+      if (lastBig) return `Still thinking about it: ${lastBig.text.toLowerCase()}.`;
+      if (n.hunger > 0.75) return "Starving. Anything with gravy.";
+      if (n.rest > 0.8) return "Dead on my feet.";
+      if (b.cash < 3) return "Flat broke. Need a dollar from somewhere.";
+      if (n.social > 0.7) return "Lonely. Could use a friendly face.";
+      const owes = Object.keys(b.owes).length;
+      if (owes) return `I still owe ${B(Number(Object.keys(b.owes)[0]))?.name}. It's on my mind.`;
+      return b.traits.ambition > 0.7 ? "This town is going places, and so am I." : b.traits.warmth > 0.7 ? "Good day for seeing people." : "Same as yesterday. Mostly fine.";
+    }, bondLabel = function(x) {
+      if (x.couple) return "sweetheart";
+      if (x.kin) return x.grudge > 0.8 ? "family, feuding" : "family";
+      if (x.feud || x.grudge > 0.9) return "enemy";
+      if (x.friends) return "friend";
+      if (x.trust > 0.25) return "friendly";
+      if (x.grudge > 0.4) return "sore at";
+      return "acquaintance";
+    }, look = function() {
+      if (!sel) return `<p class="empty">Tap someone on the map, or pick a name from People. Tap a building to see who's inside.</p>`;
+      if (sel.kind === "place") return lookPlace(P(sel.id));
+      const b = B(sel.id);
+      if (!b) return '<p class="empty">Gone.</p>';
+      const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => Math.abs(y.trust) + y.grudge + y.romance + y.kin - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
+      const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
+      const belText = ([k, v]) => {
+        if (k.startsWith("about:")) {
+          const o = B(Number(k.slice(6)));
+          return `${esc(o?.name ?? "Someone")} is ${v.claim === "crook" ? "a crook" : v.claim === "enemy" ? "an enemy" : v.claim === "zealot" ? "a zealot" : "a good sort"}`;
+        }
+        return esc(v.claim);
+      };
+      const m = world.movements.find((x) => x.id === b.movement);
+      return `<h2 class="disp">${follows.has(b.id) ? "\u2605 " : ""}${esc(b.name)}</h2>
+      <p class="muted" style="margin:0">${esc(jobName(b))}, ${b.age} \xB7 lives at ${esc(P(b.home)?.name)} \xB7 $${b.cash}</p>
+      <p style="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
+      ${m ? `<p style="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ", and leads it" : ""}.</p>` : ""}
+      <div class="tools">
+        <button class="btn ${follows.has(b.id) ? "on" : ""}" data-act="follow">${follows.has(b.id) ? "\u2605 Following" : "\u2606 Follow"}</button>
+        <button class="btn ${ride ? "on" : ""}" data-act="ride">${ride ? "Back to city" : "Ride along"}</button>
+      </div>
+      <h3>Your hand</h3>
+      <div class="tools">
+        <button class="btn hand" data-act="give">Give $${CFG.fortune}</button>
+        <button class="btn hand" data-act="take">Take $${-CFG.misfortune}</button>
+        <button class="btn hand" data-act="good">Good rumor</button>
+        <button class="btn hand" data-act="bad">Bad rumor</button>
+      </div>
+      <p class="muted" style="margin:-4px 0 0">To move them, hold and drag their dot on the map.</p>
+      <h3>Waking up</h3>
+      <div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? "f" : ""} ${b.awareness === i ? "now" : ""}">${r}</div>`).join("")}</div>
+      <p class="muted" style="margin:6px 0 0">${b.notable} vivid memories \xB7 ${Math.round(b.oddities * 10) / 10} unexplained things</p>
+      <h3>Who they are now ${b.formative ? `<span class="muted">(changed by ${b.formative} moments)</span>` : ""}</h3>
+      <div class="bars">${TRAITS.map((t) => `<span>${t[0].toUpperCase() + t.slice(1)}</span><div class="bar"><b style="width:${Math.round(b.traits[t] * 100)}%"></b></div>`).join("")}</div>
+      <h3>What they need</h3>
+      <div class="bars">${[["Food", b.needs.hunger], ["Sleep", b.needs.rest], ["Company", b.needs.social]].map(([k, v]) => `<span>${k}</span><div class="bar need"><b style="width:${Math.round(v * 100)}%"></b></div>`).join("")}</div>
+      <h3>What they believe</h3>
+      ${beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join("")}</ul>` : '<p class="empty" style="padding:4px 0">Nothing they would swear to.</p>'}
+      <h3>People</h3>
+      ${bonds.length ? `<ul class="plain">${bonds.map((x) => `<li><a class="who" data-id="${x.other}">${esc(B(x.other)?.name)}</a> <span class="muted">${bondLabel(x)}${b.owes[x.other] ? ` \xB7 owes $${b.owes[x.other]}` : ""}${B(x.other)?.owes?.[b.id] ? ` \xB7 is owed $${B(x.other).owes[b.id]}` : ""}</span></li>`).join("")}</ul>` : '<p class="empty" style="padding:4px 0">Keeps to themselves.</p>'}
+      <h3>What they remember</h3>
+      <ul class="plain">${[...b.memories].reverse().slice(0, 14).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join("") || '<li class="muted">Nothing yet.</li>'}</ul>`;
+    }, lookPlace = function(p) {
+      const here = world.beings.filter((b) => !b.gone && b.at === p.id);
+      const staff = world.beings.filter((b) => !b.gone && b.work === p.id);
+      const status = p.burning > 0 ? "Burned out, rebuilding" : p.flooded ? "Under water" : p.closed ? "Shut by the police" : "Open";
+      const work = p.props.includes("work");
+      return `<h2 class="disp">${esc(p.name)}</h2>
+      <p class="muted" style="margin:0">${status}${p.boss ? ` \xB7 ${esc(B(p.boss)?.name)} calls the shots` : ""}${staff.length ? ` \xB7 ${staff.length} on the payroll` : ""}</p>
+      ${work ? `<h3>Your hand</h3><div class="tools"><button class="btn hand" data-act="boom">Send a boom</button><button class="btn hand" data-act="fire">Start a fire</button></div>` : ""}
+      <h3>Here now (${here.length})</h3>
+      ${here.length ? here.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? "#888"}"></span><span><b>${esc(b.name)}</b><br><small>${esc(jobName(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join("") : '<p class="empty">Empty.</p>'}
+      <h3>Lately</h3>
+      <ul class="plain">${world.events.filter((e) => e.where === p.id && e.weight >= 0.8).slice(-10).reverse().map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${linkNames(e.text, e.who)}</li>`).join("") || '<li class="muted">Quiet.</li>'}</ul>`;
+    }, hand = function() {
+      const list = [...nudges].reverse();
+      return `<h2 class="disp">Your hand</h2>
+      <p class="muted" style="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
+      ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? "off" : ""}"><span><span class="muted">#${n.id} \xB7 ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === "ripple" ? "" : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join("") : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
+      <h3>This city</h3>
+      <p class="muted" style="margin:0">Seed ${esc(seed)} \xB7 same seed and same touches always give the same history.</p>
+      <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? "Tap again to start over" : "New city"}</button></div>`;
+    }, render = function() {
+      const pane = $("#pane");
+      const top = pane.scrollTop;
+      const focusQ = document.activeElement?.id === "q";
+      pane.innerHTML = tab === "paper" ? paper() : tab === "people" ? people() : tab === "look" ? look() : hand();
+      if (tab === "people") {
+        $("#sort").value = peopleSort;
+        if (focusQ) {
+          const q = $("#q");
+          q.focus();
+          q.setSelectionRange(q.value.length, q.value.length);
+        }
+      }
+      pane.scrollTop = top;
+      lastRender = performance.now();
+    }, toast = function(text, hand2) {
+      const el = $("#toast");
+      el.textContent = text;
+      el.style.borderColor = hand2 ? "#e4573d" : "#d9b45b";
+      el.classList.add("on");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("on"), 4200);
+    }, frame = function(now) {
+      const dt = Math.min(0.25, (now - last) / 1e3);
+      last = now;
+      if (speed > 0 && !drag?.lifted) {
+        acc += dt * CFG.ticksPerSecond * speed;
+        const n = Math.floor(acc);
+        if (n > 0) {
+          acc -= n;
+          advance(n);
+        }
+      }
+      $("#clock").textContent = `${dateOf(world.tick)}, 1924 \xB7 ${timeOf(world.tick)}`;
+      draw(speed > 0 ? Math.min(1, acc) : 1, now);
+      const interacting = document.activeElement?.id === "q" || document.activeElement?.id === "sort";
+      if (dirty && !interacting && now - lastRender > (tab === "look" ? 700 : 1200)) {
+        dirty = false;
+        render();
+      }
+      if (now - saveAt > 1e4) {
+        saveAt = now;
+        save();
+      }
+      requestAnimationFrame(frame);
+    };
+    const CFG = {
+      ticksPerSecond: 1,
+      // 1x speed: a game day is about 2.4 minutes
+      checkpointEvery: TICKS_PER_DAY,
+      keepCheckpoints: 40,
+      slowDownWeight: 4,
+      // big events drop fast-forward back to 1x
+      paperMinWeight: 1.5,
+      storageKey: "world_builder.v1",
+      fortune: 40,
+      misfortune: -25
+    };
+    const RUNGS = ["Looping", "Remembering", "Reflecting", "Noticing", "Resisting"];
+    const TRAITS = ["ambition", "warmth", "nerve", "honesty", "piety", "curiosity"];
+    const GROUP = {
+      dockworker: "#e4573d",
+      hand: "#e4573d",
+      railman: "#e4573d",
+      ironworker: "#e4573d",
+      clerk: "#3d7be0",
+      banker: "#3d7be0",
+      reporter: "#3d7be0",
+      patrolman: "#1f3f8f",
+      cook: "#d9b45b",
+      musician: "#d9b45b",
+      barber: "#d9b45b",
+      grocer: "#d9b45b",
+      preacher: "#b98ad0",
+      drifter: "#8d8a82",
+      heir: "#f4efe3"
+    };
+    const PLACE_FILL = {
+      docks: "#5b4a3f",
+      warehouse: "#5b4a3f",
+      railyard: "#5b4a3f",
+      ironworks: "#4a3d35",
+      cityhall: "#245766",
+      bank: "#245766",
+      clarion: "#245766",
+      precinct: "#1f3f5f",
+      diner: "#8f5a2e",
+      jazz: "#2d2a4a",
+      backroom: "#3c2b2b",
+      church: "#5e3b55",
+      park: "#3f7a4c",
+      market: "#8f5a2e"
+    };
+    const SHORT = { docks: "Docks", warehouse: "Warehouse", railyard: "Rail Yard", ironworks: "Ironworks", cityhall: "City Hall", bank: "Bank", clarion: "Clarion", precinct: "Precinct", diner: "Diner", jazz: "Blue Note", backroom: "Back Room", church: "St. Brigid's", park: "Park", market: "Market", board1: "Canal St.", board2: "Water St.", tenA: "Tenements E", tenB: "Tenements W", elm1: "Elm Flats", elm2: "Elm Houses", hill: "Hilltop" };
+    let seed, world, nudges, nextNudge, follows, speed = 1, acc = 0, checkpoints = /* @__PURE__ */ new Map();
+    let sel = null;
+    let tab = "paper", ride = false, peopleSort = "watch", peopleQuery = "", paperMine = false;
+    let prevPos = /* @__PURE__ */ new Map();
+    const $ = (s) => document.querySelector(s);
+    const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+    const B = (id) => world.beings.find((b) => b.id === id);
+    const P = (id) => world.places.find((p) => p.id === id);
+    window.claude?.hot?.snapshot?.(() => save());
+    let lastEventCount = 0;
+    const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    const stamp = (t) => `Day ${dayOf(t) + 1} \xB7 ${timeOf(t)}`;
+    const cv = $("#map"), ctx = cv.getContext("2d");
+    let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
+    const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s;
+    const pt = (e) => {
+      const r = cv.getBoundingClientRect();
+      return [e.clientX - r.left, e.clientY - r.top];
+    };
+    cv.addEventListener("pointerdown", (e) => {
+      $("#hint").hidden = true;
+      const [x, y] = pt(e);
+      const b = hitBeing(x, y);
+      drag = { id: b?.id ?? null, x0: x, y0: y, x, y, lifted: false, over: null };
+      if (b) drag.timer = setTimeout(() => {
+        if (drag && !drag.lifted) {
+          drag.lifted = true;
+          navigator.vibrate?.(15);
+          dirty = true;
+        }
+      }, 320);
+      cv.setPointerCapture(e.pointerId);
+    });
+    cv.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const [x, y] = pt(e);
+      drag.x = x;
+      drag.y = y;
+      if (drag.id && !drag.lifted && Math.hypot(x - drag.x0, y - drag.y0) > 10) drag.lifted = true;
+      if (drag.lifted) {
+        drag.over = hitPlace(x, y)?.id ?? null;
+        dirty = true;
+      }
+    });
+    cv.addEventListener("pointerup", (e) => {
+      if (!drag) return;
+      clearTimeout(drag.timer);
+      const d = drag;
+      drag = null;
+      if (d.lifted) {
+        if (d.over) {
+          nudge({ type: "move", being: d.id, place: d.over });
+          select("being", d.id);
+        }
+      } else {
+        const b = hitBeing(d.x, d.y);
+        if (b) select("being", b.id);
+        else {
+          const p = hitPlace(d.x, d.y);
+          if (p) select("place", p.id);
+          else {
+            sel = null;
+            ride = false;
+            layout();
+            render();
+          }
+        }
+      }
+      dirty = true;
+    });
+    cv.addEventListener("pointercancel", () => {
+      if (drag) clearTimeout(drag.timer);
+      drag = null;
+      dirty = true;
+    });
+    document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => setTab(b.dataset.tab)));
+    document.querySelectorAll(".speeds button").forEach((b) => b.addEventListener("click", () => setSpeed(Number(b.dataset.s))));
+    const rungDots = (b) => [1, 2, 3, 4].map((r) => `<i class="${b.awareness >= r ? "f" : ""}"></i>`).join("");
+    let confirmNew = false;
+    let lastRender = 0;
+    $("#pane").addEventListener("click", (e) => {
+      const t = e.target.closest("[data-act],[data-id],[data-undo]");
+      if (!t) return;
+      if (t.dataset.undo) return removeNudge(Number(t.dataset.undo)), render();
+      if (t.dataset.id && !t.dataset.act) return select("being", Number(t.dataset.id));
+      const a = t.dataset.act;
+      if (a === "paperAll") paperMine = false;
+      if (a === "paperMine") paperMine = true;
+      if (a === "newcity") {
+        if (!confirmNew) {
+          confirmNew = true;
+          render();
+          setTimeout(() => {
+            confirmNew = false;
+          }, 4e3);
+          return;
+        }
+        confirmNew = false;
+        fresh(String(Date.now() % 1e9));
+        save();
+        layout();
+        setTab("paper");
+        return;
+      }
+      if (sel?.kind === "being") {
+        const id = sel.id;
+        if (a === "follow") {
+          follows.has(id) ? follows.delete(id) : follows.add(id);
+          save();
+        }
+        if (a === "ride") {
+          ride = !ride;
+          layout();
+        }
+        if (a === "give") nudge({ type: "fortune", being: id, amount: CFG.fortune });
+        if (a === "take") nudge({ type: "fortune", being: id, amount: CFG.misfortune });
+        if (a === "good") nudge({ type: "rumor", being: id, claim: "good" });
+        if (a === "bad") nudge({ type: "rumor", being: id, claim: "bad" });
+      }
+      if (sel?.kind === "place") {
+        if (a === "fire") nudge({ type: "luck", place: sel.id, kind: "fire" });
+        if (a === "boom") nudge({ type: "luck", place: sel.id, kind: "boom" });
+      }
+      render();
+    });
+    $("#pane").addEventListener("input", (e) => {
+      if (e.target.id === "q") {
+        peopleQuery = e.target.value;
+        render();
+      }
+      if (e.target.id === "sort") {
+        peopleSort = e.target.value;
+        render();
+      }
+    });
+    let toastTimer;
+    let last = performance.now(), saveAt = 0;
+    const returning = load();
+    lastEventCount = world.events.length;
+    checkpoints.set(world.tick, structuredClone(world));
+    new ResizeObserver(() => layout()).observe($("#mapwrap"));
+    layout();
+    render();
+    if (!returning) {
+      $("#intro").hidden = false;
+      setSpeed(0);
+    }
+    $("#go").addEventListener("click", () => {
+      $("#intro").hidden = true;
+      setSpeed(1);
+    });
+    requestAnimationFrame(frame);
+    window.__wb = { get world() {
+      return world;
+    }, nudge, removeNudge, advance, select, setTab };
+  }
+})();
+</script>
+
+</head>
+</html>

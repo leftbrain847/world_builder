@@ -1,0 +1,534 @@
+import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing } from '../engine/mold.js';
+import { boomtown as lens } from '../lens/boomtown.js';
+
+{
+  // ------------------------------------------------------------ config (reconfigure here)
+  const CFG = {
+    ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
+    checkpointEvery: TICKS_PER_DAY,
+    keepCheckpoints: 40,
+    slowDownWeight: 4, // big events drop fast-forward back to 1x
+    paperMinWeight: 1.5,
+    storageKey: 'world_builder.v1',
+    fortune: 40,
+    misfortune: -25,
+  };
+  const RUNGS = ['Looping', 'Remembering', 'Reflecting', 'Noticing', 'Resisting'];
+  const TRAITS = ['ambition', 'warmth', 'nerve', 'honesty', 'piety', 'curiosity'];
+  const GROUP = {
+    dockworker: '#e4573d', hand: '#e4573d', railman: '#e4573d', ironworker: '#e4573d',
+    clerk: '#3d7be0', banker: '#3d7be0', reporter: '#3d7be0', patrolman: '#1f3f8f',
+    cook: '#d9b45b', musician: '#d9b45b', barber: '#d9b45b', grocer: '#d9b45b', preacher: '#b98ad0',
+    drifter: '#8d8a82', heir: '#f4efe3',
+  };
+  const PLACE_FILL = {
+    docks: '#5b4a3f', warehouse: '#5b4a3f', railyard: '#5b4a3f', ironworks: '#4a3d35',
+    cityhall: '#245766', bank: '#245766', clarion: '#245766', precinct: '#1f3f5f', diner: '#8f5a2e',
+    jazz: '#2d2a4a', backroom: '#3c2b2b', church: '#5e3b55', park: '#3f7a4c', market: '#8f5a2e',
+  };
+  const SHORT = { docks: 'Docks', warehouse: 'Warehouse', railyard: 'Rail Yard', ironworks: 'Ironworks', cityhall: 'City Hall', bank: 'Bank', clarion: 'Clarion', precinct: 'Precinct', diner: 'Diner', jazz: 'Blue Note', backroom: 'Back Room', church: "St. Brigid's", park: 'Park', market: 'Market', board1: 'Canal St.', board2: 'Water St.', tenA: 'Tenements E', tenB: 'Tenements W', elm1: 'Elm Flats', elm2: 'Elm Houses', hill: 'Hilltop' };
+
+  // ------------------------------------------------------------ state
+  let seed, world, nudges, nextNudge, follows, speed = 1, acc = 0, checkpoints = new Map();
+  let sel = null; // {kind:'being'|'place', id}
+  let tab = 'paper', ride = false, peopleSort = 'watch', peopleQuery = '', paperMine = false;
+  let prevPos = new Map();
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+  const B = (id) => world.beings.find((b) => b.id === id);
+  const P = (id) => world.places.find((p) => p.id === id);
+
+  function load() {
+    let saved = null;
+    try { saved = window.claude?.hot?.data?.seed ? window.claude.hot.data : JSON.parse(localStorage.getItem(CFG.storageKey) || 'null'); } catch { saved = null; }
+    if (saved?.seed) {
+      seed = saved.seed; nudges = saved.nudges ?? []; follows = new Set(saved.follows ?? []);
+      nextNudge = nudges.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+      world = runTo(lens, seed, nudges, saved.tick ?? lens.startHour * 6);
+      return true;
+    }
+    fresh(String(Date.now() % 1e9));
+    return false;
+  }
+  function fresh(s) {
+    seed = s; nudges = []; nextNudge = 1; follows = new Set(); checkpoints = new Map(); sel = null; ride = false;
+    world = createWorld(lens, seed);
+    checkpoints.set(world.tick, structuredClone(world));
+  }
+  function save() {
+    const data = { seed, nudges, tick: world.tick, follows: [...follows] };
+    try { localStorage.setItem(CFG.storageKey, JSON.stringify(data)); } catch {}
+    return data;
+  }
+  window.claude?.hot?.snapshot?.(() => save());
+
+  // ------------------------------------------------------------ time
+  let lastEventCount = 0;
+  function advance(n) {
+    for (let i = 0; i < n; i++) {
+      for (const b of world.beings) prevPos.set(b.id, [b.x, b.y]);
+      step(world, lens);
+      if (world.tick % CFG.checkpointEvery === 0) {
+        checkpoints.set(world.tick, structuredClone(world));
+        if (checkpoints.size > CFG.keepCheckpoints) checkpoints.delete(checkpoints.keys().next().value);
+      }
+    }
+    const fresh = world.events.slice(lastEventCount);
+    lastEventCount = world.events.length;
+    const big = fresh.filter((e) => e.weight >= CFG.slowDownWeight);
+    if (big.length) {
+      toast(big[big.length - 1].text);
+      if (speed > 1) setSpeed(1);
+    } else {
+      const mine = fresh.filter((e) => e.who?.some((id) => follows.has(id)) && e.weight >= 1);
+      if (mine.length) toast('★ ' + mine[mine.length - 1].text);
+    }
+    if (fresh.length) dirty = true;
+  }
+  function setSpeed(s) {
+    speed = s;
+    document.querySelectorAll('.speeds button').forEach((b) => b.classList.toggle('on', Number(b.dataset.s) === s));
+  }
+
+  // ------------------------------------------------------------ the hand
+  function nudge(n) {
+    n.id = nextNudge++; n.t = world.tick;
+    nudges.push(n);
+    applyNudge(world, lens, n);
+    lastEventCount = world.events.length;
+    const last = world.events[world.events.length - 1];
+    if (last?.nudge === n.id) toast(last.text, true);
+    save(); dirty = true;
+  }
+  function removeNudge(id) {
+    const n = nudges.find((x) => x.id === id);
+    if (!n || n.removed) return;
+    n.removed = true;
+    const target = world.tick;
+    let from = null;
+    for (const [t, cp] of checkpoints) if (t <= n.t && (!from || t > from.tick)) from = cp;
+    for (const t of [...checkpoints.keys()]) if (t > n.t) checkpoints.delete(t);
+    world = runTo(lens, seed, nudges, target, undefined, from);
+    lastEventCount = world.events.length;
+    // the city feels the rewind
+    nudge({ type: 'ripple', undo: id });
+    toast(`Took back touch #${id}. The city ran again without it.`, true);
+  }
+  function describe(n) {
+    const who = n.being ? B(n.being)?.name ?? 'someone' : '';
+    const where = n.place ? P(n.place)?.name ?? 'somewhere' : '';
+    switch (n.type) {
+      case 'move': return `Dropped ${who} at the ${where}`;
+      case 'fortune': return n.amount >= 0 ? `Gave ${who} $${n.amount}` : `Took $${-n.amount} from ${who}`;
+      case 'rumor': return `Started a ${n.claim === 'good' ? 'good' : 'bad'} rumor about ${who}`;
+      case 'luck': return n.kind === 'fire' ? `Set the ${where} on fire` : `Sent a boom to the ${where}`;
+      case 'ripple': return `Took back touch #${n.undo}; the city felt it`;
+      default: return n.type;
+    }
+  }
+
+  // ------------------------------------------------------------ clock
+  const DOW = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  function dateOf(tick) {
+    const d = new Date(Date.UTC(lens.epoch.year, lens.epoch.month, lens.epoch.day + dayOf(tick)));
+    return `${DOW[dayOf(tick) % 7]}, ${d.toLocaleString('en-US', { month: 'short', timeZone: 'UTC' })} ${d.getUTCDate()}`;
+  }
+  function timeOf(tick) {
+    const h = hourOf(tick), m = (tick % 6) * 10;
+    return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
+  }
+  const stamp = (t) => `Day ${dayOf(t) + 1} · ${timeOf(t)}`;
+
+  // ------------------------------------------------------------ map drawing
+  const cv = $('#map'), ctx = cv.getContext('2d');
+  let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
+  function layout() {
+    const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const L = world.land, pad = 8;
+    let s = Math.min((r.width - pad * 2) / L.w, (r.height - pad * 2) / L.h);
+    let ox = (r.width - L.w * s) / 2, oy = (r.height - L.h * s) / 2;
+    if (ride && sel?.kind === 'being') {
+      const b = B(sel.id), z = 2.4;
+      s *= z;
+      ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s;
+    }
+    view = { s, ox, oy, w: r.width, h: r.height };
+    dirty = true;
+  }
+  const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s;
+
+  function drawLand() {
+    const L = world.land, s = view.s;
+    for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
+      const h = L.height[y * L.w + x];
+      if (h < L.level) {
+        const deep = Math.min(1, (L.level - h) * 8);
+        ctx.fillStyle = `rgb(${Math.round(110 - deep * 50)},${Math.round(165 - deep * 50)},${Math.round(180 - deep * 30)})`;
+      } else {
+        const k = Math.min(1, h / 0.95);
+        ctx.fillStyle = `rgb(${Math.round(196 + k * 40)},${Math.round(208 + k * 18)},${Math.round(176 + k * 22)})`;
+      }
+      ctx.fillRect(sx(x), sy(y), s + 0.6, s + 0.6);
+    }
+    // streets
+    ctx.fillStyle = '#efe8d4';
+    for (const x of [11.3, 22.2]) ctx.fillRect(sx(x), sy(0), s * 0.9, L.h * s);
+    for (const y of [9.6, 17.4, 25.3, 33.8, 42.3]) ctx.fillRect(sx(4), sy(y), (L.w - 4) * s, s * 0.9);
+    ctx.strokeStyle = '#d9b45b55'; ctx.lineWidth = 1;
+    for (const x of [11.3, 22.2]) { ctx.beginPath(); ctx.moveTo(sx(x + 0.45), sy(0)); ctx.lineTo(sx(x + 0.45), sy(L.h)); ctx.stroke(); }
+  }
+
+  function drawPlaces(time) {
+    const s = view.s;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const p of world.places) {
+      const x = sx(p.x), y = sy(p.y), w = p.w * s, h = p.h * s;
+      const home = p.props.includes('home');
+      ctx.fillStyle = home ? '#cbbd98' : PLACE_FILL[p.key] ?? '#555';
+      ctx.fillRect(x, y, w, h);
+      if (home) { ctx.fillStyle = '#b4a47c'; for (let i = 0; i < p.w; i++) ctx.fillRect(x + i * s + s * 0.15, y + s * 0.15, s * 0.7, h - s * 0.3); }
+      // deco inner rule
+      ctx.strokeStyle = sel?.kind === 'place' && sel.id === p.id ? '#e4573d' : '#d9b45b';
+      ctx.lineWidth = sel?.kind === 'place' && sel.id === p.id ? 3 : 1.2;
+      ctx.strokeRect(x + 2.5, y + 2.5, w - 5, h - 5);
+      if (p.burning > 0) {
+        const f = 0.55 + 0.25 * Math.sin(time / 120 + p.id);
+        ctx.fillStyle = `rgba(240,110,40,${f})`; ctx.fillRect(x, y, w, h);
+      }
+      if (p.flooded) { ctx.fillStyle = 'rgba(70,130,160,.55)'; ctx.fillRect(x, y, w, h); }
+      if (p.closed) {
+        ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip(); ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = 3;
+        for (let i = -h; i < w; i += 9) { ctx.beginPath(); ctx.moveTo(x + i, y + h); ctx.lineTo(x + i + h, y); ctx.stroke(); }
+        ctx.restore();
+      }
+      if (drag?.over === p.id) { ctx.strokeStyle = '#e4573d'; ctx.lineWidth = 3; ctx.strokeRect(x - 2, y - 2, w + 4, h + 4); }
+      const label = SHORT[p.key] ?? p.name;
+      const fs = Math.max(11, Math.min(14, s * 1.1));
+      ctx.font = `700 ${fs}px "Futura","Avenir Next",system-ui,sans-serif`;
+      if (ctx.measureText(label).width < w + 18) {
+        const ly = y + h - fs * 0.75;
+        ctx.lineWidth = 3; ctx.strokeStyle = home ? '#cbbd98' : PLACE_FILL[p.key] ?? '#555';
+        ctx.strokeText(label, x + w / 2, ly);
+        ctx.fillStyle = home ? '#2a261d' : '#f4efe3';
+        ctx.fillText(label, x + w / 2, ly);
+      }
+    }
+  }
+
+  function drawPeople(alpha, time) {
+    const s = view.s, r = Math.max(3.2, Math.min(7, s * 0.42));
+    for (const b of world.beings) {
+      if (b.gone || drag?.id === b.id) continue;
+      const pp = prevPos.get(b.id) ?? [b.x, b.y];
+      const x = sx(pp[0] + (b.x - pp[0]) * alpha), y = sy(pp[1] + (b.y - pp[1]) * alpha);
+      if (b.awareness >= 3) {
+        ctx.beginPath(); ctx.arc(x, y, r + 3 + Math.sin(time / 300 + b.id) * 1.2, 0, 7);
+        ctx.fillStyle = 'rgba(217,180,91,.45)'; ctx.fill();
+      }
+      ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+      ctx.fillStyle = GROUP[b.job] ?? '#888'; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = '#1d1b17'; ctx.stroke();
+      if (b.tags.includes('stranger')) { ctx.beginPath(); ctx.arc(x, y, r * 0.4, 0, 7); ctx.fillStyle = '#1d1b17'; ctx.fill(); }
+      if (follows.has(b.id)) star(x, y - r - 6, 5);
+      if (sel?.kind === 'being' && sel.id === b.id) {
+        ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e4573d'; ctx.stroke();
+        nameTag(b.name, x, y - r - (follows.has(b.id) ? 18 : 10));
+      }
+    }
+    if (drag?.lifted) {
+      const b = B(drag.id);
+      ctx.beginPath(); ctx.arc(drag.x, drag.y + 10, r * 1.4, 0, 7); ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.fill();
+      ctx.beginPath(); ctx.arc(drag.x, drag.y - 6, r * 1.6, 0, 7); ctx.fillStyle = GROUP[b.job] ?? '#888'; ctx.fill();
+      ctx.lineWidth = 2; ctx.strokeStyle = '#e4573d'; ctx.stroke();
+      nameTag(b.name + (drag.over ? ' → ' + (SHORT[P(drag.over).key] ?? P(drag.over).name) : ''), drag.x, drag.y - r * 1.6 - 16);
+    }
+  }
+  function star(x, y, r) {
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, rr = i % 2 ? r * 0.45 : r; ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr); }
+    ctx.closePath(); ctx.fillStyle = '#d9b45b'; ctx.fill(); ctx.strokeStyle = '#1d1b17'; ctx.lineWidth = 1; ctx.stroke();
+  }
+  function nameTag(text, x, y) {
+    ctx.font = '600 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    const w = ctx.measureText(text).width + 12;
+    const cx = Math.max(w / 2 + 4, Math.min(view.w - w / 2 - 4, x));
+    ctx.fillStyle = '#1d1b17e8'; ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 11, w, 22, 5); ctx.fill();
+    ctx.fillStyle = '#f4efe3'; ctx.fillText(text, cx, y);
+  }
+
+  function draw(alpha, time) {
+    if (ride) layout();
+    ctx.fillStyle = '#0e3a34'; ctx.fillRect(0, 0, view.w, view.h);
+    drawLand(); drawPlaces(time); drawPeople(alpha, time);
+    // night falls over the city
+    const h = hourOf(world.tick) + (world.tick % 6) / 6;
+    const dark = h >= 20 || h < 5 ? 0.32 : h >= 18 ? (h - 18) * 0.16 : h < 7 ? (7 - h) * 0.16 : 0;
+    if (dark > 0) { ctx.fillStyle = `rgba(10,20,40,${dark})`; ctx.fillRect(0, 0, view.w, view.h); }
+  }
+
+  // ------------------------------------------------------------ input: tap, hold, drag, drop
+  function hitBeing(px, py) {
+    let best = null, bd = 18;
+    for (const b of world.beings) {
+      if (b.gone) continue;
+      const d = Math.hypot(sx(b.x) - px, sy(b.y) - py);
+      if (d < bd) { bd = d; best = b; }
+    }
+    return best;
+  }
+  function hitPlace(px, py) {
+    const x = (px - view.ox) / view.s, y = (py - view.oy) / view.s;
+    return world.places.find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
+  }
+  const pt = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  cv.addEventListener('pointerdown', (e) => {
+    $('#hint').hidden = true;
+    const [x, y] = pt(e);
+    const b = hitBeing(x, y);
+    drag = { id: b?.id ?? null, x0: x, y0: y, x, y, lifted: false, over: null };
+    if (b) drag.timer = setTimeout(() => { if (drag && !drag.lifted) { drag.lifted = true; navigator.vibrate?.(15); dirty = true; } }, 320);
+    cv.setPointerCapture(e.pointerId);
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const [x, y] = pt(e);
+    drag.x = x; drag.y = y;
+    if (drag.id && !drag.lifted && Math.hypot(x - drag.x0, y - drag.y0) > 10) drag.lifted = true;
+    if (drag.lifted) { drag.over = hitPlace(x, y)?.id ?? null; dirty = true; }
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!drag) return;
+    clearTimeout(drag.timer);
+    const d = drag; drag = null;
+    if (d.lifted) {
+      if (d.over) { nudge({ type: 'move', being: d.id, place: d.over }); select('being', d.id); }
+    } else {
+      const b = hitBeing(d.x, d.y);
+      if (b) select('being', b.id);
+      else { const p = hitPlace(d.x, d.y); if (p) select('place', p.id); else { sel = null; ride = false; layout(); render(); } }
+    }
+    dirty = true;
+  });
+  cv.addEventListener('pointercancel', () => { if (drag) clearTimeout(drag.timer); drag = null; dirty = true; });
+
+  function select(kind, id) {
+    sel = { kind, id };
+    if (kind !== 'being') ride = false;
+    setTab('look');
+    layout();
+  }
+
+  // ------------------------------------------------------------ panels
+  function setTab(t) { tab = t; document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t)); render(); }
+  document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+  document.querySelectorAll('.speeds button').forEach((b) => b.addEventListener('click', () => setSpeed(Number(b.dataset.s))));
+
+  function linkNames(text, ids) {
+    let out = esc(text);
+    for (const id of ids ?? []) {
+      const b = B(id); if (!b) continue;
+      const n = esc(b.name);
+      out = out.split(n).join(`<a class="who" data-id="${id}">${n}</a>`);
+    }
+    return out;
+  }
+  function paper() {
+    const evs = world.events.filter((e) => e.weight >= CFG.paperMinWeight || e.nudge || (paperMine && e.who?.some((id) => follows.has(id))))
+      .filter((e) => !paperMine || e.who?.some((id) => follows.has(id)) || e.nudge).slice(-80).reverse();
+    return `<div class="mast"><b class="disp">The Daily Clarion</b><span>${esc(dateOf(world.tick))}, 1924 · ${world.beings.filter((b) => !b.gone).length} souls · ${world.roles.mayor ? 'Mayor ' + esc(B(world.roles.mayor)?.name) : 'No mayor yet'}</span></div>
+      <div class="tools"><button class="btn ${paperMine ? '' : 'on'}" data-act="paperAll">Whole city</button><button class="btn ${paperMine ? 'on' : ''}" data-act="paperMine">★ My people (${follows.size})</button></div>
+      ${evs.length ? evs.map((e) => `<div class="story ${e.weight >= 3.5 ? 'big' : ''} ${e.nudge ? 'hand' : ''}"><time>${stamp(e.t)}${e.nudge ? ' · your hand' : ''}</time><p>${linkNames(e.text, e.who)}</p></div>`).join('') : `<p class="empty">${paperMine ? 'Star someone in the Look tab and their story collects here.' : 'Nothing yet. The city is waking up.'}</p>`}`;
+  }
+
+  function recentDrama(b) { return b.memories.filter((m) => world.tick - m.t < 2 * TICKS_PER_DAY).reduce((s, m) => s + Math.abs(m.valence ?? 0) * (m.weight ?? 1), 0) + b.oddities * 0.5; }
+  function people() {
+    const q = peopleQuery.toLowerCase();
+    let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? '').includes(q)));
+    const key = { watch: (b) => -recentDrama(b), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
+    list.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.id - b.id; });
+    return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
+      ${list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join('')}`;
+  }
+  const rungDots = (b) => [1, 2, 3, 4].map((r) => `<i class="${b.awareness >= r ? 'f' : ''}"></i>`).join('');
+  function jobName(b) {
+    const map = { dockworker: 'Dockworker', hand: 'Warehouse hand', railman: 'Rail man', ironworker: 'Ironworker', clerk: 'City clerk', banker: 'Banker', reporter: 'Reporter', patrolman: 'Police officer', cook: 'Diner cook', musician: 'Musician', barber: 'Barber', preacher: 'Preacher', grocer: 'Grocer', drifter: 'Out of work', heir: 'Family money' };
+    let s = map[b.job] ?? b.job;
+    if (world.roles.mayor === b.id) s = 'Mayor · ' + s;
+    const bossOf = world.places.find((p) => p.boss === b.id);
+    if (bossOf) s += ` (runs the ${SHORT[bossOf.key] ?? bossOf.name})`;
+    if (b.tags.includes('stranger')) s += ', new in town';
+    return s;
+  }
+  function whereNow(b) {
+    if (b.jailedUntil > world.tick) return 'in a cell at the precinct';
+    if (b.at == null) return 'walking to the ' + (P(b.goal)?.name ?? 'somewhere');
+    return b.at === b.home ? 'at home' : 'at the ' + P(b.at)?.name;
+  }
+  function thought(b) {
+    const n = b.needs;
+    if (b.jailedUntil > world.tick) return 'Counting the bricks in the wall.';
+    if (b.awareness >= 4) return '"I know you\'re there. I can feel you choosing."';
+    if (b.awareness >= 3) return '"Someone is watching this city. I\'d bet my life on it."';
+    const lastBig = [...b.memories].reverse().find((m) => Math.abs(m.valence ?? 0) >= 0.6 && world.tick - m.t < TICKS_PER_DAY);
+    if (lastBig) return `Still thinking about it: ${lastBig.text.toLowerCase()}.`;
+    if (n.hunger > 0.75) return 'Starving. Anything with gravy.';
+    if (n.rest > 0.8) return 'Dead on my feet.';
+    if (b.cash < 3) return 'Flat broke. Need a dollar from somewhere.';
+    if (n.social > 0.7) return 'Lonely. Could use a friendly face.';
+    const owes = Object.keys(b.owes).length;
+    if (owes) return `I still owe ${B(Number(Object.keys(b.owes)[0]))?.name}. It's on my mind.`;
+    return b.traits.ambition > 0.7 ? 'This town is going places, and so am I.' : b.traits.warmth > 0.7 ? 'Good day for seeing people.' : 'Same as yesterday. Mostly fine.';
+  }
+  function bondLabel(x) {
+    if (x.couple) return 'sweetheart';
+    if (x.kin) return x.grudge > 0.8 ? 'family, feuding' : 'family';
+    if (x.feud || x.grudge > 0.9) return 'enemy';
+    if (x.friends) return 'friend';
+    if (x.trust > 0.25) return 'friendly';
+    if (x.grudge > 0.4) return 'sore at';
+    return 'acquaintance';
+  }
+  function look() {
+    if (!sel) return `<p class="empty">Tap someone on the map, or pick a name from People. Tap a building to see who's inside.</p>`;
+    if (sel.kind === 'place') return lookPlace(P(sel.id));
+    const b = B(sel.id);
+    if (!b) return '<p class="empty">Gone.</p>';
+    const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => (Math.abs(y.trust) + y.grudge + y.romance + y.kin) - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
+    const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
+    const belText = ([k, v]) => {
+      if (k.startsWith('about:')) { const o = B(Number(k.slice(6))); return `${esc(o?.name ?? 'Someone')} is ${v.claim === 'crook' ? 'a crook' : v.claim === 'enemy' ? 'an enemy' : v.claim === 'zealot' ? 'a zealot' : 'a good sort'}`; }
+      return esc(v.claim);
+    };
+    const m = world.movements.find((x) => x.id === b.movement);
+    return `<h2 class="disp">${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</h2>
+      <p class="muted" style="margin:0">${esc(jobName(b))}, ${b.age} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
+      <p style="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
+      ${m ? `<p style="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ', and leads it' : ''}.</p>` : ''}
+      <div class="tools">
+        <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>
+        <button class="btn ${ride ? 'on' : ''}" data-act="ride">${ride ? 'Back to city' : 'Ride along'}</button>
+      </div>
+      <h3>Your hand</h3>
+      <div class="tools">
+        <button class="btn hand" data-act="give">Give $${CFG.fortune}</button>
+        <button class="btn hand" data-act="take">Take $${-CFG.misfortune}</button>
+        <button class="btn hand" data-act="good">Good rumor</button>
+        <button class="btn hand" data-act="bad">Bad rumor</button>
+      </div>
+      <p class="muted" style="margin:-4px 0 0">To move them, hold and drag their dot on the map.</p>
+      <h3>Waking up</h3>
+      <div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? 'f' : ''} ${b.awareness === i ? 'now' : ''}">${r}</div>`).join('')}</div>
+      <p class="muted" style="margin:6px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>
+      <h3>Who they are now ${b.formative ? `<span class="muted">(changed by ${b.formative} moments)</span>` : ''}</h3>
+      <div class="bars">${TRAITS.map((t) => `<span>${t[0].toUpperCase() + t.slice(1)}</span><div class="bar"><b style="width:${Math.round(b.traits[t] * 100)}%"></b></div>`).join('')}</div>
+      <h3>What they need</h3>
+      <div class="bars">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}</span><div class="bar need"><b style="width:${Math.round(v * 100)}%"></b></div>`).join('')}</div>
+      <h3>What they believe</h3>
+      ${beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join('')}</ul>` : '<p class="empty" style="padding:4px 0">Nothing they would swear to.</p>'}
+      <h3>People</h3>
+      ${bonds.length ? `<ul class="plain">${bonds.map((x) => `<li><a class="who" data-id="${x.other}">${esc(B(x.other)?.name)}</a> <span class="muted">${bondLabel(x)}${b.owes[x.other] ? ` · owes $${b.owes[x.other]}` : ''}${B(x.other)?.owes?.[b.id] ? ` · is owed $${B(x.other).owes[b.id]}` : ''}</span></li>`).join('')}</ul>` : '<p class="empty" style="padding:4px 0">Keeps to themselves.</p>'}
+      <h3>What they remember</h3>
+      <ul class="plain">${[...b.memories].reverse().slice(0, 14).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul>`;
+  }
+  function lookPlace(p) {
+    const here = world.beings.filter((b) => !b.gone && b.at === p.id);
+    const staff = world.beings.filter((b) => !b.gone && b.work === p.id);
+    const status = p.burning > 0 ? 'Burned out, rebuilding' : p.flooded ? 'Under water' : p.closed ? 'Shut by the police' : 'Open';
+    const work = p.props.includes('work');
+    return `<h2 class="disp">${esc(p.name)}</h2>
+      <p class="muted" style="margin:0">${status}${p.boss ? ` · ${esc(B(p.boss)?.name)} calls the shots` : ''}${staff.length ? ` · ${staff.length} on the payroll` : ''}</p>
+      ${work ? `<h3>Your hand</h3><div class="tools"><button class="btn hand" data-act="boom">Send a boom</button><button class="btn hand" data-act="fire">Start a fire</button></div>` : ''}
+      <h3>Here now (${here.length})</h3>
+      ${here.length ? here.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${esc(b.name)}</b><br><small>${esc(jobName(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join('') : '<p class="empty">Empty.</p>'}
+      <h3>Lately</h3>
+      <ul class="plain">${world.events.filter((e) => e.where === p.id && e.weight >= 0.8).slice(-10).reverse().map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${linkNames(e.text, e.who)}</li>`).join('') || '<li class="muted">Quiet.</li>'}</ul>`;
+  }
+  function hand() {
+    const list = [...nudges].reverse();
+    return `<h2 class="disp">Your hand</h2>
+      <p class="muted" style="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
+      ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}"><span><span class="muted">#${n.id} · ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join('') : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
+      <h3>This city</h3>
+      <p class="muted" style="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.</p>
+      <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
+  }
+  let confirmNew = false;
+
+  let lastRender = 0;
+  function render() {
+    const pane = $('#pane');
+    const top = pane.scrollTop;
+    const focusQ = document.activeElement?.id === 'q';
+    pane.innerHTML = tab === 'paper' ? paper() : tab === 'people' ? people() : tab === 'look' ? look() : hand();
+    if (tab === 'people') { $('#sort').value = peopleSort; if (focusQ) { const q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
+    pane.scrollTop = top;
+    lastRender = performance.now();
+  }
+  $('#pane').addEventListener('click', (e) => {
+    const t = e.target.closest('[data-act],[data-id],[data-undo]');
+    if (!t) return;
+    if (t.dataset.undo) return removeNudge(Number(t.dataset.undo)), render();
+    if (t.dataset.id && !t.dataset.act) return select('being', Number(t.dataset.id));
+    const a = t.dataset.act;
+    if (a === 'paperAll') paperMine = false;
+    if (a === 'paperMine') paperMine = true;
+    if (a === 'newcity') { if (!confirmNew) { confirmNew = true; render(); setTimeout(() => { confirmNew = false; }, 4000); return; } confirmNew = false; fresh(String(Date.now() % 1e9)); save(); layout(); setTab('paper'); return; }
+    if (sel?.kind === 'being') {
+      const id = sel.id;
+      if (a === 'follow') { follows.has(id) ? follows.delete(id) : follows.add(id); save(); }
+      if (a === 'ride') { ride = !ride; layout(); }
+      if (a === 'give') nudge({ type: 'fortune', being: id, amount: CFG.fortune });
+      if (a === 'take') nudge({ type: 'fortune', being: id, amount: CFG.misfortune });
+      if (a === 'good') nudge({ type: 'rumor', being: id, claim: 'good' });
+      if (a === 'bad') nudge({ type: 'rumor', being: id, claim: 'bad' });
+    }
+    if (sel?.kind === 'place') {
+      if (a === 'fire') nudge({ type: 'luck', place: sel.id, kind: 'fire' });
+      if (a === 'boom') nudge({ type: 'luck', place: sel.id, kind: 'boom' });
+    }
+    render();
+  });
+  $('#pane').addEventListener('input', (e) => {
+    if (e.target.id === 'q') { peopleQuery = e.target.value; render(); }
+    if (e.target.id === 'sort') { peopleSort = e.target.value; render(); }
+  });
+
+  let toastTimer;
+  function toast(text, hand) {
+    const el = $('#toast');
+    el.textContent = text; el.style.borderColor = hand ? '#e4573d' : '#d9b45b';
+    el.classList.add('on');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
+  }
+
+  // ------------------------------------------------------------ loop
+  let last = performance.now(), saveAt = 0;
+  function frame(now) {
+    const dt = Math.min(0.25, (now - last) / 1000); last = now;
+    if (speed > 0 && !drag?.lifted) {
+      acc += dt * CFG.ticksPerSecond * speed;
+      const n = Math.floor(acc);
+      if (n > 0) { acc -= n; advance(n); }
+    }
+    $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
+    draw(speed > 0 ? Math.min(1, acc) : 1, now);
+    const interacting = document.activeElement?.id === 'q' || document.activeElement?.id === 'sort';
+    if (dirty && !interacting && now - lastRender > (tab === 'look' ? 700 : 1200)) { dirty = false; render(); }
+    if (now - saveAt > 10000) { saveAt = now; save(); }
+    requestAnimationFrame(frame);
+  }
+
+  // ------------------------------------------------------------ boot
+  const returning = load();
+  lastEventCount = world.events.length;
+  checkpoints.set(world.tick, structuredClone(world));
+  new ResizeObserver(() => layout()).observe($('#mapwrap'));
+  layout(); render();
+  if (!returning) { $('#intro').hidden = false; setSpeed(0); }
+  $('#go').addEventListener('click', () => { $('#intro').hidden = true; setSpeed(1); });
+  requestAnimationFrame(frame);
+  window.__wb = { get world() { return world; }, nudge, removeNudge, advance, select, setTab };
+}

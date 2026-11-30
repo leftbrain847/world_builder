@@ -34,3 +34,13 @@ GitHub copies files, not settings, so J sets these by hand once per repo. At the
 - **Small PRs.** One purpose each. Split anything J can't check from a phone in about a minute.
 - **Check before explaining.** Read the log, run the test, open the file. A guess is labeled as a guess.
 - **Include a ready-to-paste Claude Code prompt** in each PR, as the alternative to merging.
+
+## This repo
+
+- `engine/mold.js` is the mold: eight primitives (land, things, beings, bonds, beliefs, events, time and chance, the director). It must stay lens-agnostic: no place names, jobs or story text.
+- `lens/*.js` is a game poured into the mold: map, cast, words, drama kinds. A lens supplies words and options; the mold decides outcomes.
+- The world is one serialisable object. All randomness goes through `rand(st)`. Same seed + same nudges = same history; `tests/` guard this. Never use `Math.random` or wall-clock time in the engine or a lens.
+- Every player action is a nudge: `{id, t, type, ...}` applied with `applyNudge`. Removing a nudge replays from the nearest checkpoint with `runTo`.
+- Tuning lives in `DEFAULT_TUNING` (engine) and the `CFG` block (web/app.js); change knobs there, not inline.
+- `npm test`, `npm run build`, `node scripts/probe.mjs <seed> <days>` for a headless read of what happens.
+- System fonts only. Never Google Fonts or other external fonts.

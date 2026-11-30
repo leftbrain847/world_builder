@@ -1,0 +1,814 @@
+// world_builder mold: the engine every lens pours into.
+// Eight primitives in three groups:
+//   world   - land, things
+//   people  - beings, bonds, beliefs
+//   history - events, time and chance, the director
+// Everything else (leaders, feuds, movements, enterprises) is a combination of these.
+// The whole world is one plain, serialisable object. Same seed + same nudges = same history.
+
+export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
+
+// ---------------------------------------------------------------- time and chance
+export function makeRng(seed) {
+  let s = (hashString(String(seed)) || 1) >>> 0;
+  return { s };
+}
+export function rand(state) {
+  // mulberry32, state lives inside the world so replays reproduce every roll
+  let t = (state.rng.s = (state.rng.s + 0x6d2b79f5) >>> 0);
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+export const chance = (st, p) => rand(st) < p;
+export const pick = (st, arr) => arr[Math.floor(rand(st) * arr.length)];
+export function pickWeighted(st, items, weightOf) {
+  let total = 0;
+  for (const it of items) total += Math.max(0, weightOf(it));
+  if (total <= 0) return null;
+  let r = rand(st) * total;
+  for (const it of items) {
+    r -= Math.max(0, weightOf(it));
+    if (r <= 0) return it;
+  }
+  return items[items.length - 1];
+}
+export function hashString(str) {
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+const clamp = (v, lo = 0, hi = 1) => (v < lo ? lo : v > hi ? hi : v);
+export const hourOf = (tick) => Math.floor((tick % TICKS_PER_DAY) / 6);
+export const dayOf = (tick) => Math.floor(tick / TICKS_PER_DAY);
+
+// ---------------------------------------------------------------- knobs (all reconfigurable)
+export const DEFAULT_TUNING = {
+  walkTilesPerTick: 5,
+  encounterChance: 0.035, // per being per tick while at a place with others
+  gossipChance: 0.5,
+  hungerPerTick: 1 / 60,
+  restPerTick: 1 / 110,
+  socialPerTick: 1 / 80,
+  memoryCap: 40,
+  traitDrift: 0.04, // how far one formative memory can move a trait (rung 2+)
+  ladder: { remember: 6, reflect: 16, noticeOddities: 2, resistOddities: 5 },
+  director: {
+    newPlayerTicks: 2 * TICKS_PER_DAY, // guaranteed drama window for a fresh world
+    newPlayerBeats: [14, 50, 100, 170, 240],
+    quietTicksBeforeDrama: 70,
+    tensionDecay: 0.97,
+  },
+  electionEveryDays: 5,
+  firstElectionDay: 3,
+  movementMinMembers: 4,
+};
+
+// ---------------------------------------------------------------- world creation
+export function createWorld(lens, seed, tuning = {}) {
+  const st = {
+    v: 1,
+    lens: lens.id,
+    seed: String(seed),
+    tick: (lens.startHour ?? 0) * 6,
+    rng: makeRng(seed),
+    tuning: deepMerge(structuredClone(DEFAULT_TUNING), tuning),
+    land: null,
+    places: [],
+    things: [],
+    beings: [],
+    bonds: {},
+    events: [],
+    nextId: 1,
+    director: { tension: 0, lastDrama: 0, beatsDone: 0, log: [], start: (lens.startHour ?? 0) * 6 },
+    roles: {}, // emergent: who holds what, e.g. roles.mayor
+    movements: [],
+    meta: { ripples: 0, appliedNudges: [] },
+  };
+  lens.build(st, api);
+  // seed bonds: lens can pre-link kin/coworkers; everyone else starts as strangers
+  return st;
+}
+
+// ---------------------------------------------------------------- bonds
+const bondKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+export function bond(st, a, b) {
+  const k = bondKey(a, b);
+  let bd = st.bonds[k];
+  if (!bd) bd = st.bonds[k] = { trust: 0, grudge: 0, met: 0, kin: 0, romance: 0 };
+  return bd;
+}
+export const peekBond = (st, a, b) => st.bonds[bondKey(a, b)];
+export function bondsOf(st, id) {
+  const out = [];
+  for (const k in st.bonds) {
+    const [a, b] = k.split('|').map(Number);
+    if (a === id || b === id) out.push({ other: a === id ? b : a, ...st.bonds[k] });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- beings
+export function addBeing(st, spec) {
+  const b = {
+    id: st.nextId++,
+    name: spec.name,
+    age: spec.age ?? 30,
+    job: spec.job ?? null,
+    work: spec.work ?? null,
+    home: spec.home,
+    traits: { ...spec.traits },
+    born: { ...spec.traits },
+    needs: { hunger: rand(st) * 0.5, rest: rand(st) * 0.4, social: rand(st) * 0.5 },
+    cash: spec.cash ?? 10,
+    owes: {}, // id -> amount
+    x: spec.x, y: spec.y,
+    at: spec.at ?? spec.home,
+    goal: spec.at ?? spec.home,
+    lockUntil: 0,
+    jailedUntil: 0,
+    memories: [],
+    notable: 0,
+    formative: 0,
+    oddities: 0,
+    awareness: 0,
+    beliefs: {}, // key -> {claim, strength, since, source}
+    avoid: {}, // placeId -> weight
+    likes: {}, // placeId -> weight
+    movement: null,
+    gone: false,
+    tags: spec.tags ?? [],
+    drama: 0, // how much story has happened to them (for surfacing nobodies)
+  };
+  const home = placeById(st, b.home);
+  if (home) { b.x = home.x + home.w / 2; b.y = home.y + home.h / 2; }
+  st.beings.push(b);
+  return b;
+}
+export const beingById = (st, id) => st.beings.find((b) => b.id === id);
+export const placeById = (st, id) => st.places.find((p) => p.id === id);
+export const present = (st, placeId) => st.beings.filter((b) => !b.gone && b.at === placeId && b.goal === placeId);
+
+export function remember(st, b, m) {
+  const mem = { t: st.tick, ...m };
+  b.memories.push(mem);
+  if (Math.abs(m.valence ?? 0) >= 0.5) b.notable++;
+  b.drama += Math.abs(m.valence ?? 0) * (m.weight ?? 1);
+  if (b.memories.length > st.tuning.memoryCap) {
+    // forget the least vivid old memory, keep the strong ones
+    let idx = 0, low = Infinity;
+    for (let i = 0; i < b.memories.length - 5; i++) {
+      const v = Math.abs(b.memories[i].valence ?? 0);
+      if (v < low) { low = v; idx = i; }
+    }
+    b.memories.splice(idx, 1);
+  }
+  // rung 1+: memories bend routine
+  if (b.awareness >= 1 && m.where != null && m.valence != null) {
+    if (m.valence <= -0.5) b.avoid[m.where] = (b.avoid[m.where] ?? 0) + -m.valence;
+    if (m.valence >= 0.5) b.likes[m.where] = (b.likes[m.where] ?? 0) + m.valence * 0.6;
+  }
+  // rung 2+: memories reshape traits
+  if (b.awareness >= 2 && m.shapes) {
+    for (const [trait, dir] of Object.entries(m.shapes)) {
+      b.traits[trait] = clamp(b.traits[trait] + dir * st.tuning.traitDrift);
+    }
+    b.formative++;
+  }
+}
+
+export function believe(st, b, key, claim, strength, source) {
+  const cur = b.beliefs[key];
+  if (!cur || cur.claim === claim) {
+    b.beliefs[key] = { claim, strength: clamp((cur?.strength ?? 0) + strength), since: cur?.since ?? st.tick, source };
+  } else if (strength > cur.strength) {
+    b.beliefs[key] = { claim, strength: clamp(strength - cur.strength * 0.5), since: st.tick, source };
+  } else {
+    cur.strength = clamp(cur.strength - strength * 0.3);
+  }
+}
+
+// ---------------------------------------------------------------- events (history)
+export function logEvent(st, e) {
+  const ev = { id: st.events.length + 1, t: st.tick, weight: 1, who: [], ...e };
+  st.events.push(ev);
+  st.director.tension += ev.weight;
+  if (st.events.length > 4000) st.events.splice(0, 1000); // keep the log bounded
+  return ev;
+}
+
+// ---------------------------------------------------------------- things
+export function addThing(st, spec) {
+  const t = { id: st.nextId++, kind: spec.kind, props: spec.props ?? [], value: spec.value ?? 0, place: spec.place ?? null, holder: spec.holder ?? null };
+  st.things.push(t);
+  return t;
+}
+
+// ---------------------------------------------------------------- the step
+export function step(st, lens) {
+  const T = st.tuning;
+  const hour = hourOf(st.tick);
+
+  // land: water rises and falls (floods are just land + flow)
+  if (st.land) landStep(st, lens);
+
+  for (const b of st.beings) {
+    if (b.gone) continue;
+    b.needs.hunger = clamp(b.needs.hunger + T.hungerPerTick);
+    b.needs.rest = clamp(b.needs.rest + (hour >= 22 || hour < 6 ? T.restPerTick * 1.5 : T.restPerTick));
+    b.needs.social = clamp(b.needs.social + T.socialPerTick);
+    if (st.tick >= b.lockUntil && st.tick >= b.jailedUntil) {
+      if (b.at === b.goal || st.tick % 3 === b.id % 3) chooseGoal(st, lens, b, hour);
+    }
+    move(st, b);
+    if (b.at === b.goal) satisfy(st, lens, b);
+  }
+
+  // encounters: people who share a place collide
+  const byPlace = new Map();
+  for (const b of st.beings) {
+    if (b.gone || b.at !== b.goal || b.at == null) continue;
+    if (!byPlace.has(b.at)) byPlace.set(b.at, []);
+    byPlace.get(b.at).push(b);
+  }
+  for (const [placeId, group] of byPlace) {
+    if (group.length < 2) continue;
+    const place = placeById(st, placeId);
+    const asleep = (hour >= 23 || hour < 6) && place.props?.includes('home');
+    for (const a of group) {
+      if (!chance(st, T.encounterChance * (place.social ?? 1) * (asleep ? 0.1 : 1))) continue;
+      const others = group.filter((o) => o !== a);
+      const b = pickWeighted(st, others, (o) => 1 + (peekBond(st, a.id, o.id)?.trust ?? 0) * 2 + (peekBond(st, a.id, o.id)?.grudge ?? 0));
+      if (b) encounter(st, lens, a, b, place);
+    }
+  }
+
+  lens.tick?.(st, api);
+
+  // daily rhythms: wages, ladder, roles, movements, elections
+  if (st.tick % TICKS_PER_DAY === TICKS_PER_DAY - 1) endOfDay(st, lens);
+
+  director(st, lens);
+  st.tick++;
+}
+
+function landStep(st, lens) {
+  const L = st.land;
+  if (L.surge > 0) {
+    L.level = Math.min(L.level + 0.02, L.baseLevel + L.surge);
+    if (L.level >= L.baseLevel + L.surge - 1e-6) L.surge = 0;
+  } else if (L.level > L.baseLevel) {
+    L.level = Math.max(L.baseLevel, L.level - 0.004);
+  }
+  const newly = [];
+  for (const p of st.places) {
+    const h = L.height[Math.floor(p.y + p.h / 2) * L.w + Math.floor(p.x + p.w / 2)] ?? 1;
+    const wasFlooded = p.flooded;
+    p.flooded = h < L.level;
+    if (p.flooded && !wasFlooded) {
+      newly.push(p);
+      for (const b of present(st, p.id)) { b.goal = b.home === p.id ? lens.refugeFor?.(st, b) ?? b.home : b.home; remember(st, b, { kind: 'flood', text: `Waded out of the ${p.name} as the river came in`, valence: -0.7, where: p.id, shapes: { nerve: +1 } }); }
+    }
+  }
+  if (newly.length) logEvent(st, { type: 'flood', where: newly[0].id, places: newly.map((p) => p.id), weight: 2 + newly.length, text: lens.text.flooded(newly) });
+  for (const p of st.places) if (p.burning > 0) {
+    p.burning--;
+    if (p.burning === 0) logEvent(st, { type: 'rebuilt', where: p.id, weight: 1, text: lens.text.reopened(p) });
+  }
+}
+
+const placeOpen = (p) => !p.flooded && !(p.burning > 0) && !p.closed;
+
+function chooseGoal(st, lens, b, hour) {
+  const T = st.tuning;
+  // rest wins at night, work in shift hours, then food, then leisure
+  let goal = null;
+  if (b.jailedUntil > st.tick) return;
+  const work = placeById(st, b.work);
+  const shift = lens.shiftFor(b);
+  const onShift = work && shift && hour >= shift[0] && hour < shift[1] && placeOpen(work);
+  if (b.needs.rest > 0.85 || hour >= 23 || hour < 6) goal = b.home;
+  else if (onShift && b.needs.hunger < 0.9) goal = b.work;
+  else if (b.needs.hunger > 0.6) {
+    const food = st.places.filter((p) => p.props?.includes('food') && placeOpen(p));
+    goal = pickWeighted(st, food, (p) => scorePlace(st, b, p) / (1 + dist(b, p) / 20))?.id ?? b.home;
+  } else {
+    const opts = st.places.filter((p) => placeOpen(p) && (p.props?.includes('leisure') || p.id === b.home || (b.movement && p.id === movementHall(st, b))));
+    goal = pickWeighted(st, opts, (p) => (scorePlace(st, b, p) * lens.affinity(b, p, hour)) / (1 + dist(b, p) / 25))?.id ?? b.home;
+  }
+  if (goal != null && goal !== b.goal) b.goal = goal;
+}
+
+function movementHall(st, b) {
+  return st.movements.find((m) => m.id === b.movement)?.hall;
+}
+
+function scorePlace(st, b, p) {
+  let s = 1;
+  if (b.awareness >= 1) {
+    s += (b.likes[p.id] ?? 0) - (b.avoid[p.id] ?? 0) * 1.5;
+    // bonds pull: friends there draw you in, enemies push you away
+    for (const o of st.beings) {
+      if (o.gone || o.at !== p.id || o === b) continue;
+      const bd = peekBond(st, b.id, o.id);
+      if (bd) s += bd.trust * 0.5 + bd.romance - bd.grudge * (1 - b.traits.nerve) * 0.6;
+    }
+  }
+  return Math.max(0.05, s);
+}
+
+const dist = (b, p) => Math.hypot(b.x - (p.x + p.w / 2), b.y - (p.y + p.h / 2));
+
+function move(st, b) {
+  const p = placeById(st, b.goal);
+  if (!p) return;
+  const tx = p.x + p.w / 2 + ((b.id * 37) % 7) / 7 * (p.w - 1) - (p.w - 1) / 2;
+  const ty = p.y + p.h / 2 + ((b.id * 53) % 5) / 5 * (p.h - 1) - (p.h - 1) / 2;
+  const dx = tx - b.x, dy = ty - b.y, d = Math.hypot(dx, dy);
+  const sp = st.tuning.walkTilesPerTick;
+  if (d <= sp) { b.x = tx; b.y = ty; if (b.at !== b.goal) arrive(st, b, p); }
+  else { b.x += (dx / d) * sp; b.y += (dy / d) * sp; b.at = null; }
+}
+
+function arrive(st, b, p) {
+  b.at = p.id;
+}
+
+function satisfy(st, lens, b) {
+  const p = placeById(st, b.at);
+  if (!p) return;
+  if (p.id === b.home) b.needs.rest = clamp(b.needs.rest - 0.03);
+  if (p.props?.includes('food') && b.needs.hunger > 0.3 && b.cash >= 1) {
+    b.needs.hunger = 0; b.cash -= 1; p.till = (p.till ?? 0) + 1;
+  } else if (p.id === b.home && b.needs.hunger > 0.7) {
+    b.needs.hunger = clamp(b.needs.hunger - 0.5);
+  }
+  const others = present(st, p.id).length - 1;
+  if (others > 0) b.needs.social = clamp(b.needs.social - 0.02 * Math.min(others, 4));
+  if (p.props?.includes('leisure') && b.cash > 2 && chance(st, 0.05)) { b.cash -= 1; p.till = (p.till ?? 0) + 1; }
+}
+
+// ---------------------------------------------------------------- encounters
+// The engine decides what kind of collision happens from traits, bonds, needs and beliefs.
+// The lens only supplies words. That keeps every outcome inside the physics.
+export function encounter(st, lens, a, b, place) {
+  const bd = bond(st, a.id, b.id);
+  const first = bd.met === 0;
+  bd.met++;
+  const ta = a.traits, tb = b.traits;
+  const opinionOfB = a.beliefs[`about:${b.id}`];
+  const sour = (opinionOfB?.claim === 'crook' ? opinionOfB.strength : 0) + bd.grudge;
+  const options = [
+    ['chat', 2 + ta.warmth * 2 + bd.trust - sour],
+    ['gossip', 1 + ta.curiosity * 1.5 + (Object.keys(a.beliefs).length ? 1 : 0)],
+    ['argue', 0.12 + (1 - ta.warmth) * 0.5 + sour * 1.2 + (a.needs.rest > 0.8 ? 0.3 : 0)],
+    ['loan', a.cash > 15 && b.cash < 5 ? 0.6 + ta.warmth + ta.ambition * 0.5 : 0],
+    ['tip', ta.ambition > 0.5 ? 0.4 + bd.trust : 0],
+    ['swindle', ta.honesty < 0.3 && b.cash > 3 ? 0.1 + (1 - ta.honesty) * 0.5 + ta.ambition * 0.3 : 0],
+    ['court', !first && ta.warmth > 0.45 && tb.warmth > 0.45 && a.age > 18 && b.age > 18 && Math.abs(a.age - b.age) < 15 && !hasPartner(st, a, b) && !hasPartner(st, b, a) ? 0.3 + bd.trust : 0],
+    ['fight', bd.grudge > 0.8 && ta.nerve > 0.55 ? bd.grudge * ta.nerve * 1.5 : 0],
+    ['recruit', a.movement && !b.movement ? 0.8 + ta.ambition : 0],
+    ['collect', a.owes && b.owes[a.id] > 0 ? 1.5 : 0],
+  ];
+  const kind = pickWeighted(st, options, (o) => o[1])?.[0] ?? 'chat';
+  const ctx = { a, b, place, first, bd };
+  const T = lens.text;
+
+  switch (kind) {
+    case 'chat': {
+      const warmth = (ta.warmth + tb.warmth) / 2;
+      bd.trust = clamp(bd.trust + 0.05 + warmth * 0.08, -1, 1);
+      if (first) logEvent(st, { type: 'meet', who: [a.id, b.id], where: place.id, weight: 0.3, text: T.meet(ctx) });
+      if (bd.trust > 0.6 && !bd.friends) {
+        bd.friends = true;
+        logEvent(st, { type: 'friends', who: [a.id, b.id], where: place.id, weight: 1.5, text: T.friends(ctx) });
+        remember(st, a, { kind: 'friend', who: b.id, where: place.id, valence: 0.6, text: `Became friends with ${b.name}`, shapes: { warmth: +1 } });
+        remember(st, b, { kind: 'friend', who: a.id, where: place.id, valence: 0.6, text: `Became friends with ${a.name}`, shapes: { warmth: +1 } });
+      }
+      break;
+    }
+    case 'gossip': {
+      const keys = Object.keys(a.beliefs).filter((k) => a.beliefs[k].strength > 0.25 && k !== `about:${b.id}`);
+      if (!keys.length) { bd.trust = clamp(bd.trust + 0.03, -1, 1); break; }
+      const key = pickWeighted(st, keys, (k) => a.beliefs[k].strength);
+      const bel = a.beliefs[key];
+      const credulity = 0.25 + (1 - tb.curiosity) * 0.25 + Math.max(0, bd.trust) * 0.4;
+      if (chance(st, st.tuning.gossipChance)) {
+        believe(st, b, key, bel.claim, bel.strength * credulity, a.id);
+        bd.trust = clamp(bd.trust + 0.03, -1, 1);
+        if (key.startsWith('sky')) { b.oddities += 0.34; }
+        const w = key.startsWith('sky') ? 1.2 : 0.6;
+        logEvent(st, { type: 'gossip', who: [a.id, b.id], where: place.id, weight: w, key, claim: bel.claim, text: T.gossip(ctx, key, bel.claim, st) });
+      }
+      break;
+    }
+    case 'argue': {
+      bd.trust = clamp(bd.trust - 0.15, -1, 1);
+      bd.grudge = clamp(bd.grudge + 0.25 + (1 - tb.warmth) * 0.15, 0, 2);
+      const ev = logEvent(st, { type: 'argue', who: [a.id, b.id], where: place.id, weight: bd.grudge > 1 ? 2.2 : 1, text: T.argue(ctx) });
+      remember(st, a, { kind: 'argue', who: b.id, where: place.id, valence: bd.grudge > 1 ? -0.6 : -0.3, text: `Words with ${b.name} at the ${place.name}`, weight: ev.weight });
+      remember(st, b, { kind: 'argue', who: a.id, where: place.id, valence: bd.grudge > 1 ? -0.6 : -0.3, text: `${a.name} picked a fight at the ${place.name}`, weight: ev.weight });
+      if (bd.grudge > 1 && !bd.feud) {
+        bd.feud = true;
+        logEvent(st, { type: 'feud', who: [a.id, b.id], where: place.id, weight: 3, text: T.feud(ctx) });
+        a.beliefs[`about:${b.id}`] = { claim: 'enemy', strength: 0.8, since: st.tick };
+        b.beliefs[`about:${a.id}`] = { claim: 'enemy', strength: 0.8, since: st.tick };
+      }
+      break;
+    }
+    case 'loan': {
+      const amt = Math.min(Math.floor(a.cash * 0.4), 10 + Math.floor(rand(st) * 15));
+      a.cash -= amt; b.cash += amt;
+      b.owes[a.id] = (b.owes[a.id] ?? 0) + amt;
+      bd.trust = clamp(bd.trust + 0.15, -1, 1);
+      logEvent(st, { type: 'loan', who: [a.id, b.id], where: place.id, weight: 1.2, amt, text: T.loan(ctx, amt) });
+      remember(st, b, { kind: 'debt', who: a.id, where: place.id, valence: 0.4, text: `Borrowed $${amt} from ${a.name}` });
+      break;
+    }
+    case 'collect': {
+      const due = b.owes[a.id];
+      if (b.cash >= due) {
+        b.cash -= due; a.cash += due; delete b.owes[a.id];
+        bd.trust = clamp(bd.trust + 0.1, -1, 1);
+        logEvent(st, { type: 'repaid', who: [b.id, a.id], where: place.id, weight: 0.8, text: T.repaid(ctx, due) });
+      } else {
+        bd.grudge = clamp(bd.grudge + 0.3, 0, 2);
+        bd.trust = clamp(bd.trust - 0.2, -1, 1);
+        logEvent(st, { type: 'default', who: [a.id, b.id], where: place.id, weight: 1.8, text: T.defaulted(ctx, due) });
+        remember(st, a, { kind: 'stiffed', who: b.id, where: place.id, valence: -0.6, text: `${b.name} couldn't pay back $${due}`, shapes: { warmth: -1 } });
+        remember(st, b, { kind: 'shame', who: a.id, where: place.id, valence: -0.5, text: `Couldn't pay ${a.name} back`, shapes: { nerve: -1 } });
+      }
+      break;
+    }
+    case 'tip': {
+      const amt = 3 + Math.floor(rand(st) * 12);
+      b.cash += amt;
+      bd.trust = clamp(bd.trust + 0.12, -1, 1);
+      logEvent(st, { type: 'tip', who: [a.id, b.id], where: place.id, weight: 0.9, amt, text: T.tip(ctx, amt) });
+      remember(st, b, { kind: 'tip', who: a.id, where: place.id, valence: 0.5, text: `A tip from ${a.name} paid $${amt}`, shapes: { ambition: +1 } });
+      break;
+    }
+    case 'swindle': {
+      const amt = Math.min(b.cash, 2 + Math.floor(rand(st) * 10));
+      b.cash -= amt; a.cash += amt;
+      a.drama += 0.5;
+      const caught = chance(st, 0.2 + tb.curiosity * 0.5);
+      if (caught) {
+        bd.grudge = clamp(bd.grudge + 0.8, 0, 2);
+        bd.trust = clamp(bd.trust - 0.6, -1, 1);
+        believe(st, b, `about:${a.id}`, 'crook', 0.9, b.id);
+        logEvent(st, { type: 'swindle_caught', who: [a.id, b.id], where: place.id, weight: 2.5, amt, text: T.swindleCaught(ctx, amt) });
+        remember(st, b, { kind: 'robbed', who: a.id, where: place.id, valence: -0.9, text: `Caught ${a.name} lifting $${amt}`, shapes: { warmth: -1, nerve: +1 }, weight: 2 });
+        remember(st, a, { kind: 'caught', who: b.id, where: place.id, valence: -0.6, text: `${b.name} caught me`, shapes: { honesty: +1 } });
+      } else {
+        remember(st, a, { kind: 'score', who: b.id, where: place.id, valence: 0.5, text: `Lifted $${amt} off ${b.name}`, shapes: { honesty: -1 } });
+        remember(st, b, { kind: 'loss', where: place.id, valence: -0.5, text: `Lost $${amt} at the ${place.name}, somehow` });
+      }
+      break;
+    }
+    case 'court': {
+      bd.romance = clamp(bd.romance + 0.2 + rand(st) * 0.15);
+      if (bd.romance >= 0.8 && !bd.couple) {
+        bd.couple = true;
+        logEvent(st, { type: 'couple', who: [a.id, b.id], where: place.id, weight: 2.5, text: T.couple(ctx) });
+        remember(st, a, { kind: 'love', who: b.id, where: place.id, valence: 0.9, text: `Fell for ${b.name}`, shapes: { warmth: +1 }, weight: 2 });
+        remember(st, b, { kind: 'love', who: a.id, where: place.id, valence: 0.9, text: `Fell for ${a.name}`, shapes: { warmth: +1 }, weight: 2 });
+      }
+      break;
+    }
+    case 'fight': {
+      const aWins = chance(st, 0.5 + (ta.nerve - tb.nerve) * 0.5);
+      const [w, l] = aWins ? [a, b] : [b, a];
+      l.needs.rest = 1; l.lockUntil = st.tick + 12; l.goal = l.home;
+      bd.grudge = clamp(bd.grudge + 0.4, 0, 2);
+      const ev = logEvent(st, { type: 'fight', who: [w.id, l.id], where: place.id, weight: 3.5, text: T.fight({ ...ctx, w, l }) });
+      remember(st, w, { kind: 'fight', who: l.id, where: place.id, valence: -0.4, text: `Put ${l.name} down at the ${place.name}`, shapes: { nerve: +1, warmth: -1 }, weight: ev.weight });
+      remember(st, l, { kind: 'beaten', who: w.id, where: place.id, valence: -0.9, text: `${w.name} beat me at the ${place.name}`, shapes: { nerve: -1 }, weight: ev.weight });
+      lens.onFight?.(st, api, w, l, place);
+      break;
+    }
+    case 'recruit': {
+      const m = st.movements.find((x) => x.id === a.movement);
+      if (m && chance(st, Math.min(0.9, 0.2 + (b.beliefs.sky?.strength ?? 0) * 0.6 + tb.piety * 0.3 + Math.max(0, bd.trust) * 0.3))) {
+        joinMovement(st, lens, b, m, a);
+      } else if (m) {
+        bd.trust = clamp(bd.trust - 0.05, -1, 1);
+        believe(st, b, `about:${a.id}`, 'zealot', 0.3, b.id);
+      }
+      break;
+    }
+  }
+  a.needs.social = clamp(a.needs.social - 0.1);
+  b.needs.social = clamp(b.needs.social - 0.1);
+}
+
+function hasPartner(st, a, except) {
+  for (const k in st.bonds) {
+    const bd = st.bonds[k];
+    if (!bd.couple) continue;
+    const [x, y] = k.split('|').map(Number);
+    if ((x === a.id || y === a.id) && x !== except.id && y !== except.id) return true;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- beliefs -> movements
+function joinMovement(st, lens, b, m, by) {
+  b.movement = m.id;
+  m.members.push(b.id);
+  believe(st, b, 'sky', m.claim, 0.5, by?.id ?? null);
+  logEvent(st, { type: 'joined', who: [b.id, by?.id].filter(Boolean), where: m.hall, weight: 1.5, text: lens.text.joined(b, m, by) });
+  remember(st, b, { kind: 'faith', where: m.hall, valence: 0.6, text: `Joined ${m.name}`, shapes: { piety: +1 } });
+}
+
+function maybeFormMovement(st, lens) {
+  const T = st.tuning;
+  const groups = {};
+  for (const b of st.beings) {
+    if (b.gone || b.movement) continue;
+    const s = b.beliefs.sky;
+    if (s && s.strength >= 0.45) (groups[s.claim] ??= []).push(b);
+  }
+  for (const [claim, members] of Object.entries(groups)) {
+    if (members.length < T.movementMinMembers) continue;
+    if (st.movements.some((m) => m.claim === claim && !m.dissolved)) {
+      const m = st.movements.find((x) => x.claim === claim && !x.dissolved);
+      for (const b of members) if (chance(st, 0.4)) joinMovement(st, lens, b, m, null);
+      continue;
+    }
+    members.sort((x, y) => x.beliefs.sky.since - y.beliefs.sky.since || x.id - y.id);
+    const founder = members[0];
+    const hall = lens.hallFor(st, founder, claim) ?? founder.home;
+    const m = { id: st.nextId++, claim, name: lens.movementName(st, claim, founder), founder: founder.id, leader: founder.id, hall, members: [], born: st.tick };
+    st.movements.push(m);
+    logEvent(st, { type: 'movement', who: [founder.id], where: hall, weight: 4.5, text: lens.text.movement(m, founder, st) });
+    for (const b of members) joinMovement(st, lens, b, m, b === founder ? null : founder);
+  }
+}
+
+// ---------------------------------------------------------------- the waking ladder
+// 0 looping, 1 remembering, 2 reflecting, 3 noticing, 4 resisting
+function climbLadder(st, lens, b) {
+  const L = st.tuning.ladder;
+  let rung = 0;
+  if (b.notable >= L.remember) rung = 1;
+  if (rung === 1 && b.notable >= L.reflect) rung = 2;
+  if (rung === 2 && b.oddities >= L.noticeOddities && b.traits.curiosity + b.traits.nerve > 0.9) rung = 3;
+  if (rung === 3 && b.oddities >= L.resistOddities && b.traits.nerve > 0.5 && (b.beliefs.sky?.strength ?? 0) > 0.5) rung = 4;
+  if (rung > b.awareness) {
+    b.awareness = rung;
+    const w = [0, 0.4, 1, 3, 5][rung];
+    logEvent(st, { type: 'wake', who: [b.id], where: b.at, weight: w, rung, text: lens.text.wake(b, rung) });
+    remember(st, b, { kind: 'wake', valence: 0.3 * rung, text: lens.text.wakeMemory(rung) });
+    if (rung === 3) believe(st, b, 'sky', lens.watcherClaim, 0.6, b.id);
+  }
+}
+
+// ---------------------------------------------------------------- end of day: wages, roles, elections
+function endOfDay(st, lens) {
+  for (const b of st.beings) {
+    if (b.gone) continue;
+    const w = lens.wage(st, b);
+    if (w > 0) b.cash += w;
+    if (b.cash < 0) b.cash = 0;
+    climbLadder(st, lens, b);
+    for (const k in b.beliefs) { b.beliefs[k].strength *= 0.985; if (b.beliefs[k].strength < 0.05) delete b.beliefs[k]; }
+    for (const k in b.avoid) { b.avoid[k] *= 0.95; }
+  }
+  for (const k in st.bonds) { st.bonds[k].grudge *= 0.97; }
+  maybeFormMovement(st, lens);
+  // movement leaders: whoever is most trusted inside it
+  for (const m of st.movements) {
+    if (m.dissolved) continue;
+    m.members = m.members.filter((id) => !beingById(st, id)?.gone && beingById(st, id)?.movement === m.id);
+    if (m.members.length < 2) { m.dissolved = true; logEvent(st, { type: 'movement_end', where: m.hall, weight: 2, text: lens.text.movementEnd(m) }); continue; }
+    const best = topBy(m.members.map((id) => beingById(st, id)), (b) => standingInside(st, b, m.members));
+    if (best && best.id !== m.leader) {
+      const old = beingById(st, m.leader);
+      m.leader = best.id;
+      logEvent(st, { type: 'movement_leader', who: [best.id, old?.id].filter(Boolean), where: m.hall, weight: 3, text: lens.text.newLeader(m, best, old) });
+      remember(st, best, { kind: 'rise', valence: 0.8, text: `Took the lead of ${m.name}`, shapes: { ambition: +1 } });
+      if (old) remember(st, old, { kind: 'fall', valence: -0.7, text: `Lost ${m.name} to ${best.name}`, shapes: { ambition: -1 } });
+    }
+  }
+  // bosses: at each workplace, standing decides who calls the shots
+  for (const p of st.places) {
+    if (!p.props?.includes('work')) continue;
+    const staff = st.beings.filter((b) => !b.gone && b.work === p.id);
+    const top = topBy(staff, (b) => standing(st, b) + b.traits.ambition);
+    const cur = beingById(st, p.boss);
+    const margin = cur && !cur.gone && cur.work === p.id ? standing(st, cur) + cur.traits.ambition + 0.6 : -Infinity;
+    if (top && p.boss !== top.id && staff.length > 1 && standing(st, top) + top.traits.ambition > margin) {
+      const old = beingById(st, p.boss);
+      p.boss = top.id;
+      if (old) logEvent(st, { type: 'boss', who: [top.id, old.id], where: p.id, weight: 2, text: lens.text.newBoss(p, top, old) });
+      else p.boss = top.id;
+    }
+  }
+  const day = dayOf(st.tick);
+  const E = st.tuning;
+  const isElection = (d) => d >= E.firstElectionDay && (d - E.firstElectionDay) % E.electionEveryDays === 0;
+  if (isElection(day + 1)) announceRace(st, lens, day + 1);
+  if (isElection(day)) election(st, lens);
+}
+
+export function standing(st, b) {
+  let s = 0;
+  for (const k in st.bonds) {
+    const [x, y] = k.split('|').map(Number);
+    if (x !== b.id && y !== b.id) continue;
+    s += st.bonds[k].trust - st.bonds[k].grudge * 0.5;
+  }
+  return s + Math.log10(1 + b.cash) * 0.5;
+}
+function standingInside(st, b, ids) {
+  let s = b.traits.ambition;
+  for (const id of ids) if (id !== b.id) s += peekBond(st, b.id, id)?.trust ?? 0;
+  return s;
+}
+const topBy = (arr, f) => { let best = null, bv = -Infinity; for (const x of arr) { if (!x) continue; const v = f(x); if (v > bv) { bv = v; best = x; } } return best; };
+
+function candidates(st) {
+  const alive = st.beings.filter((b) => !b.gone && b.age >= 25 && !(b.jailedUntil > st.tick));
+  const ranked = alive.filter((b) => b.traits.ambition > 0.45).map((b) => ({ b, s: standing(st, b) })).sort((x, y) => y.s - x.s || x.b.id - y.b.id);
+  const cands = ranked.slice(0, 3).map((r) => r.b);
+  const incumbent = beingById(st, st.roles.mayor);
+  if (incumbent && !incumbent.gone && !cands.includes(incumbent)) cands.push(incumbent);
+  return cands;
+}
+function announceRace(st, lens, day) {
+  const cands = candidates(st);
+  if (cands.length < 2) return;
+  st.roles.race = { day, cands: cands.map((c) => c.id) };
+  logEvent(st, { type: 'race', who: cands.map((c) => c.id), where: lens.cityHall?.(st), weight: 3, text: lens.text.race(cands, st) });
+  for (const c of cands) c.drama += 1;
+}
+function election(st, lens) {
+  const alive = st.beings.filter((b) => !b.gone && b.age >= 25);
+  const announced = (st.roles.race?.cands ?? []).map((id) => beingById(st, id)).filter((b) => b && !b.gone);
+  const cands = announced.length >= 2 ? announced : candidates(st);
+  if (cands.length < 2) return;
+  const votes = new Map(cands.map((c) => [c.id, 0]));
+  for (const v of alive) {
+    const choice = topBy(cands, (c) => (c === v ? 2 : 0) + (peekBond(st, v.id, c.id)?.trust ?? 0) - (peekBond(st, v.id, c.id)?.grudge ?? 0) + (v.beliefs[`about:${c.id}`]?.claim === 'crook' ? -1 : 0) + (v.movement && c.movement === v.movement ? 0.8 : 0) + rand(st) * 0.3);
+    votes.set(choice.id, votes.get(choice.id) + 1);
+  }
+  const winner = topBy(cands, (c) => votes.get(c.id) + c.id * 1e-6);
+  const prev = st.roles.mayor;
+  st.roles.mayor = winner.id;
+  st.roles.race = null;
+  const tally = cands.map((c) => ({ id: c.id, votes: votes.get(c.id) }));
+  logEvent(st, { type: 'election', who: cands.map((c) => c.id), where: lens.cityHall?.(st), weight: prev === winner.id ? 3 : 5, tally, text: lens.text.election(winner, beingById(st, prev), tally, st) });
+  remember(st, winner, { kind: 'elected', valence: 0.9, text: 'Won the mayor\'s race', shapes: { ambition: +1, nerve: +1 }, weight: 3 });
+  for (const c of cands) if (c !== winner) remember(st, c, { kind: 'lost', valence: -0.6, text: `Lost the mayor's race to ${winner.name}`, weight: 2 });
+}
+
+// ---------------------------------------------------------------- the director (dungeon master)
+function director(st, lens) {
+  const D = st.director, T = st.tuning.director;
+  D.tension *= T.tensionDecay;
+  let fire = false;
+  const age = st.tick - D.start;
+  if (age < T.newPlayerTicks) {
+    const beat = T.newPlayerBeats[D.beatsDone];
+    if (beat != null && age >= beat) { fire = true; D.beatsDone++; }
+  } else if (st.tick - D.lastDrama > T.quietTicksBeforeDrama && D.tension < 3 && chance(st, 0.05)) {
+    fire = true;
+  }
+  if (!fire) return;
+  const recent = (id) => D.log.some((x) => x.drama === id && st.tick - x.t < 2 * 144);
+  const drama = pickWeighted(st, lens.dramas, (d) => d.weight(st, api) * (recent(d.id) ? 0.1 : 1));
+  if (!drama) return;
+  D.lastDrama = st.tick;
+  D.log.push({ t: st.tick, drama: drama.id });
+  drama.run(st, api);
+}
+
+// ---------------------------------------------------------------- nudges (the player's hand)
+// Every nudge is an unexplained event. The engine applies it; villagers interpret it.
+export function applyNudge(st, lens, n) {
+  st.meta.appliedNudges.push(n.id);
+  const h = lens.hand;
+  switch (n.type) {
+    case 'move': {
+      const b = beingById(st, n.being), p = placeById(st, n.place);
+      if (!b || b.gone || !p) return logEvent(st, { type: 'nudge_miss', weight: 0, nudge: n.id, text: 'The hand closed on nothing.' });
+      if (b.awareness >= 4 && chance(st, 0.7)) {
+        // resisting: they feel it coming and refuse to stay put
+        b.lockUntil = 0; b.goal = b.home;
+        b.oddities++;
+        believe(st, b, 'sky', lens.watcherClaim, 0.4, b.id);
+        logEvent(st, { type: 'resist', who: [b.id], where: p.id, weight: 4, nudge: n.id, text: h.resisted(b, p) });
+        remember(st, b, { kind: 'resist', where: p.id, valence: 0.4, text: h.resistMemory(p), shapes: { nerve: +1 } });
+        return;
+      }
+      b.x = p.x + p.w / 2; b.y = p.y + p.h / 2; b.at = p.id; b.goal = p.id; b.lockUntil = st.tick + 9; b.jailedUntil = Math.min(b.jailedUntil, st.tick);
+      oddity(st, lens, b, p, 'moved', n);
+      logEvent(st, { type: 'moved', who: [b.id], where: p.id, weight: 1, nudge: n.id, text: h.moved(b, p) });
+      return;
+    }
+    case 'fortune': {
+      const b = beingById(st, n.being);
+      if (!b || b.gone) return;
+      const amt = n.amount ?? 40;
+      if (amt >= 0) b.cash += amt; else b.cash = Math.max(0, b.cash + amt);
+      oddity(st, lens, b, placeById(st, b.at), amt >= 0 ? 'windfall' : 'loss', n);
+      logEvent(st, { type: amt >= 0 ? 'windfall' : 'loss', who: [b.id], where: b.at, weight: 1.5, nudge: n.id, text: amt >= 0 ? h.windfall(b, amt) : h.loss(b, -amt) });
+      remember(st, b, { kind: amt >= 0 ? 'windfall' : 'loss', where: b.at, valence: amt >= 0 ? 0.7 : -0.7, text: amt >= 0 ? `Found $${amt}, no idea from where` : `$${-amt} gone, just gone`, shapes: amt >= 0 ? { ambition: +1 } : { nerve: -1 } });
+      return;
+    }
+    case 'rumor': {
+      // plant a belief about someone in the people who know them
+      const target = beingById(st, n.being);
+      if (!target || target.gone) return;
+      const claim = n.claim === 'good' ? 'good sort' : 'crook';
+      const hearers = bondsOf(st, target.id).filter((x) => x.met > 0).sort((x, y) => y.met - x.met || x.other - y.other).slice(0, 4);
+      for (const hb of hearers) {
+        const o = beingById(st, hb.other);
+        if (o && !o.gone) believe(st, o, `about:${target.id}`, claim, 0.6, null);
+      }
+      logEvent(st, { type: 'rumor', who: [target.id], where: target.at, weight: 1.2, nudge: n.id, text: h.rumor(target, claim) });
+      return;
+    }
+    case 'luck': {
+      const p = placeById(st, n.place);
+      if (!p) return;
+      if (n.kind === 'fire') {
+        burn(st, lens, p, true);
+      } else {
+        p.prosperity = (p.prosperity ?? 1) + 0.5;
+        for (const b of st.beings) if (b.work === p.id && !b.gone) { b.cash += 15; oddity(st, lens, b, p, 'boom', n); }
+        logEvent(st, { type: 'boom', where: p.id, weight: 2, nudge: n.id, text: h.boom(p) });
+      }
+      return;
+    }
+    case 'ripple': {
+      // a rewind: the world was replayed without one of the hand's touches. Some feel it.
+      st.meta.ripples++;
+      for (const b of st.beings) {
+        if (b.gone) continue;
+        if (b.awareness >= 2 || b.traits.curiosity > 0.8) {
+          b.oddities += 1;
+          remember(st, b, { kind: 'dejavu', valence: -0.3, text: h.dejavuMemory() });
+          if (b.awareness >= 3) believe(st, b, 'sky', lens.watcherClaim, 0.3, b.id);
+        }
+      }
+      logEvent(st, { type: 'ripple', weight: 2, nudge: n.id, text: h.ripple(st) });
+      return;
+    }
+  }
+}
+
+function oddity(st, lens, b, p, kind, n) {
+  b.oddities++;
+  b.drama += 1;
+  // misreading: what they think it means depends on who they are and how awake they are
+  const reading = lens.interpret(st, b, kind, api);
+  if (reading) {
+    believe(st, b, reading.key, reading.claim, reading.strength, null);
+    remember(st, b, { kind: 'oddity', where: p?.id, valence: reading.valence ?? 0, text: reading.memory });
+  }
+}
+
+export function burn(st, lens, p, byHand) {
+  p.burning = 2 * TICKS_PER_DAY;
+  p.till = 0;
+  logEvent(st, { type: 'fire', where: p.id, weight: 4.5, byHand, text: lens.text.fire(p) });
+  for (const b of present(st, p.id)) {
+    remember(st, b, { kind: 'fire', where: p.id, valence: -0.9, text: `Got out of the ${p.name} fire`, shapes: { nerve: +1 }, weight: 3 });
+    b.goal = b.home;
+  }
+  for (const b of st.beings) if (b.work === p.id && !b.gone) remember(st, b, { kind: 'fire', where: p.id, valence: -0.6, text: `The ${p.name} burned; no shifts for a while` });
+}
+
+// ---------------------------------------------------------------- replay (remove a nudge, re-run history)
+export function runTo(lens, seed, nudges, tick, tuning, from) {
+  const st = from ? structuredClone(from) : createWorld(lens, seed, tuning);
+  const queue = [...nudges].filter((n) => !n.removed).sort((a, b) => a.t - b.t || a.id - b.id);
+  let qi = 0;
+  while (qi < queue.length && queue[qi].t < st.tick) qi++;
+  while (st.tick < tick) {
+    while (qi < queue.length && queue[qi].t === st.tick) applyNudge(st, lens, queue[qi++]);
+    step(st, lens);
+  }
+  return st;
+}
+
+export function fingerprint(st) {
+  const core = st.beings.map((b) => [b.id, Math.round(b.x * 10), Math.round(b.y * 10), b.cash, b.awareness, b.movement, b.memories.length, Object.entries(b.beliefs).map(([k, v]) => k + v.claim + v.strength.toFixed(3)).join('/')].join(',')).join(';');
+  return hashString(core + '|' + st.events.length + '|' + st.rng.s + '|' + Object.keys(st.bonds).length).toString(16);
+}
+
+function deepMerge(a, b) {
+  for (const k in b) {
+    if (b[k] && typeof b[k] === 'object' && !Array.isArray(b[k])) a[k] = deepMerge(a[k] ?? {}, b[k]);
+    else a[k] = b[k];
+  }
+  return a;
+}
+
+// handed to lenses so they never reach into engine internals
+export const api = { rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, burn, placeById, beingById, present, standing, TICKS_PER_DAY, hourOf, dayOf };
