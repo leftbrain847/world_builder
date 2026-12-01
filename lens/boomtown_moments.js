@@ -308,8 +308,9 @@ export const AMBITIONS = [
 export function ambitionFor(st, api, b) {
   if (api.rand(st) > st.tuning.roads.npcShare) return null;
   const t = b.traits;
-  const score = { mayor: t.ambition + t.warmth * 0.5, kingpin: (1 - t.honesty) + t.ambition * 0.5, saint: t.warmth + t.honesty * 0.5, prophet: t.piety + t.curiosity * 0.5, selfmade: t.ambition + t.nerve * 0.5 };
-  return Object.entries(score).sort((x, y) => y[1] - x[1])[0][0];
+  const score = { mayor: t.ambition + t.warmth * 0.5, kingpin: (1 - t.honesty) + t.ambition * 0.5, family: t.warmth + t.piety * 0.4, saint: t.warmth + t.honesty * 0.5, prophet: t.piety + t.curiosity * 0.5, selfmade: t.ambition + t.nerve * 0.5 };
+  const open = new Set((st.roadIds ?? Object.keys(score)));
+  return Object.entries(score).filter(([k]) => open.has(k)).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
 }
 
 export const AMBITION_TEXT = {
