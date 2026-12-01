@@ -18,10 +18,11 @@ export const ROOM_ART = {
     church: { wall: ['plaster', 0xf2ebdc], floor: ['stone', 0xc4baa8], ceil: ['wood3', 0x7a6048], fabric: 0x7c2420, metal: 0xb09a5a },
     workshop: { wall: ['brick2', 0xffffff], floor: ['walk', 0xb8b0a4], ceil: ['wood3', 0x8a7a68], fabric: 0x4a4038, metal: 0x6f6b66 },
   },
+  wood: 0xa88462, // furniture: the town's door planks, lighter
   uvTile: 1, // UVs in units of this many metres, as street3d's box() makes them (the materials' own repeat does the rest)
-  fill: { day: 2.4, night: 0.8, sky: 0xdfe6ee, ground: 0x6a5444, nightSky: 0x6a6a80 }, // hemisphere fill
+  fill: { day: 2.4, night: 1.2, sky: 0xdfe6ee, ground: 0x6a5444, nightSky: 0x6a6a80 }, // hemisphere fill
   window: { day: 2.2, color: 0xfff1dc }, // daylight in through the front windows (a directional light), by day only
-  lamps: { day: 18, night: 30 }, // the room's own lamps (candela)
+  lamps: { day: 18, night: 30, refH: 3.2, maxK: 5 }, // the room's own lamps (candela), stronger in high rooms (x (h / refH)^2, at most maxK)
   bg: { day: 0xc9d2d8, night: 0x10141c }, // what you see through the glass and the door
   exposure: 1.0,
 };
@@ -47,7 +48,7 @@ export function buildRoom(spec, M, C = ROOM_ART) {
   const mine = (m) => { own.push(m); return m; };
   const tinted = ([name, tint], extra = {}) => { const m = mine((M[name] ?? M.plaster).clone()); m.color.set(tint); m.envMapIntensity = 0; Object.assign(m, extra); return m; };
   const plain = (color, o = {}) => mine(new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o }));
-  const wood = mine(M.door.clone()); wood.envMapIntensity = 0;
+  const wood = mine(M.door.clone()); wood.envMapIntensity = 0; wood.color.set(C.wood);
   const mats = {
     wall: tinted(look.wall), floor: tinted(look.floor), ceiling: tinted(look.ceil), trim: plain(0x3d2f24, { roughness: 0.6 }), wood,
     metal: plain(look.metal, { roughness: 0.45, metalness: 0.3 }), fabric: plain(look.fabric, { roughness: 0.9 }),
@@ -70,7 +71,8 @@ export function buildRoom(spec, M, C = ROOM_ART) {
       const n = S.night;
       hemi.intensity = C.fill.day * (1 - n) + C.fill.night * n; hemi.color.copy(skyDay).lerp(skyNight, n);
       sun.intensity = C.window.day * (1 - n) * Math.min(1, S.day * 3);
-      for (const l of lamps) l.intensity = C.lamps.day * (1 - n) + C.lamps.night * n;
+      const hk = Math.min(C.lamps.maxK, (spec.h / C.lamps.refH) ** 2);
+      for (const l of lamps) l.intensity = (C.lamps.day * (1 - n) + C.lamps.night * n) * hk;
       bg.copy(day).lerp(night, n);
     },
     dispose() {
