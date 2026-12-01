@@ -8,7 +8,7 @@
 //   is an obstacle.
 // - The player can take the wheel: tap a spot and the car drives there along the lanes (routeTo), or steer by hand
 //   (driveInput), then get out on the sidewalk side.
-import { makeVehicle, makeTraffic, stepVehicles, board, alight, park, driveInput, laneAt, laneProject, specOf, vehicleBox, boxOverlap, VEHICLES, TRAFFIC } from '../vendor/3d_engine/vehicles.js';
+import { makeVehicle, makeTraffic, stepVehicles, board, alight, park, driveInput, driveTo, laneAt, laneProject, specOf, vehicleBox, boxOverlap, VEHICLES, TRAFFIC } from '../vendor/3d_engine/vehicles.js';
 import { cutInterval } from './town_plan.js';
 
 export const ROADS = {
@@ -27,6 +27,7 @@ export const ROADS = {
   follow: { lookMin: 3, lookTime: 0.4 }, // traffic steers toward a point this far along its lane (m, and s at speed): short, so turns track their curve
   arrive: 1.6, // m: a driven route is done this close to its end
   uTurn: 40, // m of extra cost a route pays for a U-turn
+  turnRound: { start: 2, into: 6, near: 2.5 }, // a U-turn: begins this far (m) before the leg's end, aims this far along the next leg, is done this close
   portal: 2.5, // m from the end of a road where through traffic leaves (and comes back in elsewhere)
   stuck: 25, // s stopped in traffic before a vehicle far from the camera is moved on
   farEye: 45, // m: "far from the camera"
@@ -182,10 +183,11 @@ export const obstaclesOf = (plan) => plan.footprints.map((f) => ({ minX: f.rect[
 /** Where parked vehicles stand: along the dead-end stubs (off the traffic loop), at the kerb, clear of walls and crossings. */
 export function parkingSpots(plan, net, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES) {
   const obstacles = obstaclesOf(plan), out = [], P = cfg.parking;
-  // where a vehicle could stand, best first: at the kerb of the stubs off the loop, then along the roadside edge of
+  // where a vehicle could stand, best first: at the kerb of the stubs off the loop that lead back onto it (a dead end
+  // leaves no room to turn round), then along the roadside edge of
   // open ground (the market, the rail yard, the docks), facing along the road
   const spots = [];
-  for (const l of net.lanes.filter((q) => !q.core && !q.conn && q.linked).sort((p, q) => q.length - p.length || p.id - q.id)) {
+  for (const l of net.lanes.filter((q) => !q.core && !q.conn && q.linked && q.next.length).sort((p, q) => q.length - p.length || p.id - q.id)) {
     for (let s = l.length - 3.5; s > 3.5; s -= P.step) { const p = laneAt(l, s); spots.push({ x: p.x - Math.cos(p.heading) * cfg.kerb, z: p.z + Math.sin(p.heading) * cfg.kerb, heading: p.heading }); }
   }
   for (const pl of plan.places.filter((q) => q.open && P.open.includes(q.key))) {
@@ -259,11 +261,16 @@ export function laneRoute(net, from, x, z, cfg = ROADS) {
   let lanes = [best.lane.id];
   if (!(best.lane === S.lane && best.s >= S.s - 0.5)) { lanes = []; for (let k = best.lane.id; k != null; k = prev.get(k)) { lanes.push(k); if (k === S.lane.id) break; } lanes.reverse(); }
   const lanePts = (l, s0, s1) => { const a = laneAt(l, s0), b = laneAt(l, s1); return [{ x: a.x, z: a.z }, ...l.pts.filter((_, i) => l.cum[i] > s0 + 0.2 && l.cum[i] < s1 - 0.2), { x: b.x, z: b.z }]; };
-  const pts = [{ x: from.x, z: from.z }];
-  lanes.forEach((id, i) => { const l = L[id], s0 = i === 0 ? Math.min(S.s + 2, l.length) : 0, s1 = i === lanes.length - 1 ? best.s : l.length; if (s1 > s0) pts.push(...lanePts(l, s0, s1)); });
-  pts.push({ x: best.x, z: best.z });
-  const clean = pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.3);
-  return { ...polyline(clean), to: { x: best.x, z: best.z }, lanes };
+  // legs: a U-turn splits the route (the car turns round there, backing up as it needs to, then drives on)
+  const legs = [[{ x: from.x, z: from.z }]];
+  lanes.forEach((id, i) => {
+    if (i > 0 && L[lanes[i - 1]].uturn.includes(id)) legs.push([]);
+    const l = L[id], s0 = i === 0 ? Math.min(S.s + 2, l.length) : 0, s1 = i === lanes.length - 1 ? best.s : l.length;
+    if (s1 > s0) legs[legs.length - 1].push(...lanePts(l, s0, s1));
+  });
+  legs[legs.length - 1].push({ x: best.x, z: best.z });
+  const clean = legs.map((pts) => polyline(pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.3))).filter((r) => r.pts.length > 1);
+  return { legs: clean, length: clean.reduce((t, r) => t + r.length, 0), to: { x: best.x, z: best.z }, lanes };
 }
 
 /** Hold a vehicle on a lane's line, facing along it (traffic runs on its lanes like a tram on rails: no drift into the other lane on a turn). */
@@ -361,11 +368,17 @@ export function createTownTraffic(plan, o = {}) {
   }
   /** Follow a driven route: aim along it, slow to arrive, stop at its end. Returns true on arrival. */
   function followRoute(v) {
-    const r = v.route, k = specOf(v, vcfg);
-    r.s = project(r, v.x, v.z, r.s ?? 0);
-    const left = r.length - r.s;
-    if (r.done || left < cfg.arrive) { r.done = true; park(v); if (Math.abs(v.speed) < 0.1) { v.route = null; return true; } return false; } // there: brake, and it's done once stopped
-    v.mode = 'lane'; v.aim = along(r, r.s + cfg.look); v.want = Math.min(k.maxSpeed * 0.8, Math.sqrt(2 * k.brake * vcfg.approach * Math.max(0, left - cfg.arrive * 0.5)));
+    const R = v.route, k = specOf(v, vcfg), r = R.legs[R.leg], last = R.leg === R.legs.length - 1;
+    if (R.turning) { // turning round onto the next leg: the engine's driveTo backs up when the spot is inside its circle
+      const t = R.turning, nx = R.legs[R.leg + 1];
+      if (v.mode === 'idle' || (Math.hypot(v.x - t.x, v.z - t.z) < cfg.turnRound.near && Math.cos(v.heading - t.heading) > 0.8)) { R.leg++; R.s = 0; R.turning = null; void nx; }
+      return false;
+    }
+    R.s = project(r, v.x, v.z, R.s ?? 0);
+    const left = r.length - R.s;
+    if (!last && left < cfg.turnRound.start) { const nx = R.legs[R.leg + 1], p = along(nx, Math.min(cfg.turnRound.into, nx.length)), q = along(nx, Math.min(cfg.turnRound.into + 1, nx.length)); R.turning = { ...p, heading: Math.atan2(q.x - p.x, q.z - p.z) }; driveTo(v, p.x, p.z); return false; }
+    if (R.done || (last && left < cfg.arrive)) { R.done = true; park(v); if (Math.abs(v.speed) < 0.1) { v.route = null; return true; } return false; } // there: brake, and it's done once stopped
+    v.mode = 'lane'; v.aim = along(r, R.s + cfg.look); v.want = Math.min(k.maxSpeed * 0.8, Math.sqrt(2 * k.brake * vcfg.approach * Math.max(0, left - cfg.arrive * 0.5)));
     return false;
   }
   /** Off the end of a road: come back in from a road's end somewhere, both out of the camera's sight. */
@@ -406,7 +419,7 @@ export function createTownTraffic(plan, o = {}) {
     routeTo(v, x, z) {
       const r = laneRoute(net, v, x, z, cfg); if (!r) return null;
       if (v.traffic) traffic.remove(v);
-      v.route = { ...r, s: 0 }; return r.to;
+      v.route = { ...r, leg: 0, s: 0, turning: null }; return r.to;
     },
     /** Take the wheel (the vehicle leaves traffic and stands until driven). */
     drive(v, agent) { if (v.driver === 'npc') return null; const b = board(v, agent, true, vcfg); if (b) { if (v.traffic) traffic.remove(v); v.route = null; v.parkedAt = null; } return b; },
