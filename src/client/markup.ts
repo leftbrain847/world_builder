@@ -23,6 +23,7 @@ export const MARKUP = `
       <div id="street" class="streetlive" hidden><p class="streetwait" id="streetwait" hidden><i class="spin" aria-hidden="true"></i>Heading down to the street</p></div>
       <div id="views" role="group" aria-label="Camera"><div class="glass seg"><button data-v="city" class="on" aria-pressed="true">${ic('city')}<span>City</span></button><button data-v="behind" aria-pressed="false">${ic('behind')}<span>Behind</span></button><button data-v="pov" aria-pressed="false">${ic('eye')}<span>Eyes</span></button><button data-v="explore" aria-pressed="false">${ic('pin')}<span>Explore</span></button></div><b id="streetname" class="glass" hidden></b></div>
       <small id="build" aria-label="Build version"></small>
+      <button id="ctrlbtn" class="glass" aria-label="Control settings" hidden>⇄</button>
       <button id="cleanbtn" class="glass" aria-label="Clear the display" aria-pressed="false">${ic('eye')}</button>
       <div id="gait" class="glass seg" role="group" aria-label="Movement" hidden><button data-g="walk" class="on" aria-pressed="true">Walk</button><button data-g="run" aria-pressed="false">Run</button><button data-g="stop" aria-pressed="false">Stop</button></div>
       <div id="lift" class="glass seg" role="group" aria-label="Height" hidden><button data-dir="1" aria-label="Rise">▲</button><button data-dir="-1" aria-label="Sink">▼</button></div>
