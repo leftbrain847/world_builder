@@ -2,6 +2,7 @@ import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bon
 import { makeYou } from './you.js';
 import { awayTicks } from './away.js';
 import { coachState } from './coach.js';
+import * as art from './art.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 
@@ -170,6 +171,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
 
   // ------------------------------------------------------------ map drawing
   const cv = $('#map'), ctx = cv.getContext('2d');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
   function layout() {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -184,12 +186,19 @@ import { boomtown as lens } from '../lens/boomtown.js';
       s *= z;
       ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s;
     }
-    view = { s, ox, oy, w: r.width, h: r.height };
+    view = { s, ox, oy, w: r.width, h: r.height, dpr };
     dirty = true;
   }
   const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s;
 
+  const landImg = art.landCache();
   function drawLand() {
+    const L = world.land;
+    const moving = ride || world.possessed != null; // the view follows someone every frame: paint directly
+    const img = moving ? null : landImg(view.w, view.h, view.dpr ?? 1, [view.w, view.h, view.s, view.ox, view.oy, view.dpr, L.level.toFixed(3)].join(','), paintLand);
+    if (img) ctx.drawImage(img, 0, 0, view.w, view.h); else paintLand(ctx);
+  }
+  function paintLand(ctx) {
     const L = world.land, s = view.s;
     for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
       const h = L.height[y * L.w + x];
@@ -219,6 +228,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       ctx.fillStyle = home ? '#cbbd98' : PLACE_FILL[p.key] ?? '#555';
       ctx.fillRect(x, y, w, h);
       if (home) { ctx.fillStyle = '#b4a47c'; for (let i = 0; i < p.w; i++) ctx.fillRect(x + i * s + s * 0.15, y + s * 0.15, s * 0.7, h - s * 0.3); }
+      else art.drawFacade(ctx, p, x, y, w, h, s, PLACE_FILL[p.key] ?? '#555');
       // deco inner rule
       ctx.strokeStyle = sel?.kind === 'place' && sel.id === p.id ? '#e4573d' : '#d9b45b';
       ctx.lineWidth = sel?.kind === 'place' && sel.id === p.id ? 3 : 1.2;
@@ -305,8 +315,15 @@ import { boomtown as lens } from '../lens/boomtown.js';
     you.drawOverlay(ctx, sx, sy, time);
     // night falls over the city
     const h = hourOf(world.tick) + (world.tick % 6) / 6;
-    const dark = h >= 20 || h < 5 ? 0.32 : h >= 18 ? (h - 18) * 0.16 : h < 7 ? (7 - h) * 0.16 : 0;
-    if (dark > 0) { ctx.fillStyle = `rgba(10,20,40,${dark})`; ctx.fillRect(0, 0, view.w, view.h); }
+    const dark = art.darkness(h);
+    if (dark > 0) {
+      ctx.fillStyle = `rgba(10,20,40,${dark})`; ctx.fillRect(0, 0, view.w, view.h);
+      // lamps come on where people are: drawn above the dark so they glow
+      const inside = new Map();
+      for (const b of world.beings) if (!b.gone && b.at != null) inside.set(b.at, (inside.get(b.at) ?? 0) + 1);
+      art.drawLights(ctx, world.places, (p) => inside.get(p.id) ?? 0, dark, sx, sy, view.s);
+    }
+    if (art.isRaining(world.land)) art.drawRain(ctx, view, time, reduceMotion);
   }
 
   // ------------------------------------------------------------ input: tap, hold, drag, drop
