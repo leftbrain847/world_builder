@@ -9,7 +9,7 @@ export const LADDER_ART = {
   width: 0.5, rung: 0.3, rail: 0.025, offWall: 0.12, // m: the ladder's width, rung spacing, rail radius, gap to the wall
   over: 1.0, // m the rails rise over the roof (a handhold to step off)
   balcony: { depth: 1.1, width: 2.4, every: 3.4, first: 3.8 }, // fire escape landings: m out from the wall, wide, apart, first one up
-  rail: 1.0, // m: railing height on landings, the catwalk and the tank's roof
+  railH: 1.0, // m: railing height on landings, the catwalk and the tank's roof
   pose: { reach: 0.55, lift: 0.5, knee: 0.9 }, // climbing: how far the hands alternate (share of up), knee lift (rad) and bend
 };
 
@@ -25,9 +25,9 @@ function ladderMesh(mat, y0, y1, A = LADDER_ART) {
 function railing(g, mat, x0, x1, z0, z1, y, A = LADDER_ART) { // a rail round a rect's outer edges (open where noted by the caller)
   const add = (geo, x, yy, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, yy, z); g.add(m); };
   const w = x1 - x0, d = z1 - z0;
-  for (const z of [z0, z1]) add(new THREE.BoxGeometry(w, 0.04, 0.04), (x0 + x1) / 2, y + A.rail, z);
-  for (const x of [x0, x1]) add(new THREE.BoxGeometry(0.04, 0.04, d), x, y + A.rail, (z0 + z1) / 2);
-  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) add(new THREE.BoxGeometry(0.04, A.rail, 0.04), x, y + A.rail / 2, z);
+  for (const z of [z0, z1]) add(new THREE.BoxGeometry(w, 0.04, 0.04), (x0 + x1) / 2, y + A.railH, z);
+  for (const x of [x0, x1]) add(new THREE.BoxGeometry(0.04, 0.04, d), x, y + A.railH, (z0 + z1) / 2);
+  for (const [x, z] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) add(new THREE.BoxGeometry(0.04, A.railH, 0.04), x, y + A.railH / 2, z);
 }
 
 /**

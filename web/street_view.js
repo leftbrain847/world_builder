@@ -524,7 +524,7 @@ export async function mountStreet(host, o) {
       get state() { return state(); },
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
-      debug: { plan, walkers, talks, ride, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+      debug: { plan, walkers, talks, ride, scene, cam, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
         body: (id) => crowd.bodyOf(id),
         joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },

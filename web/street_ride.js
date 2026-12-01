@@ -15,10 +15,12 @@ import { defaultVerbs, climb, stepClimbers, climbPhase, ladderEnds, pickColumn, 
 
 export const RIDE = {
   doorStand: 0.7, // m outside a vehicle's door where you stand to get in
+  reach: 2.2, // m from a vehicle's side that you can still get in after walking over
   push: 0.35, // m that people on foot keep from a vehicle's sides (they're pushed out)
   seatedEye: 0.85, // m the Eyes camera sits below a standing person's eye when seated
   stripes: { width: 0.45, gap: 0.45, y: 0.046, color: 0xe8e2d2 }, // the zebra crossings' bars
   pinY: 0.02,
+  pose: true, // draw the climb pose (false: the idle clip, for comparing)
 };
 
 /**
@@ -52,7 +54,7 @@ export function createRide(o) {
   /** The menu for a vehicle or a ladder, for the person you follow. */
   function menu(kind, thing) {
     const a = me(); if (!a) return [];
-    const d = kind === 'ladder' ? Math.hypot(a.x - (a.level ? ladderEnds(thing, CLIMB).landing.x : thing.x), a.z - (a.level ? ladderEnds(thing, CLIMB).landing.z : thing.z)) : Math.hypot(a.x - thing.x, a.z - thing.z);
+    const d = kind === 'ladder' ? Math.hypot(a.x - (a.level ? ladderEnds(thing, CLIMB).landing.x : thing.x), a.z - (a.level ? ladderEnds(thing, CLIMB).landing.z : thing.z)) : boxDist(vehicleBox(thing, traffic.vehicles), a.x, a.z); // a vehicle: from its body
     const list = verbs.menuFor(a, thing, { distance: d });
     // drive or ride: from the street only; climbing: not while seated
     return list.filter((v) => (kind === 'vehicle' ? (v.id === 'get_out' || (!aboard && !a.climb && !a.level)) : !aboard && !a.climb));
@@ -113,7 +115,7 @@ export function createRide(o) {
   }
   const v0 = new THREE.Vector3();
   return {
-    traffic, ladders: L, layer, lads,
+    traffic, ladders: L, layer, lads, cfg: RIDE,
     get aboard() { return aboard ? { id: aboard.v.id, role: aboard.role, type: aboard.v.type } : null; },
     get state() { const a = me(); return { aboard: aboard?.role ?? null, vehicle: aboard?.v.id ?? null, climbing: !!a?.climb, onRoof: !!a && (a.level ?? 0) > 0 && !a.climb, pending: pending?.verb ?? null }; },
     /** A tap on the street. Returns true when it was for a vehicle, a ladder, a drive or a roof walk. */
@@ -167,7 +169,7 @@ export function createRide(o) {
           if (pending.kind === 'vehicle' && pending.verb === 'get_out') { if (traffic.stopped(aboard?.v ?? {})) getOut(); }
           else if (!a.dest && !o.target().route) { // got there (or stopped walking): try it, else give up
             const p = pending; pending = null;
-            if (p.kind === 'vehicle') { const v = traffic.get(p.id); if (v && Math.hypot(a.x - v.x, a.z - v.z) < 3.2) board(v, p.verb); }
+            if (p.kind === 'vehicle') { const v = traffic.get(p.id); if (v && boxDist(vehicleBox(v, traffic.vehicles), a.x, a.z) < RIDE.reach) board(v, p.verb); }
             else { const l = L.ladders.find((q) => q.id === p.id); if (l) startClimb(l); }
           }
         }
@@ -196,7 +198,7 @@ export function createRide(o) {
       if (w !== o.target()) return item;
       const a = w.agent;
       if (aboard) { const s = seatWorld(aboard.v, seatOf(aboard.v, a)); return { ...item, x: s.x, y: 0, z: s.z, heading: aboard.v.heading, speed: 0, sit: s.y, legs: null }; }
-      if (a.climb) { const ph = climbPhase(a, CLIMB); return { ...item, y: a.y ?? 0, speed: 0, pose: (root) => climbPose(root, ph, a.heading) }; }
+      if (a.climb) { const ph = climbPhase(a, CLIMB); return { ...item, y: a.y ?? 0, speed: 0, pose: RIDE.pose ? (root) => climbPose(root, ph, a.heading) : null }; }
       if ((a.level ?? 0) > 0) return { ...item, y: a.y ?? 0 };
       return item;
     },
@@ -205,6 +207,12 @@ export function createRide(o) {
     debug: { seatWorld, doorSpot, menu, offer },
     dispose() { layer.dispose(); lads.dispose(); stripes.removeFromParent(); stripes.geometry.dispose(); stripes.material.dispose(); },
   };
+}
+
+/** Metres from (x, z) to an oriented box's edge (0 inside). */
+function boxDist(b, x, z) {
+  const dx = x - b.cx, dz = z - b.cz, along = Math.abs(dx * b.ux + dz * b.uz) - b.hl, side = Math.abs(-dx * b.uz + dz * b.ux) - b.hw;
+  return Math.hypot(Math.max(0, along), Math.max(0, side));
 }
 
 /** The zebra crossings: white bars across each crossing strip, one instanced mesh. */

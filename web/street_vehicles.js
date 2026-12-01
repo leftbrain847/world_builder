@@ -57,7 +57,7 @@ export function makeCar(M, color = 0x1c1f22) {
   const C = CARS.car, g = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.15, clearcoat: 0.6, clearcoatRoughness: 0.3 });
   const black = std(0x0e0e0e, { roughness: 0.5 }), brass = std(0xb08a4a, { roughness: 0.32, metalness: 1 }), nickel = std(0xc9c6bd, { roughness: 0.25, metalness: 1 });
-  const leather = std(0x3a2418, { roughness: 0.75 }), canvas = std(0x1a1a18, { roughness: 0.9 }), glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.2 });
+  const leather = std(0x3a2418, { roughness: 0.75 }), canvas = std(0x2b2925, { roughness: 0.9 }), glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.2 });
   const wheelM = { rubber: std(0x161412, { roughness: 0.92 }), rim: black, spoke: M.door ?? std(0x6b4a2a), hub: nickel };
   const add = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); g.add(m); return m; };
   const wb = C.wb / 2;
@@ -89,7 +89,8 @@ export function makeCar(M, color = 0x1c1f22) {
   // the top: up, on four bows
   for (const [x, z] of [[-0.55, wb - 0.62], [0.55, wb - 0.62], [-0.55, -1.25], [0.55, -1.25]]) add(new THREE.CylinderGeometry(0.015, 0.015, 0.85, 5), black, x, 1.55, z);
   add(new THREE.BoxGeometry(1.2, 0.04, 2.25), canvas, 0, 1.98, -0.45);
-  add(new THREE.BoxGeometry(1.2, 0.5, 0.04), canvas, 0, 1.75, -1.55);
+  add(new THREE.BoxGeometry(1.2, 0.36, 0.04), canvas, 0, 1.8, -1.55);
+  add(new THREE.BoxGeometry(0.46, 0.14, 0.01), std(0x9aa3a6, { roughness: 0.2, metalness: 0.2 }), 0, 1.82, -1.575); // the celluloid back window
   // spare tyre and a tail lamp
   add(new THREE.TorusGeometry(C.r - 0.05, 0.05, 8, 20), wheelM.rubber, 0, 0.9, -1.72);
   add(new THREE.CylinderGeometry(0.04, 0.04, 0.06, 8), std(0x7a0e0a, { emissive: 0x200000 }), -0.5, 0.7, -1.72, Math.PI / 2, 0, 0);
