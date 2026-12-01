@@ -32,15 +32,51 @@ export function setBase(base) { if (base) A = base; }
 // ---------- seeded random (no /*no*/)
 export function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
+// ---------- memory budget
+// Phones (iOS Safari above all) kill a page that holds too much GPU memory, so they get smaller textures and shadow maps.
+// The art is authored at 1k; a phone screen shows the street at well under that, so halving it costs little on screen.
+export const PHONE = (() => { try { return matchMedia('(max-width: 820px)').matches || (navigator.deviceMemory ?? 8) <= 4 || /iPhone|iPad|iPod|Android/.test(navigator.userAgent); } catch { return false; } })();
+export const BUDGET = PHONE
+  ? { pbr: 512, props: 256, people: 256, cascades: 2, csmSize: 1024, shadow: 1024 }
+  : { pbr: 0, props: 0, people: 0, cascades: 3, csmSize: 2048, shadow: 4096 };
+/** Shrink one texture's image to at most max px on its long side (0 = leave it). Call before its first upload. */
+export function capTexture(t, max) {
+  const im = t?.image; if (!max || !im || !im.width || Math.max(im.width, im.height) <= max) return;
+  const k = max / Math.max(im.width, im.height), c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
+  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  im.close?.(); t.image = c; t.needsUpdate = true;
+}
+const MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'specularMap'];
+/** capTexture for every texture under a loaded model (each texture once). */
+export function capTextures(root, max) {
+  if (!max) return; const seen = new Set();
+  root.traverse((o) => { for (const m of [].concat(o.material || [])) for (const k of MAPS) { const t = m[k]; if (t && !seen.has(t)) { seen.add(t); capTexture(t, max); } } });
+}
+
 // ---------- materials
 const texCache = new Map(), texPending = [];
 function tex(url, srgb, rep, aniso) {
   const k = url + rep; if (texCache.has(k)) return texCache.get(k);
   let done; texPending.push(new Promise((res) => { done = res; }));
-  const t = new THREE.TextureLoader().load(url, () => done(), undefined, () => done());
+  const t = new THREE.TextureLoader().load(url, () => { capTexture(t, BUDGET.pbr); done(); }, undefined, () => done());
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   texCache.set(k, t); return t;
+}
+/**
+ * Free a view's GPU objects before its renderer goes. Textures and materials are shared across views through texCache,
+ * and every renderer that draws one hangs a 'dispose' listener on it; unless the object is disposed, that listener keeps
+ * the whole dead renderer (and everything it drew) alive. dispose() only frees GPU copies: the objects stay reusable.
+ */
+export function releaseScene(scene) {
+  const seen = new Set(); const drop = (x) => { if (x && !seen.has(x)) { seen.add(x); x.dispose?.(); } };
+  scene?.traverse((o) => {
+    drop(o.geometry); if (o.isSkinnedMesh) drop(o.skeleton?.boneTexture);
+    for (const m of [].concat(o.material || [])) { drop(m); for (const k of MAPS) drop(m[k]); drop(m.envMap); for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture) drop(u.value); }
+  });
+  drop(scene?.environment); drop(scene?.background?.isTexture ? scene.background : null);
+  for (const t of texCache.values()) drop(t); drop(MACRO);
 }
 /** Resolves when every texture requested so far has loaded (or failed), so a first frame isn't drawn bare. */
 export const texturesReady = () => Promise.all(texPending.splice(0));
@@ -349,7 +385,7 @@ export async function buildStreet(renderer, opts = {}) {
   scene.background = hdr; scene.environment = hdr; scene.backgroundIntensity = 1; scene.environmentIntensity = 0.9;
   scene.fog = new THREE.FogExp2(CFG.fog.color, CFG.fog.density);
   const sun = new THREE.DirectionalLight(0xfff0dc, opts.sun ?? 3.2);
-  sun.castShadow = true; sun.shadow.mapSize.set(CFG.shadow.size, CFG.shadow.size);
+  sun.castShadow = true; sun.shadow.mapSize.set(PHONE ? BUDGET.shadow : CFG.shadow.size, PHONE ? BUDGET.shadow : CFG.shadow.size);
   const sc = sun.shadow.camera; sc.left = sc.bottom = -CFG.shadow.box; sc.right = sc.top = CFG.shadow.box; sc.near = 1; sc.far = 120;
   sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2;
   scene.add(sun, sun.target);
@@ -442,7 +478,7 @@ export async function buildStreet(renderer, opts = {}) {
   }
   // props
   const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
-  const load = async (n) => (await gl.loadAsync(`${A}models/${n}/${n}_1k.gltf`)).scene;
+  const load = async (n) => { const sc = (await gl.loadAsync(`${A}models/${n}/${n}_1k.gltf`)).scene; capTextures(sc, BUDGET.props); return sc; };
   const P = {};
   await Promise.all((opts.props || ['street_lamp_01', 'fire_hydrant', 'metal_trash_can', 'wooden_barrels_01', 'wooden_crate_01', 'painted_wooden_bench', 'cardboard_box_01', 'trashbag', 'hand_truck', 'water_manhole_cover', 'barrel_03', 'barrel_stove', 'folding_wooden_stool', 'ladder_sectioned_01', 'wooden_crate_02']).map(async (k) => { P[k] = await load(k); }));
   // multi-variant packs (plants): split into their LOD0 pieces, centred, cut-out alpha
@@ -499,7 +535,7 @@ export async function buildStreet(renderer, opts = {}) {
   // people
   const people = [];
   const mixers = [];
-  const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(`${A}people/${m}/${m}.gltf`)));
+  const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(`${A}people/${m}/${m}.gltf`).then((g) => { capTextures(g.scene, BUDGET.people); return g; })));
   const modelNames = opts.models || ['walter'];
   models.forEach((g, i) => { g.userData.name = modelNames[i]; });
   const meta = await Promise.all((opts.models || ['walter']).map((m) => fetch(`${A}people/${m}.json`).then((x) => x.json())));
@@ -548,7 +584,7 @@ export async function buildStreet(renderer, opts = {}) {
   let csm = null;
   function useCamera(camera) {
     sun.castShadow = false; sun.intensity = 0; // CSM owns the sun
-    csm = new CSM({ maxFar: 140, cascades: 3, mode: 'practical', parent: scene, shadowMapSize: 2048, lightDirection: sunDir.clone().negate(), camera, lightIntensity: opts.sun ?? 3.2, lightMargin: 80, shadowBias: -0.0003 });
+    csm = new CSM({ maxFar: 140, cascades: BUDGET.cascades, mode: 'practical', parent: scene, shadowMapSize: BUDGET.csmSize, lightDirection: sunDir.clone().negate(), camera, lightIntensity: opts.sun ?? 3.2, lightMargin: 80, shadowBias: -0.0003 });
     csm.lights.forEach((l) => { l.color.set(0xfff0dc); l.shadow.normalBias = 0.03; l.shadow.radius = 2; });
     scene.traverse((o) => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => { if (!m.userData.csm && !m.isMeshBasicMaterial) { const prev = m.onBeforeCompile, key = m.customProgramCacheKey; csm.setupMaterial(m); const mine = m.onBeforeCompile; m.onBeforeCompile = (sh, rr) => { mine(sh, rr); if (prev && prev !== THREE.Material.prototype.onBeforeCompile) prev(sh, rr); }; if (key) m.customProgramCacheKey = () => 'csm' + key.call(m); m.userData.csm = 1; } }); } });
   }
@@ -599,7 +635,7 @@ export const STREET = {
  * Mount the live street into host. being: who to follow first. cast: [{id, being}] for the crowd (each gets their own look).
  * onPick(id) fires when the player taps a person who is a real townsperson. Returns { setMode, follow, select, setPaused, has, dispose }.
  */
-export async function mountStreet(host, { base, being, cast = [], mode = 'behind', onReady, onPick } = {}) {
+export async function mountStreet(host, { base, being, cast = [], mode = 'behind', onReady, onPick, onLost } = {}) {
   const manifest = await fetch(`${base}manifest.json`).then((r) => r.json());
   const small = host.clientWidth < STREET.smallWidth;
   const W = () => host.clientWidth, H = () => host.clientHeight;
@@ -631,6 +667,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
     if (Math.hypot(dx, dy) > STREET.pick.slop) drag.moved = true;
     yaw = drag.yaw - dx / 160; if (cur === 'pov') pitch = Math.max(-0.6, Math.min(0.5, drag.pitch - dy / 220)); };
   const up = (e) => { const d = drag; drag = null; if (d && !d.moved) tap(e.clientX, e.clientY); };
+  el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (alive) onLost?.(); }); // the browser took the GPU back (memory): let the game fall back
   el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', () => { drag = null; });
   const va = new THREE.Vector3(), vb = new THREE.Vector3(), side = new THREE.Vector3();
   function tap(cx, cy) {
@@ -690,7 +727,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
     select(id) { picked = id == null ? null : byId(id) || null; },
     has(id) { return !!byId(id); },
     setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
-    dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); renderer.dispose(); renderer.forceContextLoss?.(); },
+    dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); releaseScene(st.scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
   };
   } catch (err) { renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
 }

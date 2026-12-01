@@ -1,0 +1,53 @@
+// Phone memory budget test (iPhone 13 profile). Walks city -> select -> "Walk with" -> city -> someone else -> Eyes -> city,
+// then CYCLES more street round trips, and fails if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
+// and depth buffers not included) goes over the budget or the JS heap keeps growing (a leak).
+// iOS Safari kills a page that holds too much memory ("A problem repeatedly occurred"); this is the guard against that.
+// Run after `npm run build`: node tools/street/mem_budget.cjs [budgetMB=350]   (env CYCLES=2, LEAK_MB=40)
+const http = require('http'), fs = require('fs'), path = require('path');
+const { chromium, devices } = require('playwright');
+const ROOT = process.env.ROOT || path.join(__dirname, '..', '..'), DIST = path.join(ROOT, 'dist', process.env.DISTDIR || 'friends');
+const ID = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.config.json'), 'utf8')).id;
+const BUDGET = Number(process.argv[2] || 350);
+const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png' };
+const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (!p.startsWith(`/${ID}/`)) { res.writeHead(404); return res.end(); }
+  p = path.join(DIST, p.slice(ID.length + 2) || 'index.html'); if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
+  if (!p.startsWith(DIST) || !fs.existsSync(p)) { res.writeHead(404); return res.end(); } res.writeHead(200, { 'Content-Type': T[path.extname(p)] || 'application/octet-stream' }); fs.createReadStream(p).pipe(res); });
+server.listen(0, '127.0.0.1', async () => {
+  const b = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--enable-precise-memory-info', '--js-flags=--expose-gc'] });
+  const ctx = await b.newContext({ ...devices['iPhone 13'] }); const p = await ctx.newPage(); const errs = [];
+  p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 160)); });
+  await p.addInitScript({ path: path.join(__dirname, 'gpumem.js') });
+  const MB = (x) => (x / 1048576).toFixed(0);
+  const snap = async (label) => { await p.evaluate(() => { window.gc?.(); window.gc?.(); }); const s = await p.evaluate(() => ({ ...window.__gpu, heap: performance.memory ? performance.memory.usedJSHeapSize : 0, canv: document.querySelectorAll('canvas').length }));
+    console.log(`${label.padEnd(28)} gpu ${MB(s.tex + s.buf).padStart(5)} MB (tex ${MB(s.tex)}, buf ${MB(s.buf)})  peak ${MB(s.peak)}  heap ${MB(s.heap)} MB  contexts ${s.ctx}  canvases ${s.canv}`); return s; };
+  const waitStreet = () => p.waitForFunction(() => document.getElementById('streetwait')?.hidden === true, null, { timeout: 300000 });
+  let peak = 0;
+  try {
+    await p.goto(`http://127.0.0.1:${server.address().port}/${ID}/`); await p.waitForTimeout(800);
+    if (await p.$('#go')) await p.evaluate(() => document.getElementById('go').click());
+    await p.evaluate(() => window.__wb.advance(20)); await p.waitForTimeout(Number(process.env.CITYWAIT || 25000)); await snap('city loaded');
+    const pick = async (k) => p.evaluate((k) => { const bs = window.__wb.world.beings.filter((x) => !x.gone && x.age > 18); window.__wb.select('being', bs[k].id); return bs[k].name; }, k);
+    console.log('select', await pick(0)); await p.waitForTimeout(800);
+    await p.evaluate(() => document.querySelector('[data-act="street"]').click()); await p.waitForTimeout(500); await waitStreet(); await p.waitForTimeout(4000); await snap('walk with #1');
+    await p.evaluate(() => document.querySelector('#views [data-v="city"]').click()); await p.waitForTimeout(4000); await snap('back to city');
+    console.log('select', await pick(5)); await p.waitForTimeout(800);
+    await p.evaluate(() => document.querySelector('[data-act="street"]').click()); await p.waitForTimeout(500); await waitStreet(); await p.waitForTimeout(4000); const s = await snap('walk with #2');
+    await p.evaluate(() => document.querySelector('#views [data-v="pov"]').click()); await p.waitForTimeout(3000); await snap('eyes');
+    await p.evaluate(() => document.querySelector('#views [data-v="city"]').click()); await p.waitForTimeout(3000); let e = await snap('city again');
+    const heap0 = e.heap;
+    for (let c = 0; c < Number(process.env.CYCLES ?? 2); c++) { // leak check: down to the street and back, again and again
+      await pick(2 + c); await p.waitForTimeout(500);
+      await p.evaluate(() => document.querySelector('[data-act="street"]').click()); await p.waitForTimeout(500); await waitStreet(); await p.waitForTimeout(3000); await snap(`cycle ${c + 1} street`);
+      await p.evaluate(() => document.querySelector('#views [data-v="city"]').click()); await p.waitForTimeout(3000); e = await snap(`cycle ${c + 1} city`);
+    }
+    if (process.env.SNAP) { const cdp = await ctx.newCDPSession(p); const chunks = []; cdp.on('HeapProfiler.addHeapSnapshotChunk', (m) => chunks.push(m.chunk)); await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }); fs.writeFileSync(process.env.SNAP, chunks.join('')); }
+    const growth = (e.heap - heap0) / 1048576; console.log(`heap growth over ${process.env.CYCLES ?? 2} round trips: ${growth.toFixed(0)} MB`);
+    if (growth > Number(process.env.LEAK_MB || 40)) errs.push(`heap grew ${growth.toFixed(0)} MB over ${process.env.CYCLES ?? 2} street round trips (leak)`);
+    peak = e.peak;
+  } catch (err) { errs.push('test: ' + err.message.slice(0, 200)); }
+  await b.close(); server.close();
+  if (errs.length) console.log('errors:\n' + errs.slice(0, 8).join('\n'));
+  const ok = !errs.length && (!BUDGET || peak / 1048576 <= BUDGET);
+  console.log(ok ? `PASS peak ${(peak / 1048576).toFixed(0)} MB${BUDGET ? ' <= ' + BUDGET : ''}` : `FAIL peak ${(peak / 1048576).toFixed(0)} MB${BUDGET ? ' > ' + BUDGET + ' MB budget' : ''}`);
+  process.exit(ok ? 0 : 1);
+});
