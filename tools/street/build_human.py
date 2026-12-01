@@ -85,12 +85,43 @@ if spec.get('full_body'):
     for b, extra in spec.get('under_shrink_bone', {}).items():
         if b in weights: vw = weights[b]; amt[vw[:, 0].astype(int)] += extra * vw[:, 1]
     ramp = max(1, spec.get('under_ramp', 3))
+    from scipy.spatial import cKDTree
+    nrm = np.zeros_like(BODY_V)
+    for k in H.body_faces:
+        f = H.base.f[k]; n = np.cross(BODY_V[f[1]] - BODY_V[f[0]], BODY_V[f[2]] - BODY_V[f[0]])
+        for i in f: nrm[i] += n
+    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+    margin = spec.get('under_margin', 0.0)
+    # never sink a vertex more than `under_thick` of the body's own thickness there (a ray cast inward), so thin parts
+    # such as toes and fingers can't sink through themselves and out the other side
+    from mathutils.bvhtree import BVHTree
+    tree = BVHTree.FromPolygons([tuple(x) for x in BODY_V], [tuple(H.base.f[k]) for k in H.body_faces])
+    thick = np.full(len(BODY_V), np.inf)
+    for i in sorted(UNDER):
+        o = Vector(BODY_V[i] - nrm[i] * 1e-4); hit = tree.ray_cast(o, Vector(-nrm[i]))
+        if hit[0] is not None: thick[i] = hit[3]
+    cap = np.minimum(spec.get('shrink_scale', 0.02), spec.get('under_thick', 1.0) * thick)
     for p, ps in zip(proxies, spec['proxies']):
         if not p.delete: continue
         depth = rings_in(set(p.delete), adj); m = MASKS.setdefault(ps.get('name', p.name), np.zeros(len(BODY_V)))
-        for i, d in depth.items(): m[i] = max(m[i], amt[i] * min(1.0, (d + 1) / ramp))
+        # where the garment sits tighter than the skin (a sleeve inside the arm, a shoe's toe), sink deeper: far enough to
+        # sit `under_margin` m behind the garment's surface at rest
+        gn = np.zeros_like(p.v)
+        for f in p.obj.f:
+            n = np.cross(p.v[f[1]] - p.v[f[0]], p.v[f[2]] - p.v[f[0]])
+            for i in f: gn[i] += n
+        gn /= np.maximum(np.linalg.norm(gn, axis=1, keepdims=True), 1e-9)
+        ids = np.array(sorted(depth)); _, near = cKDTree(p.v).query(BODY_V[ids])
+        need = np.einsum('ij,ij->i', BODY_V[ids] - p.v[near], gn[near]) + margin  # skin's height over the cloth, plus margin
+        for i, d, nd in zip(ids, (depth[i] for i in ids), need):
+            m[i] = max(m[i], min(cap[i], max(amt[i], nd)) * min(1.0, (d + 1) / ramp))
     HIDDEN = {i for i, d in rings_in(UNDER, adj).items() if d >= 2}
-    print('full body; shrink masks', {k: int((v > 0).sum()) for k, v in MASKS.items()})
+    # closed footwear: nothing inside a shoe can be seen, and kept foot skin bends out through the sole when the toes
+    # flex in the mocap. Delete what lies `closed_keep` rings or more inside these garments (the ankle stays).
+    for p, ps in zip(proxies, spec['proxies']):
+        if ps.get('name') in spec.get('closed', ()) and p.delete:
+            deleted |= {i for i, d in rings_in(set(p.delete), adj).items() if d >= spec.get('closed_keep', 3)}
+    print('full body; shrink masks', {k: int((v > 0).sum()) for k, v in MASKS.items()}, 'deleted inside closed footwear', len(deleted))
 
 def image(path):
     if not path: return None
@@ -186,10 +217,12 @@ if DEC and HIDDEN:
 if MASKS:  # per-garment shrink masks on the body's (possibly decimated) vertices, from the nearest base vertex
     from scipy.spatial import cKDTree
     ob = objs[0]; bv = np.array([v.co[:] for v in ob.data.vertices]); _, near = cKDTree(tb(BODY_V)).query(bv)
+    # a collapsed (decimated) vertex can sit outside the true surface at a tip such as the toes: sink it by that bulge too
+    bulge = np.maximum(0.0, np.einsum('ij,ij->i', bv - tb(BODY_V)[near], tb(nrm)[near]))
     # one VEC4 attribute, a channel per garment (8-bit once packed): value = metres / shrink_scale
     SH = sorted(MASKS); assert len(SH) <= 4, ('more than four garments cover skin', SH); SCALE = spec.get('shrink_scale', 0.02)
     col = np.zeros((len(bv), 4), np.float32)
-    for c, nm in enumerate(SH): col[:, c] = np.clip(MASKS[nm][near] / SCALE, 0, 1)
+    for c, nm in enumerate(SH): col[:, c] = np.clip((MASKS[nm][near] + bulge * (MASKS[nm][near] > 0)) / SCALE, 0, 1)
     at = ob.data.attributes.new('_SHRINK', 'FLOAT_COLOR', 'POINT'); at.data.foreach_set('color', col.ravel())
     SHRINK_META = {'attr': '_SHRINK', 'channels': SH, 'scale': SCALE}
     ob['shrink_channels'] = ','.join(SH); ob['shrink_scale'] = SCALE  # glTF node extras: the game reads these

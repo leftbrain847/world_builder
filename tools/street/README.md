@@ -35,16 +35,19 @@ JS heap grows more than 40 MB over the round trips. Before the fix in this folde
 ## Bodies and outfit shrink masks
 
 Every person ships the whole MakeHuman body, under the clothes too (a loose collar, cuff or hem shows skin, never a
-hole). The body keeps its true shape; what a garment needs from the skin it covers travels with the outfit:
+hole). The one exception is closed footwear (`closed` in `cast.py`): skin three or more rings inside a shoe
+is deleted, because nothing inside a shoe can be seen and a kept foot bends out through the sole in the mocap. The body keeps its true shape; what a garment needs from the skin it covers travels with the outfit:
 
 - **Mask.** For each garment with a `delete_verts` list in its `.mhclo`, `build_human.py` writes a per-body-vertex sink
   depth in metres: `under_shrink` everywhere it covers, plus `under_shrink_bone` × the vertex's weight to the arm,
-  forearm, shoulder and leg bones (the joints that bend under tight cloth), ramped in over `under_ramp` vertex rings
+  forearm, shoulder, leg and foot bones (where tight sleeves and stiff shoes meet bending joints), at least enough to sit `under_margin` m behind the garment
+  where it fits tighter than the skin (a sleeve inside the arm, a shoe's toe), never more than `under_thick` of the body's
+  own thickness there (so toes can't sink out through the sole), ramped in over `under_ramp` vertex rings
   from the garment's edge so no step shows at a collar or cuff. Knobs live in `cast.py` (`UNDER_SHRINK`,
-  `UNDER_SHRINK_BONE`, `UNDER_KEEP`).
+  `UNDER_SHRINK_BONE`, `UNDER_KEEP`, `SHRINK_SCALE`).
 - **Format.** One body vertex attribute `_SHRINK` (VEC4, unsigned byte, normalized), one channel per garment, value =
   metres / `shrink_scale`. The body node's glTF extras name the channels, in order, by garment mesh name
-  (`shrink_channels`, e.g. `"shoes,suit"`) and give `shrink_scale` (metres at 1.0; 0.02 today). `<name>.json` repeats
+  (`shrink_channels`, e.g. `"shoes,suit"`) and give `shrink_scale` (metres at 1.0; 0.04 today). `<name>.json` repeats
   this under `shrink`. At most four garments per person carry a mask.
 - **Applying it.** `fitBody(root)` in `web/street3d.js` (called by `prepPerson`) sinks each body vertex along its normal
   by the max over the garments that are worn (visible), converted to the mesh's quantized units by the rest skinning

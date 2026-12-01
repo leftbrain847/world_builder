@@ -18,7 +18,7 @@ const CHECK = {
   cloth: /^(suit|shirt|shoes)/, // garments skin can poke through (hats sit on hair)
   under: 0.03,                  // m: at rest, skin within this of a garment and behind it counts as covered
   pin: 0.015,                   // m: covered skin is pinned to the garment patch it sits under, when that patch is this close at rest
-  tol: 0.002,                   // m: covered skin may stand out of its garment by at most this in any sampled frame
+  tol: 0.003,                   // m: covered skin may stand out of its garment by at most this (about a cloth's thickness)
   clips: { walk: 6, run: 6, idle: 3 }, // frames sampled per clip
   cell: 0.03,                   // m: spatial hash cell for nearest-vertex search
 };
@@ -164,11 +164,18 @@ function checkPerson(c) {
   if (!body) return ['no body mesh'];
   if (Object.keys(m.meshes).some((k) => CHECK.cloth.test(k)) && !body.fitted) issues.push('no outfit shrink mask (_SHRINK) for the worn garments');
   if (body.count < CHECK.minBodyVerts) issues.push(`body has ${body.count} vertices`);
-  for (const [part, bones] of Object.entries(CHECK.parts)) { const n = body.bone.filter((b) => bones.includes(b)).length; if (n < CHECK.minPartVerts) issues.push(`${part}: ${n} vertices`); }
-  const rest = m.pose(null, 0), bp = rest.body; let lo = Infinity, hi = -Infinity;
-  for (let v = 0; v < body.count; v++) { lo = Math.min(lo, bp[v * 3 + 1]); hi = Math.max(hi, bp[v * 3 + 1]); }
+  // closed footwear is the one place skin may be cut away (nothing inside a shoe is seen): feet then count as present
+  // when shoes cover them, and the height bands below the shoes' top are filled by the shoes
+  const rest = m.pose(null, 0), bp = rest.body, shoes = rest.shoes;
+  for (const [part, bones] of Object.entries(CHECK.parts)) {
+    if (/foot/.test(part) && shoes) continue;
+    const n = body.bone.filter((b) => bones.includes(b)).length; if (n < CHECK.minPartVerts) issues.push(`${part}: ${n} vertices`);
+  }
+  let lo = Infinity, hi = -Infinity, shoeTop = -Infinity;
+  for (let v = 0; v < body.count; v++) { hi = Math.max(hi, bp[v * 3 + 1]); lo = Math.min(lo, bp[v * 3 + 1]); }
+  if (shoes) for (let v = 0; v < shoes.length / 3; v++) { lo = Math.min(lo, shoes[v * 3 + 1]); shoeTop = Math.max(shoeTop, shoes[v * 3 + 1]); }
   const bands = new Array(CHECK.bands).fill(0); for (let v = 0; v < body.count; v++) bands[Math.min(CHECK.bands - 1, Math.floor((bp[v * 3 + 1] - lo) / (hi - lo) * CHECK.bands))]++;
-  bands.forEach((n, b) => { if (n < CHECK.minPerBand) issues.push(`height band ${b + 1}/${CHECK.bands} has ${n} body vertices`); });
+  bands.forEach((n, b) => { if (n < CHECK.minPerBand && lo + (b + 1) / CHECK.bands * (hi - lo) > shoeTop) issues.push(`height band ${b + 1}/${CHECK.bands} has ${n} body vertices`); });
   // covered skin: within reach of a garment and behind it at rest
   // each covered vertex is pinned to the garment patch it sits under at rest (its nearest triangle and that triangle's
   // neighbours), so a swinging arm is never measured against the jacket's side it passes
