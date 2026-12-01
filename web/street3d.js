@@ -464,7 +464,8 @@ export async function buildStreet(renderer, opts = {}) {
   const people = [];
   const mixers = [];
   const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(`${A}people/${m}/${m}.gltf`)));
-  models.forEach((g, i) => { g.userData.name = (opts.models || ['walter'])[i]; });
+  const modelNames = opts.models || ['walter'];
+  models.forEach((g, i) => { g.userData.name = modelNames[i]; });
   const meta = await Promise.all((opts.models || ['walter']).map((m) => fetch(`${A}people/${m}.json`).then((x) => x.json())));
   const prep = (root) => root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
     const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = 0.45; m.transparent = false; m.side = THREE.DoubleSide; m.alphaToCoverage = true; }
@@ -485,9 +486,13 @@ export async function buildStreet(renderer, opts = {}) {
     // match playback rate to ground speed so feet don't slide
     if (natural > 0 && speed > 0) act.timeScale = speed / natural;
     mixer.setTime(phase * c.duration);
-    const p = { root, mixer, speed, heading, clip, x, z, phase };
+    const p = { root, mixer, speed, heading, clip, x, z, phase, id: null };
     people.push(p); return p;
   };
+  // who plays the next crowd member: the next being in opts.cast (by model), else a random extra
+  const cast = (opts.cast || []).filter((c) => modelNames.includes(c.model)); let ck = 0;
+  const pickMi = (rnd) => (ck < cast.length ? modelNames.indexOf(cast[ck].model) : Math.floor(rnd * models.length));
+  const tag = (p) => { if (p && ck < cast.length) p.id = cast[ck++].id; return p; };
   const rr = rng(77);
   const keepOut = opts.keepOut || [];
   for (let i = 0, tries = 0; i < (opts.people ?? CFG.people) && tries < 400; tries++) {
@@ -496,11 +501,11 @@ export async function buildStreet(renderer, opts = {}) {
     const z = -45 + rr() * 90;
     if (keepOut.some(([kx, kz, kr]) => Math.hypot(kx - x, kz - z) < kr) || people.some((p) => Math.hypot(p.x - x, p.z - z) < 3)) continue;
     i++;
-    const mi = Math.floor(rr() * models.length);
-    if (rr() < 0.7) spawn(mi, rr() < 0.5 ? 'walk' : 'walk2', x, z, dir > 0 ? 0 : Math.PI, 1.0 + rr() * 0.35, rr());
-    else { const a = rr() * Math.PI * 2; spawn(mi, 'talk', x, z, a, 0, rr());
-      if (rr() < 0.7) { const mj = (mi + 1 + Math.floor(rr() * (models.length - 1))) % models.length; const d = 0.9 + rr() * 0.3;
-        spawn(mj, rr() < 0.5 ? 'talk' : 'idle', x + Math.sin(a) * d, z + Math.cos(a) * d, a + Math.PI, 0, rr()); } }
+    const mi = pickMi(rr());
+    if (rr() < 0.7) tag(spawn(mi, rr() < 0.5 ? 'walk' : 'walk2', x, z, dir > 0 ? 0 : Math.PI, 1.0 + rr() * 0.35, rr()));
+    else { const a = rr() * Math.PI * 2; tag(spawn(mi, 'talk', x, z, a, 0, rr()));
+      if (rr() < 0.7) { const r2 = rr(); const mj = ck < cast.length ? pickMi(r2) : (mi + 1 + Math.floor(r2 * (models.length - 1))) % models.length; const d = 0.9 + rr() * 0.3;
+        tag(spawn(mj, rr() < 0.5 ? 'talk' : 'idle', x + Math.sin(a) * d, z + Math.cos(a) * d, a + Math.PI, 0, rr())); } }
   }
   const tmp = new THREE.Vector3();
   function update(t) {
@@ -549,10 +554,21 @@ export function makeComposer(renderer, scene, camera, w, h, o = {}) {
 }
 
 
-// ---------------------------------------------------------------- the drop-in view
-export const STREET = { follow: { dist: 3.4, height: 1.85, look: 1.25, ease: 4 }, speed: 1.15, len: 60, smallWidth: 700 };
+// ---------------------------------------------------------------- the live street (in the game view)
+// Camera modes: 'behind' is the raised chase camera, 'pov' is through their eyes. The city view from above is city3d.js.
+export const STREET = {
+  behind: { dist: 3.6, height: 2.2, look: 1.35, ahead: 5, ease: 4 },
+  pov: { eye: 1.6, ahead: 0.14, pitch: -0.06, ease: 10 },
+  speed: 1.15, smallWidth: 700, crowd: { small: 34, big: 52 },
+  pick: { halfWidth: 0.32, slop: 10 }, // tap target: a 0.64 m wide column from feet to head; a drag shorter than slop px is a tap
+  ring: { r: 0.42, color: 0xd9b45b },
+};
 
-export async function mountStreet(host, { base, being, onReady } = {}) {
+/**
+ * Mount the live street into host. being: who to follow first. cast: [{id, being}] for the crowd (each gets their own look).
+ * onPick(id) fires when the player taps a person who is a real townsperson. Returns { setMode, follow, select, setPaused, has, dispose }.
+ */
+export async function mountStreet(host, { base, being, cast = [], mode = 'behind', onReady, onPick } = {}) {
   const manifest = await fetch(`${base}manifest.json`).then((r) => r.json());
   const small = host.clientWidth < STREET.smallWidth;
   const W = () => host.clientWidth, H = () => host.clientHeight;
@@ -564,40 +580,84 @@ export async function mountStreet(host, { base, being, onReady } = {}) {
   try {
   const heroModel = lookFor(being || {}, manifest.people);
   const models = [heroModel, ...manifest.people.filter((m) => m !== heroModel)];
-  const st = await buildStreet(renderer, { base, models, props: manifest.props, people: small ? 28 : 50, keepOut: [[CFG.street.half + 1.6, 0, 6]] });
-  const cam = new THREE.PerspectiveCamera(52, W() / H(), 0.1, 500);
-  const hero = st.spawn(0, 'walk2', CFG.street.half + 1.6, -STREET.len, 0, STREET.speed, 0);
+  const crowd = cast.filter((c) => c.id !== being?.id).map((c) => ({ id: c.id, model: lookFor(c.being, manifest.people) }));
+  const st = await buildStreet(renderer, { base, models, cast: crowd, props: manifest.props, people: small ? STREET.crowd.small : STREET.crowd.big, keepOut: [[CFG.street.half + 1.6, 0, 6]] });
+  const cam = new THREE.PerspectiveCamera(52, W() / H(), 0.08, 500);
+  const hero = st.spawn(0, 'walk2', CFG.street.half + 1.6, -CFG.street.len * 0.6, 0, STREET.speed, 0); hero.id = being?.id ?? null;
   st.useCamera(cam);
   const comp = makeComposer(renderer, st.scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
-  // drag to look around the person; the camera eases back behind them
-  let yaw = 0, drag = null;
+  // the selection ring: a thin brass circle on the ground under whoever is selected
+  const ring = new THREE.Mesh(new THREE.RingGeometry(STREET.ring.r - 0.05, STREET.ring.r, 48), new THREE.MeshBasicMaterial({ color: STREET.ring.color, transparent: true, opacity: 0.85, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false;
+  let target = hero, picked = null, cur = mode;
+  const byId = (id) => st.people.find((p) => p.id === id);
+  // drag to look; a short tap picks a person
+  let yaw = 0, pitch = 0, drag = null;
   const el = renderer.domElement;
-  const down = (e) => { drag = { x: e.clientX, yaw }; el.setPointerCapture?.(e.pointerId); };
-  const move = (e) => { if (drag) yaw = drag.yaw - (e.clientX - drag.x) / 160; };
-  const up = () => { drag = null; };
-  el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
-  const ro = new ResizeObserver(() => { renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
-  const camPos = new THREE.Vector3(), want = new THREE.Vector3(), look = new THREE.Vector3();
-  let alive = true, last = performance.now(), raf = 0, first = true, t = 0;
+  const down = (e) => { drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }; el.setPointerCapture?.(e.pointerId); };
+  const move = (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (Math.hypot(dx, dy) > STREET.pick.slop) drag.moved = true;
+    yaw = drag.yaw - dx / 160; if (cur === 'pov') pitch = Math.max(-0.6, Math.min(0.5, drag.pitch - dy / 220)); };
+  const up = (e) => { const d = drag; drag = null; if (d && !d.moved) tap(e.clientX, e.clientY); };
+  el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', () => { drag = null; });
+  const va = new THREE.Vector3(), vb = new THREE.Vector3(), side = new THREE.Vector3();
+  function tap(cx, cy) {
+    const r = el.getBoundingClientRect(); const x = (cx - r.left) / r.width * 2 - 1, y = -((cy - r.top) / r.height) * 2 + 1;
+    let best = null, bestD = Infinity;
+    side.setFromMatrixColumn(cam.matrixWorld, 0);
+    for (const p of st.people) {
+      if (p.id == null || (cur === 'pov' && p === target)) continue;
+      va.copy(p.root.position); const dist = va.distanceTo(cam.position); if (dist > 60) continue;
+      vb.copy(va).addScaledVector(side, STREET.pick.halfWidth).project(cam); va.project(cam); const halfW = Math.abs(vb.x - va.x);
+      vb.copy(p.root.position).setY(p.root.position.y + 1.75).project(cam);
+      if (va.z > 1 || vb.z > 1) continue; // behind the camera
+      if (Math.abs(x - va.x) <= halfW && y >= va.y && y <= vb.y && dist < bestD) { best = p; bestD = dist; }
+    }
+    if (best) onPick?.(best.id);
+  }
+  const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
+  const camPos = new THREE.Vector3(), want = new THREE.Vector3(), look = new THREE.Vector3(), lookS = new THREE.Vector3();
+  let alive = true, paused = false, last = performance.now(), raf = 0, snap = true, t = 0;
   function frame(now) {
     if (!alive) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
-    t += dt; // simulated time: the walk, the crowd and the camera all advance by the same clamped step
-    st.update(t);
-    // the walk loops along the street: back to the start, out of sight of the camera
-    const span = STREET.len * 2; const d = (t * STREET.speed) % span; hero.root.position.z = -STREET.len + d;
-    if (!drag) yaw *= Math.exp(-dt * 1.2);
-    const p = hero.root.position, F = STREET.follow;
-    want.set(p.x - Math.sin(yaw) * F.dist, F.height, p.z - Math.cos(yaw) * F.dist);
-    if (first) { camPos.copy(want); first = false; } else camPos.lerp(want, 1 - Math.exp(-dt * F.ease));
-    cam.position.copy(camPos); look.set(p.x - 0.5 * Math.sin(yaw), F.look, p.z + 6 * Math.cos(yaw)); cam.lookAt(look);
-    st.aimShadow(p); comp.render();
+    if (!paused) {
+      t += dt; // simulated time: the walk, the crowd and the camera all advance by the same clamped step
+      st.update(t);
+      if (!drag) { yaw *= Math.exp(-dt * 1.2); pitch *= Math.exp(-dt * 1.2); }
+      const p = target.root.position, h = target.root.rotation.y + yaw;
+      const fx = Math.sin(h), fz = Math.cos(h);
+      if (cur === 'pov') {
+        const P = STREET.pov; want.set(p.x + fx * P.ahead, p.y + P.eye, p.z + fz * P.ahead);
+        look.set(want.x + fx * 4, want.y + Math.tan(P.pitch + pitch) * 4, want.z + fz * 4);
+      } else {
+        const B = STREET.behind; want.set(p.x - fx * B.dist, p.y + B.height, p.z - fz * B.dist);
+        look.set(p.x + fx * B.ahead * 0.25, p.y + B.look, p.z + fz * B.ahead * 0.25);
+      }
+      // a walker that loops back to the far end, or a new target, snaps the camera instead of swooping
+      if (snap || camPos.distanceTo(want) > 12) { camPos.copy(want); lookS.copy(look); snap = false; }
+      else { const k = 1 - Math.exp(-dt * (cur === 'pov' ? STREET.pov.ease : STREET.behind.ease)); camPos.lerp(want, k); lookS.lerp(look, k); }
+      cam.position.copy(camPos); cam.lookAt(lookS);
+      if (picked) { ring.visible = true; picked.root.add(ring); ring.position.set(0, 0.02, 0); } else ring.visible = false;
+      st.aimShadow(p); comp.render();
+    }
     raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);
+  function show(p, on) { p.root.traverse((o) => { if (o.isMesh && o !== ring) o.visible = on; }); }
+  if (cur === 'pov') show(target, false); // mounted straight into their eyes: don't start inside their head
   onReady?.();
   return {
     hero: heroModel,
+    get mode() { return cur; },
+    get following() { return target.id; },
+    /** 'behind' | 'pov' */
+    setMode(m) { if (m === cur) return; show(target, true); cur = m; if (cur === 'pov') show(target, false); yaw = pitch = 0; snap = true; },
+    /** follow a townsperson who is on this street; false when they aren't here */
+    follow(id) { const p = byId(id); if (!p) return false; show(target, true); target = p; if (cur === 'pov') show(target, false); yaw = pitch = 0; snap = true; return true; },
+    select(id) { picked = id == null ? null : byId(id) || null; },
+    has(id) { return !!byId(id); },
+    setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
     dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); renderer.dispose(); renderer.forceContextLoss?.(); },
   };
   } catch (err) { renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }

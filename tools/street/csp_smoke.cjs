@@ -1,5 +1,5 @@
 // CSP smoke test for the drop-in street: serve dist/friends with the platform's real security headers,
-// open the app headlessly, press "Walk with them" and fail on any CSP violation or load error.
+// open the app headlessly, press "Walk with them", switch cameras, go back to the city; fail on any CSP violation or load error.
 // Run after `npm run build`: node tools/street/csp_smoke.cjs [phone]
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium, devices } = require('playwright');
@@ -39,11 +39,14 @@ server.listen(0, '127.0.0.1', async () => {
     await p.waitForFunction(() => document.getElementById('streetwait')?.hidden === true || document.getElementById('street')?.hidden === true, null, { timeout: 240000 });
     ok = await p.evaluate(() => !document.getElementById('street').hidden && !!document.querySelector('#street canvas'));
     await p.waitForTimeout(2000);
-    await p.evaluate(() => document.getElementById('streetclose').click());
-    ok = ok && (await p.evaluate(() => document.getElementById('street').hidden && !document.querySelector('#street canvas')));
+    // through their eyes, then back up to the city from above
+    await p.evaluate(() => document.querySelector('#views [data-v="pov"]').click()); await p.waitForTimeout(1500);
+    ok = ok && (await p.evaluate(() => document.querySelector('#views [data-v="pov"]').classList.contains('on') && !document.getElementById('street').hidden));
+    await p.evaluate(() => document.querySelector('#views [data-v="city"]').click());
+    ok = ok && (await p.evaluate(() => document.getElementById('street').hidden && !document.getElementById('map').hidden));
   } catch (e) { bad.push('test ' + e.message.slice(0, 200)); }
   await b.close(); server.close();
   const pass = ok && bad.length === 0;
-  console.log(pass ? 'PASS street opens and closes under the host CSP' : 'FAIL'); if (bad.length) console.log(bad.slice(0, 10).join('\n'));
+  console.log(pass ? 'PASS street opens, switches camera and returns to the city under the host CSP' : 'FAIL'); if (bad.length) console.log(bad.slice(0, 10).join('\n'));
   process.exit(pass ? 0 : 1);
 });
