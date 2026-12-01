@@ -46,7 +46,10 @@ export const ROADS = {
 };
 
 /** The engine's vehicle settings with the town's turning circles: a Model TT truck and a cart turn about as tight as a car. */
-export const TOWN_VEHICLES = { ...VEHICLES, kinds: { ...VEHICLES.kinds, truck: { ...VEHICLES.kinds.truck, turnRadius: 5.2, maxSteer: 0.62 }, cart: { ...VEHICLES.kinds.cart, turnRadius: 4 } } };
+export const TOWN_VEHICLES = { ...VEHICLES, kinds: { ...VEHICLES.kinds,
+  car: { ...VEHICLES.kinds.car, length: 3.7, width: 1.8, seatsAt: [{ side: 'left', fwd: -0.15 }, { side: 'right', fwd: -0.15 }, { side: 'left', fwd: -1 }, { side: 'right', fwd: -1 }] }, // as street_vehicles.makeCar is built
+  truck: { ...VEHICLES.kinds.truck, length: 4.4, width: 1.8, wheelbase: 2.5, turnRadius: 5.2, maxSteer: 0.62, seatsAt: [{ side: 'left', fwd: 0 }, { side: 'right', fwd: 0 }] }, // street_truck.js
+  cart: { ...VEHICLES.kinds.cart, turnRadius: 4, seatsAt: [{ side: 'left', fwd: -0.25 }, { side: 'right', fwd: -0.25 }] } } };
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 /** A small seeded generator (the town's own, so the same seed parks and routes the same way). */
@@ -98,7 +101,7 @@ export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
   }
   // through a crossing: a curve from each lane that ends there to each lane leaving it (not straight back the way it
   // came), kept only when the biggest vehicle can swing round it without touching a wall
-  const ends = lanes.slice();
+  const ends = lanes.slice(), walls = obstaclesOf(plan);
   for (const l of ends) {
     if (l.endNode == null) continue;
     for (const m of ends) {
@@ -107,7 +110,7 @@ export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
       // the corner: where the two lane lines cross (straight on: halfway)
       const c = straight ? { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 } : (l.vert ? { x: a.x, z: b.z } : { x: b.x, z: a.z });
       const pts = []; for (let i = 0; i <= cfg.turnSteps; i++) { const t = i / cfg.turnSteps, u = 1 - t; pts.push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, z: u * u * a.z + 2 * u * t * c.z + t * t * b.z }); }
-      if (!turnDrivable(plan, l, pts, m, cfg, vcfg)) continue;
+      if (!turnDrivable(walls, l, pts, m, cfg, vcfg)) continue;
       const k = laneOf(pts, { road: null, conn: true, node: l.endNode, from: l.id, to: m.id }, lanes.length); k.next = [m.id]; lanes.push(k); l.next.push(k.id);
     }
   }
@@ -138,8 +141,9 @@ function laneOf(pts, o, id) {
  * Can every kind of vehicle drive this turn? A short headless run of the real vehicle model (stepVehicles), steering as
  * traffic does: in along the lane before, round the curve, out along the lane after, without touching a wall.
  */
-function turnDrivable(plan, before, curve, after, cfg, vcfg) {
-  const obstacles = obstaclesOf(plan), a = before.pts[before.pts.length - 1], dirA = { x: Math.sin(before.heading), z: Math.cos(before.heading) };
+function turnDrivable(all, before, curve, after, cfg, vcfg) {
+  const a = before.pts[before.pts.length - 1], near = (r) => r.maxX > a.x - 30 && r.minX < a.x + 30 && r.maxZ > a.z - 30 && r.minZ < a.z + 30;
+  const obstacles = all.filter(near), dirA = { x: Math.sin(before.heading), z: Math.cos(before.heading) };
   const back = Math.min(before.length, cfg.turnTest.lead), b = after.pts[0], dirB = { x: Math.sin(after.heading), z: Math.cos(after.heading) };
   const out = Math.min(after.length, cfg.turnTest.lead);
   const path = polyline([{ x: a.x - dirA.x * back, z: a.z - dirA.z * back }, ...curve, { x: b.x + dirB.x * out, z: b.z + dirB.z * out }]);
@@ -319,7 +323,7 @@ export function createTownTraffic(plan, o = {}) {
   });
   for (const p of parkingSpots(plan, net, cfg.fleet.filter((f) => !f.traffic).map((f) => f.kind), cfg, vcfg)) {
     const f = cfg.fleet.filter((q) => !q.traffic)[list.filter((v) => !v.traffic && v.parkedAt).length];
-    const v = makeVehicle({ kind: p.kind, x: p.x, z: p.z, heading: p.heading, id: `v${list.length}` }, vcfg); v.color = f?.color ?? 0x1c1f22; v.parkedAt = { x: p.x, z: p.z }; list.push(v);
+    const v = makeVehicle({ kind: p.kind, x: p.x, z: p.z, heading: p.heading, id: `v${list.length}` }, vcfg); v.color = f?.color ?? 0x1c1f22; v.parkedAt = { x: p.x, z: p.z }; v.home = { x: p.x, z: p.z, heading: p.heading }; list.push(v);
   }
   // crossings joined by a lane too short to stop on count as one: a vehicle holds the whole group or none of it
   const group = net.nodes.map((_, i) => i), find = (i) => (group[i] === i ? i : (group[i] = find(group[i])));
@@ -381,6 +385,8 @@ export function createTownTraffic(plan, o = {}) {
     v.mode = 'lane'; v.aim = along(r, R.s + cfg.look); v.want = Math.min(k.maxSpeed * 0.8, Math.sqrt(2 * k.brake * vcfg.approach * Math.max(0, left - cfg.arrive * 0.5)));
     return false;
   }
+  const coreBands = core.map((l) => { const [p, q] = [l.pts[0], l.pts[l.pts.length - 1]]; return { cx: (p.x + q.x) / 2, cz: (p.z + q.z) / 2, ux: Math.sin(l.heading), uz: Math.cos(l.heading), hl: l.length / 2, hw: 0.9 }; });
+  const inTheWay = (v) => coreBands.some((b) => boxOverlap(vehicleBox(v, vcfg), b));
   /** Off the end of a road: come back in from a road's end somewhere, both out of the camera's sight. */
   function portal(v, eye) {
     if (eye && Math.hypot(v.x - eye.x, v.z - eye.z) < cfg.farEye) return; // seen: it waits at the end for now
@@ -396,7 +402,7 @@ export function createTownTraffic(plan, o = {}) {
     traffic.add(v, l.id, s); v.speed = 0; v.idle = 0;
   }
   const api = {
-    net, list, traffic, obstacles, cfg,
+    net, list, traffic, obstacles, cfg, vehicles: vcfg,
     get(id) { return list.find((v) => v.id === id) ?? null; },
     /** Move everyone dt seconds. agents: townsfolk on foot (cars stop for them). eye: the camera {x, z}. Returns {arrived}. */
     step(dt, { agents = [], eye = null } = {}) {
@@ -412,6 +418,14 @@ export function createTownTraffic(plan, o = {}) {
         if (lane.exit && lane.length - v.traffic.s < cfg.portal + halfLen(v)) portal(v, eye);
         v.idle = Math.abs(v.speed) < 0.05 ? (v.idle ?? 0) + dt : 0;
         if (v.idle > cfg.stuck && !v.passengers.length && (!eye || Math.hypot(v.x - eye.x, v.z - eye.z) > cfg.farEye)) respawn(v, eye);
+      }
+      // a car someone drove and left standing in the traffic's way goes back to where it was parked, out of sight
+      for (const v of list) {
+        if (v.traffic || v.driver != null || !v.home || v.passengers.length) continue;
+        v.idle = Math.abs(v.speed) < 0.05 ? (v.idle ?? 0) + dt : 0;
+        if (v.idle < cfg.stuck || Math.hypot(v.x - v.home.x, v.z - v.home.z) < 1 || !inTheWay(v)) continue;
+        const far = (p) => !eye || Math.hypot(p.x - eye.x, p.z - eye.z) > cfg.farEye;
+        if (far(v) && far(v.home) && !list.some((o) => o !== v && Math.hypot(o.x - v.home.x, o.z - v.home.z) < 5)) { v.x = v.home.x; v.z = v.home.z; v.heading = v.home.heading; v.idle = 0; }
       }
       return { arrived: arrivedRoute };
     },

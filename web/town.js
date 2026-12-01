@@ -17,7 +17,6 @@ export const TOWN_ART = {
   pad: 40, // cells of land drawn past each map edge, so no view shows the void
   lampsAt: 6.5, // cells between street lamps
   poles: { every: 22, height: 9, cross: 2.4, sag: 1.1, inset: 1.6 }, // inset: m back from the road's edge, on the sidewalk // m: telegraph poles along one side of each road, and their wires
-  trucks: 4, // parked trucks along the roads
   sun: 3.0,
   night: { dim: 0.55, ramp: 7 }, // share of the exposure taken away at full night
   windows: { day: 0.04, night: 0.22 }, // rooms behind the glass (emissive, warm): an empty room at night is only faintly lit
@@ -302,7 +301,8 @@ export function skyAt(hour, C = TOWN_ART) {
 
 /**
  * Build the town into a new group (in metres). plan: town_plan.makePlan. M: street materials with townMaterials.
- * o: { base, gl (GLTFLoader), short (place key -> sign name), propGrid (m; 0 = full detail) }.
+ * o: { base, gl (GLTFLoader), short (place key -> sign name), propGrid (m; 0 = full detail), parkedAt (parked vehicles:
+ * [{x, z, heading, kind, color}]), parked (false: don't draw them, the street view drives them) }.
  * Returns { group, recs, onTop(x, z), lampGlass, pools, paintWater, update(world, t, night) }.
  */
 export async function buildTown(world, plan, M, o) {
@@ -433,15 +433,13 @@ export async function buildTown(world, plan, M, o) {
     }
     shadows(poleG); collect(bins, poleG);
   }
-  // ---- a few parked trucks at the kerb
-  {
-    const tr = rng(12), cols = [0x1d2420, 0x3a2a1c, 0x22303a, 0x1b1b1b];
-    for (let i = 0, tries = 0; i < C.trucks && tries < 40; tries++) {
-      const q = roadsX[Math.floor(tr() * roadsX.length)]; if (!q) break;
-      const side = tr() < 0.5 ? -1 : 1, x = (q[0] + q[2]) / 2 + side * (R.width * U / 2 - 1.1), z = (4 + tr() * (H - 8)) * U;
-      if (roadsZ.some((h2) => z > h2[1] - 5 && z < h2[3] + 5) || inPlace(x, z, 1.5) || (plan.vehicles ?? []).some((v) => Math.hypot(v.x - x, v.z - z) < 8)) continue;
-      const t = makeTruck(M, { color: cols[i % cols.length] }); t.position.set(x, 0, z); t.rotation.y = side > 0 ? 0 : Math.PI; shadows(t); collect(bins, t);
-      (plan.vehicles ??= []).push({ x, z, r: 2.6 }); blockRect(plan, [x - 1.0, z - 2.3, x + 1.0, z + 2.3]); i++;
+  // ---- parked trucks where the street's traffic parks them (town_traffic.parkingSpots). The street views drive them
+  // (o.parked: false here, street_vehicles.js draws them); the City view shows them standing there.
+  if (o.parked !== false && o.parkedAt) {
+    for (const p of o.parkedAt) {
+      if (p.kind !== 'truck') continue;
+      const t = makeTruck(M, { color: p.color }); t.position.set(p.x + Math.sin(p.heading) * 0.3, 0, p.z + Math.cos(p.heading) * 0.3); t.rotation.y = p.heading; shadows(t); collect(bins, t);
+      (plan.vehicles ??= []).push({ x: p.x, z: p.z, r: 2.6 }); blockRect(plan, [p.x - 1.2, p.z - 2.4, p.x + 1.2, p.z + 2.4]);
     }
   }
   flush(bins, group);
@@ -641,6 +639,7 @@ export function createCrowd(parent, o) {
           bodies.restore(n); n.mixer.update(dt);
           bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, settle, clock); // after the clip: the layers
           n.body = body.name;
+          it.pose?.(n.root, it); // a pose drawn over the clip and layers (climbing a ladder)
           continue;
         }
         const pose = moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;
