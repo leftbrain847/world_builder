@@ -16,6 +16,8 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { makeTruck } from './street_truck.js';
 import { lookFor } from './street_cast.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+// movement, cameras, picking: the shared 3D engine (github.com/leftbrain847/3D_engine), vendored by its scripts/vendor.mjs
+import { createRig, makeAgent, goTo, setGait, step, clipFor, NAV, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
 
 export const CFG = {
   sky: 'kloofendal_48d_partly_cloudy_puresky_2k',
@@ -404,6 +406,22 @@ export function dress(root, name, seed) {
   for (const [o, c] of outfit(root, name, seed)) { if (!o.userData.own) { o.material = o.material.clone(); o.userData.own = 1; } o.material.color.set(c); }
 }
 
+/**
+ * Switch a person's animation to clip (cross-fade over fade s). Walk-type clips play at the rate that matches the
+ * person's ground speed, so feet don't slide; a clip the model lacks falls back (run -> walk, talk -> idle).
+ */
+export function setClip(p, clip, fade = 0.25, groundSpeed = 0) {
+  if (!p.actions[clip]) clip = clip === 'run' ? (p.actions.walk ? 'walk' : 'walk2') : clip === 'talk' ? 'idle' : clip;
+  const next = p.actions[clip]; if (!next) return;
+  const nat = p.natural[clip] || 0;
+  next.timeScale = nat > 0 && groundSpeed > 0 ? groundSpeed / nat : 1;
+  if (p.cur === clip) return;
+  const prev = p.cur ? p.actions[p.cur] : null;
+  next.enabled = true; next.setEffectiveWeight(1);
+  if (prev && fade > 0) { next.crossFadeFrom(prev, fade, false); } else if (prev) prev.setEffectiveWeight(0);
+  p.cur = clip;
+}
+
 export async function buildStreet(renderer, opts = {}) {
   if (opts.base) A = opts.base;
   const aniso = renderer.capabilities.getMaxAnisotropy();
@@ -474,7 +492,10 @@ export async function buildStreet(renderer, opts = {}) {
   const walls = [['brick', 'stone', 'masonry'], ['brick2', 'stone', 'masonry'], ['plaster', 'stone', 'masonry'], ['wood', 'wood3', 'wood'], ['wood2', 'wood3', 'wood']];
   const awn = [['#7c2a22', '#e9dfc8'], ['#2f4b3a', '#e6dcc3'], ['#24364f', '#e8e0cb'], null, null];
   const signs = [['#1f2a24', '#e8d9a8'], ['#e9e0c8', '#3a1d16'], ['#5b1f18', '#f0e2b6'], ['#14202c', '#d9c38a']];
-  let n = 0;
+  let n = 0; const doors = [];
+  // shop signs and doors stand for the town's real places when the game passes them (opts.places: [{id, name}])
+  const placeFor = (k) => (opts.places?.length ? opts.places[k % opts.places.length] : null);
+  if (opts.places?.length) names.splice(0, names.length, ...opts.places.map((p) => p.name));
   for (const side of [-1, 1]) {
     let z = -L;
     while (z < L) {
@@ -484,7 +505,9 @@ export async function buildStreet(renderer, opts = {}) {
       const b = building(M, { w, h, depth: 12, wall, trim, floors, kind, sign: names[n++ % names.length], signBg: sg[0], signFg: sg[1], awning: awn[Math.floor(r() * awn.length)] }, r);
       clutter(b, M, { w, h, floors, kind, name: names[(n + 3) % names.length] }, r);
       b.position.set(side * (S.half + S.walk), S.curb, z + w / 2); b.rotation.y = -side * Math.PI / 2;
-      scene.add(b); z += w + (r() < 0.12 ? 2.2 : 0);
+      scene.add(b); b.updateMatrixWorld(true);
+      { const shopW = w - 1.4, dp = b.localToWorld(new THREE.Vector3(shopW / 2 - 0.575, 0, 0.35)); doors.push({ kind: 'door', x: dp.x, y: S.curb, z: dp.z, side, place: placeFor(doors.length), halfWidth: 0.7, height: 2.6 }); }
+      z += w + (r() < 0.12 ? 2.2 : 0);
     }
   }
   // the street ends at a white church; hills and distant scrub beyond the town
@@ -574,13 +597,12 @@ export async function buildStreet(renderer, opts = {}) {
     root.position.set(x, S.curb, z); root.rotation.y = heading; scene.add(root);
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), blobM); blob.rotation.x = -Math.PI / 2; blob.position.y = 0.006; root.add(blob);
     const mixer = new THREE.AnimationMixer(root);
-    const c = models[mi].animations.find((a) => a.name === clip);
-    const act = mixer.clipAction(c); act.play();
-    const natural = meta[mi].clips[clip]?.speed || 0;
-    // match playback rate to ground speed so feet don't slide
-    if (natural > 0 && speed > 0) act.timeScale = speed / natural;
-    mixer.setTime(phase * c.duration);
-    const p = { root, mixer, speed, heading, clip, x, z, phase, id: null, model: models[mi].userData.name };
+    // every clip the model has gets an action; only one plays at full weight (setClip cross-fades)
+    const actions = {};
+    for (const a of models[mi].animations) { const act = mixer.clipAction(a); act.enabled = true; act.setEffectiveWeight(0); act.play(); act.time = phase * a.duration; actions[a.name] = act; }
+    const natural = {}; for (const k of Object.keys(actions)) natural[k] = meta[mi].clips[k]?.speed || 0;
+    const p = { root, mixer, speed, heading, clip, x, z, phase, id: null, model: models[mi].userData.name, actions, natural, cur: null };
+    setClip(p, actions[clip] ? clip : Object.keys(actions)[0], 0);
     people.push(p); return p;
   };
   // who plays the next crowd member: the next being in opts.cast (by model), else a random extra
@@ -603,12 +625,8 @@ export async function buildStreet(renderer, opts = {}) {
         tag(spawn(mj, rr() < 0.5 ? 'talk' : 'idle', x + Math.sin(a) * d, z + Math.cos(a) * d, a + Math.PI, 0, rr())); } }
   }
   const tmp = new THREE.Vector3();
-  function update(t) {
-    for (const p of people) {
-      p.mixer.setTime(0); p.mixer.update(t + p.phase * 10);
-      if (p.speed) { const d = (t * p.speed); const z = p.z + Math.cos(p.heading) * d; p.root.position.z = ((((z + L * 0.8) % (L * 1.6)) + L * 1.6) % (L * 1.6)) - L * 0.8; p.root.position.x = p.x + Math.sin(p.heading) * d; }
-    }
-  }
+  /** Advance every person's animation by dt (movement itself comes from the engine's nav in mountStreet). */
+  function animate(dt) { for (const p of people) p.mixer.update(dt); }
   let csm = null;
   function useCamera(camera) {
     sun.castShadow = false; sun.intensity = 0; // CSM owns the sun
@@ -620,7 +638,7 @@ export async function buildStreet(renderer, opts = {}) {
     if (csm) { csm.update(); return; }
     sun.target.position.copy(target); sun.position.copy(target).addScaledVector(sunDir, 60); sun.target.updateMatrixWorld();
   }
-  return { scene, sun, sunDir, people, trucks, update, aimShadow, spawn, useCamera, M };
+  return { scene, sun, sunDir, people, trucks, doors, animate, aimShadow, spawn, useCamera, M, L };
 }
 
 // cinematic grade + vignette, after tone mapping
@@ -652,19 +670,22 @@ export function makeComposer(renderer, scene, camera, w, h, o = {}) {
 // ---------------------------------------------------------------- the live street (in the game view)
 // Camera modes: 'behind' is the raised chase camera, 'pov' is through their eyes. The city view from above is city3d.js.
 export const STREET = {
-  behind: { dist: 3.6, height: 2.2, look: 1.35, ahead: 5, ease: 4 },
-  pov: { eye: 1.6, ahead: 0.14, pitch: -0.06, ease: 10 },
   speed: 1.15, smallWidth: 700, crowd: { small: 24, big: 52 }, // phones draw fewer passers-by (memory)
   wallGap: 0.35, // the camera stays this far (m) in front of the shopfronts
-  pick: { halfWidth: 0.32, slop: 10 }, // tap target: a 0.64 m wide column from feet to head; a drag shorter than slop px is a tap
+  walkEdge: 0.45, // people keep this far (m) from the shopfronts
+  wrap: 0.8, // cruising walkers loop at this fraction of the street's half-length
   ring: { r: 0.42, color: 0xd9b45b },
+  pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
+  fov: 52,
 };
 
 /**
  * Mount the live street into host. being: who to follow first. cast: [{id, being}] for the crowd (each gets their own look).
- * onPick(id) fires when the player taps a person who is a real townsperson. Returns { setMode, follow, select, setPaused, has, dispose }.
+ * places: [{id, name}] the shop doors stand for. Movement, cameras, picking and verbs come from the 3D engine (vendor/3d_engine).
+ * Callbacks: onPick(id) a townsperson was tapped; onDoor(door) a door was tapped ({place, x, z}); onMoved(state) the
+ * controlled walker's gait/destination changed. Returns the controller (setMode, follow, select, setGait, walkTo, ...).
  */
-export async function mountStreet(host, { base, being, cast = [], mode = 'behind', onReady, onPick, onLost, timeScale = () => 1 } = {}) {
+export async function mountStreet(host, { base, being, cast = [], places = [], mode = 'behind', onReady, onPick, onDoor, onMoved, onLost, timeScale = () => 1 } = {}) {
   const manifest = await fetch(`${base}manifest.json`).then((r) => r.json());
   const small = host.clientWidth < STREET.smallWidth;
   const W = () => host.clientWidth, H = () => host.clientHeight;
@@ -677,87 +698,119 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
   const heroModel = lookFor(being || {}, manifest.people);
   const models = [heroModel, ...manifest.people.filter((m) => m !== heroModel)];
   const crowd = cast.filter((c) => c.id !== being?.id).map((c) => ({ id: c.id, model: lookFor(c.being, manifest.people) }));
-  const st = await buildStreet(renderer, { base, models, cast: crowd, props: manifest.props, people: small ? STREET.crowd.small : STREET.crowd.big, keepOut: [[CFG.street.half + 1.6, 0, 6]] });
-  const cam = new THREE.PerspectiveCamera(52, W() / H(), 0.08, 500);
+  const st = await buildStreet(renderer, { base, models, cast: crowd, places, props: manifest.props, people: small ? STREET.crowd.small : STREET.crowd.big, keepOut: [[CFG.street.half + 1.6, 0, 6]] });
+  const cam = new THREE.PerspectiveCamera(STREET.fov, W() / H(), 0.08, 500);
   const hero = st.spawn(0, 'walk2', CFG.street.half + 1.6, -CFG.street.len * 0.6, 0, STREET.speed, 0); hero.id = being?.id ?? null;
   if (hero.id != null) dress(hero.root, heroModel, hero.id);
   st.useCamera(cam);
   const comp = makeComposer(renderer, st.scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
-  // the selection ring: a thin brass circle on the ground under whoever is selected
-  const ring = new THREE.Mesh(new THREE.RingGeometry(STREET.ring.r - 0.05, STREET.ring.r, 48), new THREE.MeshBasicMaterial({ color: STREET.ring.color, transparent: true, opacity: 0.85, depthWrite: false }));
-  ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; ring.visible = false;
-  let target = hero, picked = null, cur = mode;
-  const byId = (id) => st.people.find((p) => p.id === id);
-  // drag to look; a short tap picks a person
-  let yaw = 0, pitch = 0, drag = null;
-  const el = renderer.domElement;
-  const down = (e) => { drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false }; el.setPointerCapture?.(e.pointerId); };
-  const move = (e) => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    if (Math.hypot(dx, dy) > STREET.pick.slop) drag.moved = true;
-    yaw = drag.yaw - dx / 160; if (cur === 'pov') pitch = Math.max(-0.6, Math.min(0.5, drag.pitch - dy / 220)); };
-  const up = (e) => { const d = drag; drag = null; if (d && !d.moved) tap(e.clientX, e.clientY); };
-  el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (alive) onLost?.(); }); // the browser took the GPU back (memory): let the game fall back
-  el.addEventListener('pointerdown', down); el.addEventListener('pointermove', move); el.addEventListener('pointerup', up); el.addEventListener('pointercancel', () => { drag = null; });
-  const va = new THREE.Vector3(), vb = new THREE.Vector3(), side = new THREE.Vector3();
-  function tap(cx, cy) {
-    const r = el.getBoundingClientRect(); const x = (cx - r.left) / r.width * 2 - 1, y = -((cy - r.top) / r.height) * 2 + 1;
-    let best = null, bestD = Infinity;
-    side.setFromMatrixColumn(cam.matrixWorld, 0);
-    for (const p of st.people) {
-      if (p.id == null || (cur === 'pov' && p === target)) continue;
-      va.copy(p.root.position); const dist = va.distanceTo(cam.position); if (dist > 60) continue;
-      vb.copy(va).addScaledVector(side, STREET.pick.halfWidth).project(cam); va.project(cam); const halfW = Math.abs(vb.x - va.x);
-      vb.copy(p.root.position).setY(p.root.position.y + 1.75).project(cam);
-      if (va.z > 1 || vb.z > 1) continue; // behind the camera
-      if (Math.abs(x - va.x) <= halfW && y >= va.y && y <= vb.y && dist < bestD) { best = p; bestD = dist; }
-    }
-    if (best) onPick?.(best.id);
+  // ---- movement: every person is an engine agent; walkers cruise and loop, talkers stand, nobody walks through anybody
+  const S = CFG.street, L = st.L, edge = S.half + S.walk - STREET.walkEdge;
+  const bounds = { minX: -edge, maxX: edge, minZ: -L, maxZ: L };
+  for (const p of st.people) {
+    p.agent = makeAgent({ x: p.root.position.x, z: p.root.position.z, heading: p.heading, id: p.id, cruise: p.speed > 0, fixed: p.speed === 0, pace: p.speed > 0 ? p.speed / NAV.speed.walk : 1 });
+    p.talker = p.speed === 0 && p.clip === 'talk';
   }
+  // the explorer: a bodiless agent for the Explore camera
+  const explorer = makeAgent({ x: 0, z: hero.agent.z, heading: 0, gait: 'stop' });
+  // ---- markers: a brass ring under whoever is selected, a small pale ring where you tapped to go
+  const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; return m; };
+  const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color); st.scene.add(pin);
+  const rig = createRig(); rig.setMode(mode === 'pov' ? 'pov' : mode === 'explore' ? 'explore' : 'behind');
+  let target = hero, picked = null;
+  const controlled = () => (rig.mode === 'explore' ? explorer : target.agent);
+  const byId = (id) => st.people.find((p) => p.id === id);
+  // ---- input: one finger drags to look or taps; two fingers pinch to zoom
+  const el = renderer.domElement, touches = new Map(); let downAt = null, moved = false;
+  const pinchD = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (alive) onLost?.(); }); // the browser took the GPU back (memory): let the game fall back
+  el.addEventListener('pointerdown', (e) => {
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); el.setPointerCapture?.(e.pointerId);
+    if (touches.size === 2) { rig.pinchStart(pinchD()); downAt = null; moved = true; return; }
+    downAt = { x: e.clientX, y: e.clientY }; moved = false; rig.dragStart(e.clientX, e.clientY);
+  });
+  el.addEventListener('pointermove', (e) => {
+    if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (touches.size >= 2) { rig.pinchMove(pinchD()); return; }
+    if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > PICK.slop) moved = true;
+    rig.dragMove(e.clientX, e.clientY);
+  });
+  const lift = (e) => { const was = touches.size; touches.delete(e.pointerId);
+    if (was === 2) { rig.pinchEnd(); return; }
+    rig.dragEnd(); if (e.type === 'pointerup' && downAt && !moved) tap(e.clientX, e.clientY); downAt = null; };
+  el.addEventListener('pointerup', lift); el.addEventListener('pointercancel', lift);
+  el.addEventListener('wheel', (e) => { e.preventDefault(); rig.pinchStart(100); rig.pinchMove(100 * Math.exp(-e.deltaY / 400)); rig.pinchEnd(); }, { passive: false }); // desktop: scroll to zoom
+  function tap(cx, cy) {
+    const ndc = toNdc(cx, cy, el.getBoundingClientRect());
+    const people = st.people.filter((p) => p.id != null && !(rig.mode === 'pov' && p === target)).map((p) => ({ x: p.root.position.x, y: p.root.position.y, z: p.root.position.z, p }));
+    const who = pickColumn(cam, people, ndc);
+    if (who) { onPick?.(who.p.id); return; }
+    const door = pickColumn(cam, st.doors, ndc);
+    if (door && door.place) { onDoor?.({ place: door.place, x: door.x, z: door.z }); return; }
+    const g = pickGround(cam, ndc, S.curb * 0.5);
+    if (g) walkTo(g.x, g.z);
+  }
+  function walkTo(x, z, gait) {
+    const a = controlled(); goTo(a, Math.max(bounds.minX, Math.min(bounds.maxX, x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, z)), gait || (a.gait === 'stop' ? 'walk' : a.gait));
+    pin.position.set(a.dest.x, S.curb + 0.02, a.dest.z); pin.visible = true; onMoved?.(state());
+  }
+  const state = () => { const a = controlled(); return { gait: a.gait, going: !!a.dest, mode: rig.mode }; };
   const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
-  const camPos = new THREE.Vector3(), want = new THREE.Vector3(), look = new THREE.Vector3(), lookS = new THREE.Vector3();
-  let alive = true, paused = false, last = performance.now(), raf = 0, snap = true, t = 0, lastFree = 0;
+  // keep the camera out of the shopfronts: clamp it to the open street between the building lines
+  const wallX = S.half + S.walk - STREET.wallGap;
+  const clamp = (q) => ({ ...q, x: Math.max(-wallX, Math.min(wallX, q.x)), y: Math.max(0.4, q.y) });
+  let alive = true, paused = false, last = performance.now(), raf = 0, lastFree = 0;
   function frame(now) {
     if (!alive) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!paused) {
-      t += dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it, 0.5 is slow motion
-      st.update(t);
-      // the camera keeps whatever angle the player left it at (no drift back to behind)
-      const p = target.root.position, h = target.root.rotation.y + yaw;
-      const fx = Math.sin(h), fz = Math.cos(h);
-      if (cur === 'pov') {
-        const P = STREET.pov; want.set(p.x + fx * P.ahead, p.y + P.eye, p.z + fz * P.ahead);
-        look.set(want.x + fx * 4, want.y + Math.tan(P.pitch + pitch) * 4, want.z + fz * 4);
-      } else {
-        const B = STREET.behind; want.set(p.x - fx * B.dist, p.y + B.height, p.z - fz * B.dist);
-        look.set(p.x + fx * B.ahead * 0.25, p.y + B.look, p.z + fz * B.ahead * 0.25);
+      const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it, 0.5 is slow motion
+      if (sdt > 0) {
+        const all = st.people.map((p) => p.agent); all.push(explorer);
+        const arrived = step(all, sdt, bounds);
+        if (arrived.includes(controlled())) { pin.visible = false; onMoved?.(state()); }
+        for (const p of st.people) {
+          const a = p.agent;
+          if (a.cruise && Math.abs(a.z) > L * STREET.wrap) a.z = -Math.sign(a.z) * L * STREET.wrap; // loop the passers-by round
+          p.root.position.x = a.x; p.root.position.z = a.z; p.root.rotation.y = a.heading;
+          setClip(p, p.talker && !a.moving ? 'talk' : clipFor(a) === 'walk' && p.clip === 'walk2' ? 'walk2' : clipFor(a), 0.25, a.speed);
+        }
+        st.animate(sdt);
       }
-      // a walker that loops back to the far end, or a new target, snaps the camera instead of swooping
-      if (snap || camPos.distanceTo(want) > 12) { camPos.copy(want); lookS.copy(look); snap = false; }
-      else { const k = 1 - Math.exp(-dt * (cur === 'pov' ? STREET.pov.ease : STREET.behind.ease)); camPos.lerp(want, k); lookS.lerp(look, k); }
-      // keep the camera out of the shopfronts: clamp it to the open street between the building lines
-      const wallX = CFG.street.half + CFG.street.walk - STREET.wallGap; camPos.x = Math.max(-wallX, Math.min(wallX, camPos.x));
-      cam.position.copy(camPos); cam.lookAt(lookS);
+      const ta = controlled(), tp = rig.mode === 'explore' ? { x: explorer.x, y: S.curb, z: explorer.z, heading: explorer.heading } : { x: target.root.position.x, y: target.root.position.y, z: target.root.position.z, heading: target.root.rotation.y };
+      const f = rig.update(tp, dt, clamp);
+      cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
+      const fov = rig.fov(STREET.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
       if (picked) { ring.visible = true; picked.root.add(ring); ring.position.set(0, 0.02, 0); } else ring.visible = false;
-      st.aimShadow(p); comp.render();
+      st.aimShadow(new THREE.Vector3(tp.x, tp.y, tp.z)); comp.render();
       if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, st.scene); }
+      void ta;
     }
     raf = requestAnimationFrame(frame);
   }
   raf = requestAnimationFrame(frame);
   function show(p, on) { p.root.traverse((o) => { if (o.isMesh && o !== ring) o.visible = on; }); }
-  if (cur === 'pov') show(target, false); // mounted straight into their eyes: don't start inside their head
+  const hideFor = () => { for (const p of st.people) show(p, true); if (rig.mode === 'pov') show(target, false); };
+  hideFor(); // mounted straight into their eyes: don't start inside their head
   onReady?.();
   return {
     hero: heroModel,
-    get mode() { return cur; },
+    get mode() { return rig.mode; },
     get following() { return target.id; },
-    /** 'behind' | 'pov' */
-    setMode(m) { if (m === cur) return; show(target, true); cur = m; if (cur === 'pov') show(target, false); yaw = pitch = 0; snap = true; },
+    /** 'behind' | 'pov' | 'explore' (Explore starts where the camera's person stands) */
+    setMode(m) {
+      if (m === rig.mode) return;
+      if (m === 'explore') { explorer.x = target.agent.x; explorer.z = target.agent.z; explorer.heading = target.agent.heading + rig.yaw; explorer.gait = 'stop'; explorer.dest = null; }
+      rig.setMode(m); hideFor(); pin.visible = false; onMoved?.(state());
+    },
     /** follow a townsperson who is on this street; false when they aren't here */
-    follow(id) { const p = byId(id); if (!p) return false; show(target, true); target = p; if (cur === 'pov') show(target, false); yaw = pitch = 0; snap = true; return true; },
+    follow(id) { const p = byId(id); if (!p) return false; target = p; if (rig.mode === 'explore') rig.setMode('behind'); rig.snap(); hideFor(); onMoved?.(state()); return true; },
     select(id) { picked = id == null ? null : byId(id) || null; },
     has(id) { return !!byId(id); },
+    /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */
+    setGait(g) { const a = controlled(); setGait(a, g); if (g !== 'stop' && !a.dest) { a.cruise = true; } if (g === 'stop') { a.cruise = false; pin.visible = false; } a.fixed = false; onMoved?.(state()); },
+    walkTo,
+    get state() { return state(); },
     setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
     dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); releaseScene(st.scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
   };
