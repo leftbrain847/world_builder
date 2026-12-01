@@ -14,7 +14,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
     street: true, // "Walk with them": the drop-in street view (web/street3d.js)
-    zoom3d: { start: 2.0, min: 1, max: 4.5, step: 1.35 }, // street view zoom: 1 shows the whole city
+    zoom3d: { start: 2.0, min: 1, max: 7, step: 1.35 }, // street view zoom: 1 shows the whole city
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
     sheetStart: 0, // the panel starts tucked away so the view is full screen (0 tucked, 1 small, 2 middle, 3 tall)
@@ -438,7 +438,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     let best = null, bd = 18;
     for (const b of world.beings) {
       if (b.gone) continue;
-      const d = Math.hypot(sx(b.x) - px, sy(b.y) - py);
+      const d = Math.hypot(sx(b.x) - px, sy(b.y) - (city ? city.heightPx(city.personHeight, view) * 0.45 : 0) - py); // 3D: aim at the body, not the feet
       if (d < bd) { bd = d; best = b; }
     }
     return best;
@@ -933,8 +933,17 @@ import { boomtown as lens } from '../lens/boomtown.js';
   lastSeenId = lastId();
   checkpoints.set(world.tick, structuredClone(world));
   if (CFG.view3d && ALLOW_3D) {
-    import('./city3d.js').then(({ createCity3D }) => {
-      city = createCity3D($('#mapwrap'), world, { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] });
+    const opts3d = { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
+    const light = () => import('./city3d.js').then(({ createCity3D }) => createCity3D($('#mapwrap'), world, opts3d));
+    let made = null;
+    // the city in the street's art (city_art.js) shares the street's asset folder, so like the street it sits behind
+    // build-time constants: the Play and demo bundles never contain it and keep the light city (city3d.js)
+    if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
+      made = import('./city_art.js').then(({ createCityArt }) => createCityArt($('#mapwrap'), world, { ...opts3d, base: `${import.meta.env.BASE_URL}street/` }))
+        .catch((err) => { console.warn('art city unavailable, using the light city', err); return light(); });
+    } else made = light();
+    made.then((c) => {
+      city = c;
       $('#mapwrap').classList.add('three'); $('#zoom').hidden = viewMode !== 'city';
       layout();
     }).catch((err) => { console.warn('3D view unavailable, using the map', err); city = null; });
