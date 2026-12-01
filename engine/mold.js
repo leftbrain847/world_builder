@@ -910,6 +910,39 @@ export function applyNudge(st, lens, n) {
       logEvent(st, { type: 'rumor', who: [target.id], where: target.at, weight: 1.2, nudge: n.id, text: h.rumor(target, claim) });
       return;
     }
+    case 'wish': {
+      // a wish is a list of ordinary touches, read from words once and stored, so replays never re-read them
+      logEvent(st, { type: 'wish', weight: 1.5, hand: true, nudge: n.id, text: lens.hand.wish?.(n.text) ?? n.text });
+      const mark = st.meta.appliedNudges.length;
+      (n.steps ?? []).forEach((stp, i) => applyNudge(st, lens, { ...stp, id: `${n.id}.${i}`, t: n.t }));
+      st.meta.appliedNudges.length = mark; // steps are part of the wish, not touches of their own
+      return;
+    }
+    case 'gather': {
+      // many people find themselves in one place at once
+      const p = placeById(st, n.place);
+      if (!p) return;
+      const mark = st.meta.appliedNudges.length;
+      for (const id of n.beings ?? []) applyNudge(st, lens, { type: 'move', being: id, place: p.id, id: `${n.id}.g${id}`, t: n.t });
+      st.meta.appliedNudges.length = mark;
+      for (const a of present(st, p.id)) for (const b of present(st, p.id)) if (a.id < b.id) { const bd = bond(st, a.id, b.id); bd.met = Math.max(1, bd.met); bd.trust = clamp(bd.trust + 0.08, -1, 1); }
+      logEvent(st, { type: 'gathering', where: p.id, who: (n.beings ?? []).slice(0, 6), weight: 3, hand: true, nudge: n.id, text: lens.hand.gathering?.(p, (n.beings ?? []).length) ?? `A crowd gathers at the ${p.name}.` });
+      return;
+    }
+    case 'drama': {
+      const d = lens.dramas.find((x) => x.id === n.drama);
+      if (d) { st.director.lastDrama = st.tick; d.run(st, api); }
+      return;
+    }
+    case 'stir': {
+      // something in them shifts toward noticing the hand
+      const b = beingById(st, n.being);
+      if (!b || b.gone) return;
+      oddity(st, lens, b, placeById(st, b.at), 'stirred', n);
+      b.oddities += (n.amount ?? 1.5) - 1;
+      logEvent(st, { type: 'stir', who: [b.id], where: b.at, weight: 1.2, hand: true, nudge: n.id, text: lens.hand.stir?.(b) ?? `${b.name} looks up, suddenly sure of something.` });
+      return;
+    }
     case 'luck': {
       const p = placeById(st, n.place);
       if (!p) return;

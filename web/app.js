@@ -148,6 +148,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       case 'act': return `${n.kind} with ${B(n.target)?.name ?? 'someone'}`;
       case 'solo': return `${n.act}`;
       case 'perk': return `Chose ${lens.perkIndex[n.option]?.name ?? n.option}`;
+      case 'wish': return `Wished: "${n.text}" (${n.readAs ?? 'read by the city'})`;
       default: return n.type;
     }
   }
@@ -506,7 +507,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function hand() {
     const list = [...nudges].filter((n) => !['act', 'solo', 'walk', 'perk'].includes(n.type)).reverse();
     const acts = nudges.filter((n) => ['act', 'solo', 'walk', 'perk'].includes(n.type)).length;
-    return `<h2 class="disp">Your hand</h2>
+    return `<h2 class="disp">Make a wish</h2>
+      <p class="muted" data-css="margin:2px 0 6px">Say what you want to happen. The city turns it into touches it understands, and the people in it make of them what they will.</p>
+      <form id="wishform" class="tools"><input id="wish" maxlength="140" placeholder="Throw a party at the park" aria-label="Your wish" value="${esc(wishDraft)}"><button class="btn hand" type="submit">Wish</button></form>
+      ${wishNote ? `<p class="wishnote ${wishNote.ok ? 'ok' : 'no'}">${esc(wishNote.text)}</p>` : ''}
+      <div class="tools">${(lens.wishExamples?.(world) ?? []).slice(0, 6).map((w) => `<button class="btn" data-wishex="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+      <h2 class="disp">Your hand</h2>
       <p class="muted" data-css="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
       ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}"><span><span class="muted">#${n.id} · ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join('') : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
       ${acts ? `<p class="muted">Plus ${acts} moves made while you ran someone (kept in the history; they replay with it).</p>` : ''}
@@ -518,6 +524,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
   }
   let confirmNew = false;
+  let wishDraft = '', wishNote = null;
+  function makeWish(text) {
+    const r = lens.readWish(world, text);
+    if (!r.ok) { wishNote = { ok: false, text: r.why }; wishDraft = text; render(); return; }
+    nudge({ type: 'wish', text: text.slice(0, 140), readAs: r.readAs, intent: r.intent, steps: r.steps });
+    wishNote = { ok: true, text: `Read as: ${r.readAs}.` }; wishDraft = '';
+    render();
+  }
 
   let lastRender = 0;
   function render() {
@@ -530,6 +544,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
     lastRender = performance.now();
   }
   $('#pane').addEventListener('click', (e) => {
+    const ex = e.target.closest('[data-wishex]');
+    if (ex) { makeWish(ex.dataset.wishex); return; }
     const yt = e.target.closest('[data-you]');
     if (yt) { if (you.handleClick(yt)) { render(); dirty = true; } return; }
     const t = e.target.closest('[data-act],[data-id],[data-undo]');
@@ -555,7 +571,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     render();
   });
+  $('#pane').addEventListener('submit', (e) => {
+    if (e.target.id !== 'wishform') return;
+    e.preventDefault();
+    const v = $('#wish').value.trim();
+    if (v) makeWish(v);
+  });
   $('#pane').addEventListener('input', (e) => {
+    if (e.target.id === 'wish') wishDraft = e.target.value;
     if (e.target.id === 'q') { peopleQuery = e.target.value; render(); }
     if (e.target.id === 'sort') { peopleSort = e.target.value; render(); }
   });
@@ -587,7 +610,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (tab === 'you' && world.possessed != null) dirty = true;
     $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
     draw(speed > 0 ? Math.min(1, acc) : 1, now);
-    const interacting = document.activeElement?.id === 'q' || document.activeElement?.id === 'sort';
+    const interacting = ['q', 'sort', 'wish'].includes(document.activeElement?.id);
     if (dirty && !interacting && !you.isModal() && now - lastRender > (tab === 'look' || tab === 'you' ? 700 : 1200)) { dirty = false; render(); }
     if (now - saveAt > 10000) { saveAt = now; save(); }
   }
