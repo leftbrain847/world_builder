@@ -615,7 +615,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
     }
     if (best) onPick?.(best.id);
   }
-  const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
+  const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
   const camPos = new THREE.Vector3(), want = new THREE.Vector3(), look = new THREE.Vector3(), lookS = new THREE.Vector3();
   let alive = true, paused = false, last = performance.now(), raf = 0, snap = true, t = 0;
   function frame(now) {
@@ -645,6 +645,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
   }
   raf = requestAnimationFrame(frame);
   function show(p, on) { p.root.traverse((o) => { if (o.isMesh && o !== ring) o.visible = on; }); }
+  if (cur === 'pov') show(target, false); // mounted straight into their eyes: don't start inside their head
   onReady?.();
   return {
     hero: heroModel,

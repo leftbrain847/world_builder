@@ -227,7 +227,8 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
   #game.sheet-0 #grip i{width:56px;background:#f4efe3;opacity:.9;box-shadow:0 1px 4px #000}
   #game.sheet-1{--sheeth:42%}
   #game.sheet-2{--sheeth:64%}
-  #game.sheet-3{--sheeth:88%}
+  #game.sheet-3{--sheeth:min(88%,calc(100% - var(--bar) - env(safe-area-inset-top,0px)))}
   #grip{border-radius:14px 14px 0 0;height:22px}
 }
-@media(min-width:821px){#game:not(.sheet-0) header{right:400px}}
+@media(min-width:821px){#game:not(.sheet-0) header{right:400px;flex-wrap:nowrap}}
+@media(min-width:821px) and (max-width:1060px){#game:not(.sheet-0) header h1{display:none}}
