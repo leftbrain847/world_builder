@@ -167,3 +167,143 @@ export const MOMENT_TEXT = {
   momentPassed: (b) => `${b.name} let the moment pass.`,
   week: (n, d, top, st) => `WEEK ${n} IN REVIEW: the city logged ${d.levelUps} level-ups${d.handLevelUps ? `, ${d.handLevelUps} of them under the hand` : ''}. ${d.questsDone ? `${d.questsDone} goals met. ` : ''}${top ? `Biggest name in town: ${top.name}.` : ''}`,
 };
+
+// ---------------------------------------------------------------- more moments
+const pickRich = (st, api, b) => others(st, api, b).filter((o) => api.totalLevel(o) >= api.totalLevel(b) + 4);
+MOMENTS.push(
+  { kind: 'smoke', weight: 0.8, when: (st, api, b) => { const p = api.placeById(st, b.at); return p && !p.props.includes('home') && others(st, api, b).length >= 2; },
+    make: (st, api, b) => ({ title: 'Smoke', text: `Smoke pours out of the back of the ${api.placeById(st, b.at).name}. Somebody screams that there's a kid upstairs.`,
+      options: [{ id: 'run', label: 'Run in', check: { skill: 'grit', base: 0.3 } }, { id: 'buckets', label: 'Get a bucket line going', check: { skill: 'charisma', base: 0.35 } }, { id: 'out', label: 'Get out' }] }),
+    resolve(st, api, b, m, opt, ok) {
+      const crowd = others(st, api, b);
+      if (opt === 'out') return { text: `${b.name} gets out with everyone else. The fire brigade has it out in an hour.`, xp: { grit: 3 } };
+      if (ok) { for (const o of crowd) { api.believe(st, o, `about:${b.id}`, 'good sort', 0.6, b.id); const bd = api.bond(st, b.id, o.id); bd.met = Math.max(1, bd.met); bd.trust = Math.min(1, bd.trust + 0.2); } return { text: opt === 'run' ? `${b.name} comes out of the smoke with a crying kid under one arm. The street cheers.` : `${b.name} has twenty people passing buckets in two minutes. The fire never reaches the street.`, xp: opt === 'run' ? { grit: 35, kindness: 10 } : { charisma: 35, kindness: 10 }, weight: 4, valence: 1 }; }
+      b.needs.rest = 1;
+      return { text: opt === 'run' ? `${b.name} goes in and has to be dragged back out, coughing.` : `Nobody listens to ${b.name}; the brigade does the work.`, xp: opt === 'run' ? { grit: 10 } : { charisma: 8 }, weight: 1.5, valence: -0.5 };
+    } },
+  { kind: 'collector', weight: 2, when: (st, api, b) => Object.keys(b.owes).length > 0,
+    make(st, api, b) {
+      const [id, amt] = Object.entries(b.owes).sort((x, y) => y[1] - x[1])[0];
+      const o = api.beingById(st, Number(id));
+      return { title: 'Payday', creditor: o.id, amt, text: `${o.name} is waiting outside. "I believe you have $${amt} of mine."`,
+        options: [{ id: 'pay', label: b.cash >= amt ? `Pay the $${amt}` : `Pay what you have ($${b.cash})` }, { id: 'stall', label: 'Ask for another week', check: { skill: 'charisma', base: 0.3, mod: 'persuade' } }, { id: 'glare', label: 'Tell them to come back with friends', check: { skill: 'grit', base: 0.25 } }] };
+    },
+    resolve(st, api, b, m, opt, ok) {
+      const o = api.beingById(st, m.creditor), bd = api.bond(st, b.id, o.id);
+      if (opt === 'pay') { const paid = Math.min(b.cash, b.owes[o.id] ?? 0); o.cash += paid; b.owes[o.id] = (b.owes[o.id] ?? 0) - paid; if (b.owes[o.id] <= 0) delete b.owes[o.id]; bd.trust = Math.min(1, bd.trust + 0.15); return { text: `${b.name} pays ${o.name} $${paid}.`, cash: -paid, xp: { kindness: 8, grit: 4 }, who: [o.id] }; }
+      if (opt === 'stall') return ok ? { text: `${o.name} gives ${b.name} another week, and a look.`, xp: { charisma: 18 }, who: [o.id] } : (bd.grudge = Math.min(2, bd.grudge + 0.5), { text: `${o.name} isn't having it. Word gets around that ${b.name} doesn't pay.`, xp: { charisma: 5 }, who: [o.id], valence: -0.6 });
+      if (ok) { delete b.owes[o.id]; bd.grudge = Math.min(2, bd.grudge + 0.9); api.believe(st, o, `about:${b.id}`, 'enemy', 0.7, o.id); return { text: `${o.name} decides the money isn't worth it. Not today. They won't forget.`, xp: { grit: 25, cunning: 8 }, who: [o.id], weight: 2.5 }; }
+      b.needs.rest = 1; bd.grudge = Math.min(2, bd.grudge + 0.4);
+      return { text: `${o.name} does come back with friends.`, xp: { grit: 8 }, who: [o.id], weight: 2.5, valence: -0.9 };
+    } },
+  { kind: 'stranger', weight: 0.7, when: (st, api, b) => ['railyard', 'docks', 'diner', 'market'].includes(placeKey(st, api, b)),
+    make: () => ({ title: 'Off the train', text: 'A woman with a cardboard suitcase asks where a person could find a clean room and honest work in this town.',
+      options: [{ id: 'help', label: 'Walk her to a boarding house', check: { skill: 'kindness', base: 0.5 } }, { id: 'fleece', label: 'Charge her for "directions"', check: { skill: 'cunning', base: 0.4, mod: 'stealth' } }, { id: 'shrug', label: 'Point vaguely uptown' }] }),
+    resolve(st, api, b, m, opt, ok) {
+      if (opt === 'shrug') return { text: `${b.name} points vaguely uptown.`, xp: { hustle: 2 } };
+      if (opt === 'help') return ok ? { text: `${b.name} finds the newcomer a room and a job lead by nightfall. She won't forget the name ${b.name}.`, xp: { kindness: 22, charisma: 6 }, weight: 1.5, valence: 0.7 } : { text: `${b.name} gets them both lost in the Fourth Ward.`, xp: { kindness: 6 } };
+      return ok ? { text: `${b.name} charges a newcomer $4 for directions she could have asked anyone for.`, cash: 4, xp: { cunning: 14 }, valence: 0.1 } : { text: `The newcomer sees right through ${b.name} and says so, loudly.`, xp: { cunning: 5 }, valence: -0.4 };
+    } },
+  { kind: 'dice', weight: 1, when: (st, api, b) => ['railyard', 'park', 'docks'].includes(placeKey(st, api, b)) && b.cash >= 2,
+    make: () => ({ title: 'Dice on the curb', text: 'Three men shooting craps against the wall. "Two bucks gets you in, sport."',
+      options: [{ id: 'roll', label: 'Roll ($2)', check: { skill: 'hustle', base: 0.35 } }, { id: 'loaded', label: 'Spot the loaded dice', check: { skill: 'curiosity', base: 0.3, mod: 'insight' } }, { id: 'pass', label: 'Keep walking' }] }),
+    resolve(st, api, b, m, opt, ok) {
+      if (opt === 'pass') return { text: `${b.name} keeps walking.`, xp: { grit: 1 } };
+      if (opt === 'loaded') return ok ? { text: `${b.name} palms the shooter's dice and finds the weight. The game breaks up fast, and ${b.name} leaves $8 richer.`, cash: 8, xp: { curiosity: 22 }, weight: 1.5 } : { text: `${b.name} accuses the wrong man and has to leave quickly.`, xp: { curiosity: 6 }, valence: -0.4 };
+      return ok ? { text: `${b.name} rolls a seven and walks off with $10.`, cash: 10, xp: { hustle: 18 } } : { text: `Snake eyes. $2 gone.`, cash: -2, xp: { hustle: 5 }, valence: -0.3 };
+    } },
+  { kind: 'mentor', weight: 1.5, when: (st, api, b) => pickRich(st, api, b).length > 0,
+    make(st, api, b) {
+      const o = pickRich(st, api, b).sort((x, y) => api.totalLevel(y) - api.totalLevel(x))[0];
+      const best = Object.entries(o.skills).sort((x, y) => y[1].xp - x[1].xp)[0][0];
+      return { title: 'Someone who knows', mentor: o.id, skill: best, text: `${o.name} has been watching you. "You've got something. You're doing it all wrong, but you've got something."`,
+        options: [{ id: 'learn', label: `Ask them to teach you`, check: { skill: 'kindness', base: 0.45 } }, { id: 'flatter', label: 'Flatter them into it', check: { skill: 'charisma', base: 0.35 } }, { id: 'bristle', label: '"I do fine."' }] };
+    },
+    resolve(st, api, b, m, opt, ok) {
+      const o = api.beingById(st, m.mentor), bd = api.bond(st, b.id, o.id);
+      if (opt === 'bristle') { bd.trust = Math.max(-1, bd.trust - 0.1); return { text: `${b.name} tells ${o.name} they do fine.`, xp: { grit: 4 }, who: [o.id] }; }
+      if (ok) { bd.trust = Math.min(1, bd.trust + 0.3); bd.met = Math.max(1, bd.met); return { text: `${o.name} spends an hour showing ${b.name} how it's really done.`, xp: { [m.skill]: 45 }, who: [o.id], weight: 2.5, valence: 0.8 }; }
+      return { text: `${o.name} shrugs and goes back to their coffee.`, xp: { [m.skill]: 6 }, who: [o.id] };
+    } },
+  { kind: 'secret', weight: 1.5, when: (st, api, b) => Object.keys(b.known ?? {}).some((id) => b.beliefs[`about:${id}`]?.claim === 'crook'),
+    make(st, api, b) {
+      const id = Number(Object.keys(b.known).find((x) => b.beliefs[`about:${x}`]?.claim === 'crook'));
+      const o = api.beingById(st, id);
+      if (!o || o.gone) return null;
+      return { title: 'What you know', mark: o.id, text: `You know what ${o.name} has been doing. So far, only you.`,
+        options: [{ id: 'squeeze', label: 'Make them pay for your silence', check: { skill: 'cunning', base: 0.35 } }, { id: 'expose', label: 'Tell the whole ward', check: { skill: 'charisma', base: 0.35, mod: 'persuade' } }, { id: 'keep', label: 'Keep it to yourself' }] };
+    },
+    resolve(st, api, b, m, opt, ok) {
+      const o = api.beingById(st, m.mark), bd = api.bond(st, b.id, o.id);
+      if (opt === 'keep') { delete b.beliefs[`about:${o.id}`]; return { text: `${b.name} decides it's not their business.`, xp: { kindness: 6 }, who: [o.id] }; }
+      if (opt === 'squeeze') {
+        if (ok) { const take = Math.min(o.cash, 20); o.cash -= take; bd.grudge = Math.min(2, bd.grudge + 0.6); return { text: `${o.name} pays ${b.name} $${take} to keep quiet.`, cash: take, xp: { cunning: 30 }, who: [o.id], weight: 2.5 }; }
+        bd.grudge = Math.min(2, bd.grudge + 1); api.believe(st, o, `about:${b.id}`, 'enemy', 0.9, o.id);
+        return { text: `${o.name} laughs at ${b.name}'s threat and makes one of their own.`, xp: { cunning: 8 }, who: [o.id], weight: 2.5, valence: -0.7 };
+      }
+      if (ok) { for (const x of st.beings) if (!x.gone && x !== o && api.chance(st, 0.35)) api.believe(st, x, `about:${o.id}`, 'crook', 0.6, b.id); return { text: `By supper, half the ward knows what ${o.name} has been up to, and who said so.`, xp: { charisma: 25, kindness: 5 }, who: [o.id], weight: 3.5 }; }
+      return { text: `Nobody believes ${b.name} about ${o.name}.`, xp: { charisma: 6 }, who: [o.id], valence: -0.5 };
+    } },
+);
+
+// perk-gated options: having the perk opens a better door
+const GATED = {
+  crate_job: [{ id: 'g_smuggler', label: 'Run it the smuggler\'s way', needs: ['smuggler', 'kingpin'], resolve: (st, api, b) => ({ text: `${b.name} moves the crate through three alleys nobody else knows. $30.`, cash: 30, xp: { cunning: 35 }, weight: 2 }) }],
+  wallet: [{ id: 'g_detective', label: 'Track down the owner for a reward', needs: ['detective', 'spymaster'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.owner); o.cash = Math.max(0, o.cash - 5); const bd = api.bond(st, b.id, o.id); bd.met = Math.max(1, bd.met); bd.trust = Math.min(1, bd.trust + 0.4); return { text: `${b.name} finds ${o.name} in an hour and gets a $5 reward and a handshake.`, cash: 5, xp: { curiosity: 20, kindness: 15 }, who: [o.id], weight: 2 }; } }],
+  cards: [{ id: 'g_tell', label: 'Read the dealer\'s tell', needs: ['spymaster', 'grifter', 'oracle'], resolve: (st, api, b) => ({ text: `${b.name} reads every bluff at the table and walks with $40.`, cash: 40, xp: { cunning: 25, curiosity: 15 }, weight: 2.5 }) }],
+  shove: [{ id: 'g_stare', label: 'Just look at them', needs: ['iron', 'enforcer', 'guardian'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.foe); return { text: `${b.name} just looks at ${o.name}. ${o.name} finds somewhere else to be.`, xp: { grit: 30 }, who: [o.id], weight: 2.5 }; } },
+          { id: 'g_charm', label: 'Turn it into a joke', needs: ['silver_tongue', 'legend'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.foe), bd = api.bond(st, b.id, o.id); bd.grudge = Math.max(0, bd.grudge - 0.8); bd.trust = Math.min(1, bd.trust + 0.3); return { text: `${b.name} has ${o.name} laughing inside a minute. Feud over.`, xp: { charisma: 30 }, who: [o.id], weight: 2.5 }; } }],
+  pulpit: [{ id: 'g_preach', label: 'Preach like you mean it', needs: ['prophet', 'evangelist', 'shepherd'], resolve: (st, api, b) => { for (const o of others(st, api, b)) api.believe(st, o, `about:${b.id}`, 'good sort', 0.6, b.id); return { text: `${b.name} preaches until the candles gutter. People are still talking about it on Tuesday.`, xp: { faith: 40, charisma: 10 }, weight: 3.5 }; } }],
+  reporter: [{ id: 'g_write', label: 'Write the story yourself', needs: ['newshound'], resolve: (st, api, b) => { for (const o of st.beings) if (!o.gone && o !== b && api.chance(st, 0.6)) api.believe(st, o, `about:${b.id}`, 'good sort', 0.5, b.id); return { text: `${b.name} writes their own profile and the Clarion runs it word for word.`, xp: { curiosity: 25, charisma: 20 }, weight: 3.5 }; } }],
+  spark: [{ id: 'g_heart', label: 'Say exactly the right thing', needs: ['heartbreaker', 'legend'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.other), bd = api.bond(st, b.id, o.id); bd.romance = 1; if (!bd.couple) { bd.couple = true; api.logEvent(st, { type: 'couple', who: [b.id, o.id], where: b.at, weight: 2.5, text: `${b.name} and ${o.name} are stepping out together. The whole ward has noticed.` }); } return { text: `${b.name} says exactly the right thing. ${o.name} takes their arm.`, xp: { charisma: 35 }, who: [o.id], weight: 3, valence: 1 }; } }],
+  collector: [{ id: 'g_forgive', label: 'Offer to work it off', needs: ['hard_worker', 'master', 'foreman'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.creditor); delete b.owes[o.id]; const bd = api.bond(st, b.id, o.id); bd.trust = Math.min(1, bd.trust + 0.2); return { text: `${b.name} works two Saturdays for ${o.name}. Debt cleared.`, xp: { craft: 30 }, who: [o.id], weight: 2 }; } }],
+};
+for (const m of MOMENTS) {
+  const extra = GATED[m.kind];
+  if (!extra) continue;
+  const make = m.make, resolve = m.resolve;
+  m.make = (st, api, b) => { const made = make(st, api, b); if (made) made.options = [...extra.map(({ id, label, needs }) => ({ id, label, needs, perk: true })), ...made.options]; return made; };
+  m.resolve = (st, api, b, mo, opt, ok) => extra.find((g) => g.id === opt)?.resolve(st, api, b, mo) ?? resolve(st, api, b, mo, opt, ok);
+}
+
+// ---------------------------------------------------------------- ambitions: five-step roads you choose for whoever you run
+const met = (st, api, b) => api.bondsOf(st, b.id).filter((x) => x.met > 0).length;
+const friends = (st, api, b) => api.bondsOf(st, b.id).filter((x) => x.friends).length;
+const t = (b, k) => b.tally?.[k] ?? 0;
+const hasPerk = (b, ...ids) => b.perks.some((p) => ids.includes(p.id));
+export const AMBITIONS = [
+  { id: 'mayor', name: 'The Mayor\'s Road', blurb: 'From nobody to City Hall.', steps: [
+    { text: 'Get known: 12 people know your name', test: (st, api, b) => met(st, api, b) >= 12, reward: { xp: { charisma: 40 } } },
+    { text: 'Have 3 real friends', test: (st, api, b) => friends(st, api, b) >= 3, reward: { xp: { kindness: 50 } } },
+    { text: 'Reach Charisma 5', test: (st, api, b) => api.skillLevel(b, 'charisma') >= 5, reward: { xp: { charisma: 60 }, cash: 20 } },
+    { text: 'Be one of the most trusted people in town', test: (st, api, b) => api.standing(st, b) >= 3, reward: { xp: { charisma: 80 } } },
+    { text: 'Win the mayor\'s race', test: (st, api, b) => st.roles.mayor === b.id, reward: { xp: { charisma: 200, hustle: 80 }, cash: 100 } } ] },
+  { id: 'kingpin', name: 'The Kingpin\'s Road', blurb: 'Quiet money, then all of it.', steps: [
+    { text: 'Reach Cunning 4', test: (st, api, b) => api.skillLevel(b, 'cunning') >= 4, reward: { xp: { cunning: 40 } } },
+    { text: 'Pull 3 clean grifts', test: (st, api, b) => t(b, 'swindle') >= 3, reward: { xp: { cunning: 50 }, cash: 15 } },
+    { text: 'Hold $120', test: (st, api, b) => b.cash >= 120, reward: { xp: { hustle: 60 } } },
+    { text: 'Reach Cunning 7', test: (st, api, b) => api.skillLevel(b, 'cunning') >= 7, reward: { xp: { cunning: 80 } } },
+    { text: 'Become a Kingpin or a Phantom', test: (st, api, b) => hasPerk(b, 'kingpin', 'phantom'), reward: { xp: { cunning: 200, grit: 80 }, cash: 150 } } ] },
+  { id: 'saint', name: 'The Saint\'s Road', blurb: 'Be the one the ward leans on.', steps: [
+    { text: 'Lend money to 3 people', test: (st, api, b) => t(b, 'loan') >= 3, reward: { xp: { kindness: 40 } } },
+    { text: 'Make peace twice', test: (st, api, b) => t(b, 'reconcile') >= 2, reward: { xp: { kindness: 50 } } },
+    { text: 'Reach Kindness 6', test: (st, api, b) => api.skillLevel(b, 'kindness') >= 6, reward: { xp: { faith: 60 } } },
+    { text: 'Have 6 real friends', test: (st, api, b) => friends(st, api, b) >= 6, reward: { xp: { charisma: 80 } } },
+    { text: 'Become a Saint of the Ward or a Guardian', test: (st, api, b) => hasPerk(b, 'saint', 'guardian'), reward: { xp: { kindness: 200, faith: 80 } } } ] },
+  { id: 'prophet', name: 'The Prophet\'s Road', blurb: 'Believe something, and make the city believe it.', steps: [
+    { text: 'Reach Faith 4', test: (st, api, b) => api.skillLevel(b, 'faith') >= 4, reward: { xp: { faith: 40 } } },
+    { text: 'Believe the sky is watching', test: (st, api, b) => (b.beliefs.sky?.strength ?? 0) >= 0.3, reward: { xp: { curiosity: 50 } } },
+    { text: 'Belong to a movement', test: (st, api, b) => !!b.movement, reward: { xp: { faith: 60 } } },
+    { text: 'Bring 3 people in', test: (st, api, b) => t(b, 'recruit') >= 3, reward: { xp: { charisma: 80 } } },
+    { text: 'Lead the movement', test: (st, api, b) => st.movements.some((m) => !m.dissolved && m.leader === b.id), reward: { xp: { faith: 200, charisma: 80 } } } ] },
+  { id: 'selfmade', name: 'The Self-Made Road', blurb: 'A job, a trade, a shop, a fortune.', steps: [
+    { text: 'Have a job', test: (st, api, b) => !!b.work, reward: { xp: { craft: 40 } } },
+    { text: 'Hold $60', test: (st, api, b) => b.cash >= 60, reward: { xp: { hustle: 50 } } },
+    { text: 'Reach Craft 6 or Hustle 6', test: (st, api, b) => api.skillLevel(b, 'craft') >= 6 || api.skillLevel(b, 'hustle') >= 6, reward: { xp: { craft: 60, hustle: 30 } } },
+    { text: 'Run your shop', test: (st, api, b) => b.work && api.placeById(st, b.work)?.boss === b.id, reward: { xp: { hustle: 80 } } },
+    { text: 'Hold $300', test: (st, api, b) => b.cash >= 300, reward: { xp: { hustle: 200, craft: 80 } } } ] },
+];
+
+export const AMBITION_TEXT = {
+  arcStep: (b, arc, step, done) => done ? `${b.name.toUpperCase()} WALKS ${arc.name.toUpperCase()} TO THE END.` : `${b.name}, ${arc.name}: ${arc.steps[step - 1].text.toLowerCase()} (${step}/5).`,
+};

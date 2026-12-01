@@ -6,7 +6,7 @@
 // Everything else (leaders, feuds, movements, enterprises) is a combination of these.
 // The whole world is one plain, serialisable object. Same seed + same nudges = same history.
 
-import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending, handBonus, tickMoments, chooseMoment } from './skills.js';
+import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending, handBonus, tickMoments, chooseMoment, setAmbition, tickAmbition } from './skills.js';
 export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS, handLevelOf, handXpFor, handBonus, momentOdds } from './skills.js';
 
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
@@ -274,6 +274,7 @@ export function step(st, lens) {
   lens.tick?.(st, api);
   if (st.possessed != null && st.tick % 3 === 0) tickQuests(st, lens, api);
   if (st.possessed != null) tickMoments(st, lens, api);
+  if (st.possessed != null && st.tick % 3 === 1) tickAmbition(st, lens, api);
   if (st.tick % 6 === 0) checkMilestones(st, lens, api);
 
   // daily rhythms: wages, ladder, roles, movements, elections
@@ -917,6 +918,11 @@ export function applyNudge(st, lens, n) {
       b.goal = b.at ?? b.goal; b.lockUntil = 0;
       if (b.awareness >= 3) { b.oddities += 0.5; remember(st, b, { kind: 'possessed', valence: 0.2, text: lens.hand.possessedMemory() }); }
       logEvent(st, { type: 'possess', who: [b.id], where: b.at, weight: 1, hand: true, nudge: n.id, text: lens.hand.possess(b) });
+      return;
+    }
+    case 'ambition': {
+      const b = beingById(st, st.possessed);
+      if (b) setAmbition(st, lens, b, n.arc);
       return;
     }
     case 'choose': {

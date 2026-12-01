@@ -86,6 +86,22 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 .handbar b{font:800 15px system-ui;color:var(--coral)}
 .nextup{margin:6px 0 0;font-size:13.5px}
 .rung b.tl{display:inline;background:none;color:var(--ink);width:auto;height:auto;font:700 13px system-ui;margin-right:4px}
+.roads{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.road{display:grid;gap:2px;text-align:left;padding:9px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:13px/1.3 system-ui;cursor:pointer;position:relative}
+.road b{font-size:14px}
+.road span{color:var(--soft)}
+.road i{position:absolute;right:8px;top:8px;font-style:normal;color:var(--soft);font-size:12px}
+.linkbtn{border:0;background:none;color:var(--soft);text-decoration:underline;font:13px system-ui;cursor:pointer;padding:0 4px}
+.ladder2{list-style:none;margin:4px 0 8px;padding:0;display:grid;gap:4px;counter-reset:st}
+.ladder2 li{display:grid;grid-template-columns:24px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px 8px;border-radius:8px;border:1px solid var(--line);font-size:13.5px;counter-increment:st}
+.ladder2 li::before{content:counter(st);display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--line);font:700 12px system-ui}
+.ladder2 li.done{opacity:.6}
+.ladder2 li.done::before{content:'✓';background:var(--jade2);color:#fff}
+.ladder2 li.now{border:2px solid var(--coral);background:var(--card)}
+.ladder2 li.now::before{background:var(--coral);color:#fff}
+.ladder2 li span{color:var(--soft);font-size:12.5px;white-space:nowrap}
+#modal .perk.gated{border-color:var(--brass);background:var(--card)}
+#modal .perk.gated span{color:var(--ink);font-weight:600}
 .champs{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin:4px 0 8px}
 .champ{display:grid;gap:3px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13.5px}
 .champ a{text-decoration:none}
@@ -214,7 +230,7 @@ body{margin:0}
     return level <= 1 ? 0 : Math.round(c.base * (Math.pow(c.growth, level - 1) - 1) / (c.growth - 1));
   }
   function skillDefs(lens) {
-    return lens.skills.map((s) => ({ id: s.id, name: s.name, seed: s.seed, perks: s.perks.map((t) => ({ level: t.level, options: t.options.map((o) => ({ id: o.id, mods: o.mods, fit: o.fit ?? {} })) })) }));
+    return lens.skills.map((s) => ({ id: s.id, name: s.name, seed: s.seed, perks: s.perks.map((t3) => ({ level: t3.level, options: t3.options.map((o) => ({ id: o.id, mods: o.mods, fit: o.fit ?? {} })) })) }));
   }
   function initSkills(st, b) {
     if (!st.skillDefs) return;
@@ -226,8 +242,8 @@ body{margin:0}
     for (const s of st.skillDefs) {
       let aff = 0, n = 0;
       for (const [trait, w] of Object.entries(s.seed ?? {})) {
-        const t = trait === "age" ? clamp((b.age - 18) / 45) : b.traits[trait] ?? 0.5;
-        aff += w >= 0 ? t * w : (1 - t) * -w;
+        const t3 = trait === "age" ? clamp((b.age - 18) / 45) : b.traits[trait] ?? 0.5;
+        aff += w >= 0 ? t3 * w : (1 - t3) * -w;
         n += Math.abs(w);
       }
       aff = n ? aff / n : 0.3;
@@ -263,7 +279,7 @@ body{margin:0}
     if (hand) st.meta.handLevelUps = (st.meta.handLevelUps ?? 0) + 1;
     logEvent(st, { type: "levelup", who: [b.id], where: b.at, weight, skill, level: sk.level, hand, text: lens.text.levelUp(b, def, sk.level) });
     b.drama += sk.level >= 6 ? 1 : 0.2;
-    const tier = def.perks.find((t) => t.level === sk.level);
+    const tier = def.perks.find((t3) => t3.level === sk.level);
     if (tier) {
       if (hand) b.pending.push({ skill, level: sk.level });
       else applyPerk(st, b, skill, sk.level, autoChoice(st, b, tier), lens);
@@ -272,8 +288,8 @@ body{margin:0}
   function fitScore(b, fit) {
     let s = 0;
     for (const [trait, w] of Object.entries(fit)) {
-      const t = b.traits[trait] ?? 0.5;
-      s += w >= 0 ? t * w : (1 - t) * -w;
+      const t3 = b.traits[trait] ?? 0.5;
+      s += w >= 0 ? t3 * w : (1 - t3) * -w;
     }
     return s;
   }
@@ -282,7 +298,7 @@ body{margin:0}
   }
   function applyPerk(st, b, skill, level, optionId, lens) {
     const def = st.skillDefs.find((s) => s.id === skill);
-    const tier = def?.perks.find((t) => t.level === level);
+    const tier = def?.perks.find((t3) => t3.level === level);
     const opt = tier?.options.find((o) => o.id === optionId);
     if (!opt || b.perks.some((p) => p.skill === skill && p.level === level)) return false;
     b.perks.push({ skill, level, id: opt.id, t: st.tick });
@@ -299,7 +315,7 @@ body{margin:0}
   }
   function resolvePending(st, lens, b) {
     for (const p of [...b.pending]) {
-      const tier = st.skillDefs.find((s) => s.id === p.skill).perks.find((t) => t.level === p.level);
+      const tier = st.skillDefs.find((s) => s.id === p.skill).perks.find((t3) => t3.level === p.level);
       applyPerk(st, b, p.skill, p.level, autoChoice(st, b, tier), lens);
     }
     b.pending = [];
@@ -414,6 +430,8 @@ body{margin:0}
     if (!def) return;
     const made = def.make(st, api2, b);
     if (!made) return;
+    const has = (ids) => [].concat(ids).some((id) => b.perks.some((p) => p.id === id));
+    made.options = made.options.filter((o) => !o.needs || has(o.needs));
     st.moment = { id: st.nextId++, kind: def.kind, t: st.tick, expires: st.tick + T.ttl, being: b.id, ...made };
     (st.meta.momentLog ??= []).push(def.kind);
     if (st.meta.momentLog.length > 20) st.meta.momentLog.shift();
@@ -436,6 +454,35 @@ body{margin:0}
     st.meta.lastMoment = { id: m.id, kind: m.kind, label: opt.label, check: opt.check ?? null, p, success, text: res.text ?? "", cash: res.cash ?? 0, xp: res.xp ?? {}, event: ev.id };
     return st.meta.lastMoment;
   }
+  function setAmbition(st, lens, b, id) {
+    if (!lens.ambitions?.some((a) => a.id === id)) return false;
+    b.arcs ??= {};
+    b.arcs[id] ??= 0;
+    b.ambition = id;
+    return true;
+  }
+  function tickAmbition(st, lens, api2) {
+    const b = beingById(st, st.possessed);
+    if (!b || !b.ambition || !lens.ambitions) return;
+    const arc = lens.ambitions.find((a) => a.id === b.ambition);
+    let step2 = b.arcs[arc.id] ?? 0;
+    while (step2 < arc.steps.length && arc.steps[step2].test(st, api2, b)) {
+      const s = arc.steps[step2];
+      step2++;
+      b.arcs[arc.id] = step2;
+      for (const [k, v] of Object.entries(s.reward?.xp ?? {})) gainXp(st, lens, b, k, v / st.tuning.skills.possessedMult);
+      if (s.reward?.cash) b.cash += s.reward.cash;
+      st.meta.arcSteps = (st.meta.arcSteps ?? 0) + 1;
+      const done = step2 >= arc.steps.length;
+      if (done) {
+        (st.meta.arcsDone ??= {})[arc.id] = st.tick;
+        b.ambition = null;
+      }
+      logEvent(st, { type: done ? "arc_done" : "arc_step", who: [b.id], where: b.at, weight: done ? 4.5 : 2.5, hand: true, arc: arc.id, step: step2, text: lens.text.arcStep(b, arc, step2, done) });
+      remember(st, b, { kind: "arc", valence: done ? 1 : 0.7, text: s.text, weight: done ? 3 : 1.5 });
+      if (done) break;
+    }
+  }
 
   // engine/mold.js
   var TICKS_PER_DAY = 144;
@@ -444,10 +491,10 @@ body{margin:0}
     return { s };
   }
   function rand(state) {
-    let t = state.rng.s = state.rng.s + 1831565813 >>> 0;
-    t = Math.imul(t ^ t >>> 15, t | 1);
-    t ^= t + Math.imul(t ^ t >>> 7, t | 61);
-    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    let t3 = state.rng.s = state.rng.s + 1831565813 >>> 0;
+    t3 = Math.imul(t3 ^ t3 >>> 15, t3 | 1);
+    t3 ^= t3 + Math.imul(t3 ^ t3 >>> 7, t3 | 61);
+    return ((t3 ^ t3 >>> 14) >>> 0) / 4294967296;
   }
   var chance = (st, p) => rand(st) < p;
   var pick = (st, arr) => arr[Math.floor(rand(st) * arr.length)];
@@ -659,9 +706,9 @@ body{margin:0}
     return ev;
   }
   function addThing(st, spec) {
-    const t = { id: st.nextId++, kind: spec.kind, props: spec.props ?? [], value: spec.value ?? 0, place: spec.place ?? null, holder: spec.holder ?? null };
-    st.things.push(t);
-    return t;
+    const t3 = { id: st.nextId++, kind: spec.kind, props: spec.props ?? [], value: spec.value ?? 0, place: spec.place ?? null, holder: spec.holder ?? null };
+    st.things.push(t3);
+    return t3;
   }
   function step(st, lens) {
     const T = st.tuning;
@@ -699,6 +746,7 @@ body{margin:0}
     lens.tick?.(st, api);
     if (st.possessed != null && st.tick % 3 === 0) tickQuests(st, lens, api);
     if (st.possessed != null) tickMoments(st, lens, api);
+    if (st.possessed != null && st.tick % 3 === 1) tickAmbition(st, lens, api);
     if (st.tick % 6 === 0) checkMilestones(st, lens, api);
     if (st.tick % TICKS_PER_DAY === TICKS_PER_DAY - 1) endOfDay(st, lens);
     director(st, lens);
@@ -1391,6 +1439,11 @@ body{margin:0}
         logEvent(st, { type: "possess", who: [b.id], where: b.at, weight: 1, hand: true, nudge: n.id, text: lens.hand.possess(b) });
         return;
       }
+      case "ambition": {
+        const b = beingById(st, st.possessed);
+        if (b) setAmbition(st, lens, b, n.arc);
+        return;
+      }
       case "choose": {
         chooseMoment(st, lens, api, n.option);
         return;
@@ -1575,9 +1628,9 @@ body{margin:0}
       const pend = b.pending?.find((p) => p.skill === id);
       const left = k.level >= h.world.tuning.skills.maxLevel ? "Maxed" : `${Math.ceil(nextXp(b, id) - k.xp)} XP to ${k.level + 1}`;
       return `<div class="tree"><p class="muted" style="margin:0 0 8px">${esc(s.blurb)} ${left}.</p>
-      ${s.perks.map((t) => `<div class="tier ${k.level >= t.level ? "reached" : ""}"><span class="tl">${t.level}</span><div class="opts">${t.options.map((o) => {
-        const on = chosen.has(o.id), canPick = interactive && pend && pend.level === t.level;
-        return `<button class="perk ${on ? "on" : ""} ${canPick ? "pick" : ""}" ${canPick ? `data-you="perk" data-skill="${id}" data-level="${t.level}" data-opt="${o.id}"` : "disabled"}><b>${esc(o.name)}</b><span>${esc(o.desc)}</span></button>`;
+      ${s.perks.map((t3) => `<div class="tier ${k.level >= t3.level ? "reached" : ""}"><span class="tl">${t3.level}</span><div class="opts">${t3.options.map((o) => {
+        const on = chosen.has(o.id), canPick = interactive && pend && pend.level === t3.level;
+        return `<button class="perk ${on ? "on" : ""} ${canPick ? "pick" : ""}" ${canPick ? `data-you="perk" data-skill="${id}" data-level="${t3.level}" data-opt="${o.id}"` : "disabled"}><b>${esc(o.name)}</b><span>${esc(o.desc)}</span></button>`;
       }).join("")}</div></div>`).join("")}</div>`;
     }
     function actionsFor(a, o) {
@@ -1592,6 +1645,18 @@ body{margin:0}
         const xp = Object.entries(row).map(([s, v]) => `${SK[s].icon}${Math.round(v * w.tuning.skills.possessedMult * cm * (fresh ? 1 : 0.1) * (dug ? 0.25 : 1) * (1 + (a.mods.xp ?? 0)))}`).join(" ");
         return `<button class="act ${ACT_INFO[k].tone} ${fresh ? "" : "stale"}" data-you="act" data-kind="${k}" data-target="${o.id}"><b>${ACT_INFO[k].name}</b><span>${odds ? Math.round(odds.p * 100) + "% \xB7 " : ""}${xp || "\u2014"}</span></button>`;
       }).join("")}</div>`;
+    }
+    function road(b) {
+      const arcs = lens.ambitions ?? [];
+      if (!arcs.length) return "";
+      const done = h.world.meta.arcsDone ?? {};
+      if (!b.ambition) {
+        return `<h3>Choose a road</h3><p class="muted" style="margin:0 0 6px">Five steps each, big rewards at every step. You can switch roads; progress on each is kept.</p>
+        <div class="roads">${arcs.map((a2) => `<button class="road" data-you="road" data-arc="${esc(a2.id)}"><b>${esc(a2.name)}${done[a2.id] ? " \u2713" : ""}</b><span>${esc(a2.blurb)}</span><i>${b.arcs?.[a2.id] ?? 0}/5</i></button>`).join("")}</div>`;
+      }
+      const a = arcs.find((x) => x.id === b.ambition), step2 = b.arcs?.[a.id] ?? 0;
+      return `<h3>${esc(a.name)} <span class="muted">\xB7 ${step2}/5</span> <button class="linkbtn" data-you="road" data-arc="">change</button></h3>
+      <ol class="ladder2">${a.steps.map((st, i) => `<li class="${i < step2 ? "done" : i === step2 ? "now" : ""}"><b>${esc(st.text)}</b><span>${Object.entries(st.reward?.xp ?? {}).map(([k, v]) => `${esc(SK[k].icon)}${v}`).join(" ")}${st.reward?.cash ? ` $${st.reward.cash}` : ""}</span></li>`).join("")}</ol>`;
     }
     function quests(b) {
       const open = (b.quests ?? []).filter((q) => !q.done && !q.failed);
@@ -1624,6 +1689,7 @@ body{margin:0}
       <div class="needs">${[["Food", b.needs.hunger], ["Sleep", b.needs.rest], ["Company", b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? "hot" : ""}" style="width:${Math.round(v * 100)}%"></i></span>`).join("")}</div>
       ${skillGrid(b, true)}
       ${openSkill ? tree(b, openSkill, true) : ""}
+      ${road(b)}
       <h3>Goals</h3>${quests(b)}
       <h3>${here ? `At the ${esc(here.name)}` : "On the street"}</h3>
       ${solo.length ? `<div class="acts">${solo.map((d) => {
@@ -1651,17 +1717,17 @@ body{margin:0}
       ${o.perks.length ? `<p class="perks">${o.perks.slice().sort((x, y) => y.level - x.level).map((p) => `<span title="${esc(lens.perkIndex[p.id].desc)}">${SK[p.skill].icon} ${esc(lens.perkIndex[p.id].name)}</span>`).join("")}</p>` : ""}
       ${b && b !== o ? `<h3>${esc(b.name.split(" ")[0])} can\u2026</h3>${actionsFor(b, o)}` : ""}`;
     }
-    function handleClick(t) {
-      const a = t.dataset.you;
+    function handleClick(t3) {
+      const a = t3.dataset.you;
       const w = h.world;
       if (a === "tree") {
-        openSkill = openSkill === t.dataset.skill ? null : t.dataset.skill;
+        openSkill = openSkill === t3.dataset.skill ? null : t3.dataset.skill;
         return true;
       }
       if (a === "choose") {
         const b0 = me();
         const before = Object.fromEntries(Object.entries(b0.skills).map(([k, v]) => [k, v.xp]));
-        h.nudge({ type: "choose", option: t.dataset.opt });
+        h.nudge({ type: "choose", option: t3.dataset.opt });
         showOutcome(me(), before);
         return true;
       }
@@ -1669,23 +1735,31 @@ body{margin:0}
         closeModal();
         return true;
       }
+      if (a === "road") {
+        if (t3.dataset.arc) h.nudge({ type: "ambition", arc: t3.dataset.arc });
+        else {
+          const b = me();
+          if (b) b.ambition = null;
+        }
+        return true;
+      }
       if (a === "perk") {
-        h.nudge({ type: "perk", skill: t.dataset.skill, level: Number(t.dataset.level), option: t.dataset.opt });
+        h.nudge({ type: "perk", skill: t3.dataset.skill, level: Number(t3.dataset.level), option: t3.dataset.opt });
         closeModal();
         return true;
       }
       if (a === "act") {
-        h.nudge({ type: "act", kind: t.dataset.kind, target: Number(t.dataset.target) });
+        h.nudge({ type: "act", kind: t3.dataset.kind, target: Number(t3.dataset.target) });
         reportAct();
         return true;
       }
       if (a === "solo") {
-        h.nudge({ type: "solo", act: t.dataset.act });
+        h.nudge({ type: "solo", act: t3.dataset.act });
         reportAct();
         return true;
       }
       if (a === "walk") {
-        h.nudge({ type: "walk", place: Number(t.dataset.place) });
+        h.nudge({ type: "walk", place: Number(t3.dataset.place) });
         return true;
       }
       if (a === "release") {
@@ -1695,7 +1769,7 @@ body{margin:0}
         return true;
       }
       if (a === "take") {
-        possess(Number(t.dataset.id));
+        possess(Number(t3.dataset.id));
         return true;
       }
       if (a === "pick") {
@@ -1744,7 +1818,7 @@ body{margin:0}
           }
           if (ls[k] > lastLevels[k]) {
             floaters.push({ text: `${SK[k].name} ${ls[k]}!`, t0: now, color: "#e4573d", big: true, dy: -90 });
-            h.toast(`LEVEL UP \xB7 ${SK[k].name} ${ls[k]}${lens.skills.find((s) => s.id === k).perks.some((t) => t.level === ls[k]) ? " \xB7 choose a perk" : ""}`, true);
+            h.toast(`LEVEL UP \xB7 ${SK[k].name} ${ls[k]}${lens.skills.find((s) => s.id === k).perks.some((t3) => t3.level === ls[k]) ? " \xB7 choose a perk" : ""}`, true);
             h.burst?.();
           }
         }
@@ -1758,7 +1832,7 @@ body{margin:0}
     function openModal(b) {
       const p = b.pending[0];
       const s = SK[p.skill];
-      const tier = s.perks.find((t) => t.level === p.level);
+      const tier = s.perks.find((t3) => t3.level === p.level);
       const el = document.querySelector("#modal");
       el.querySelector(".card").innerHTML = `<p class="muted" style="margin:0">${esc(b.name)} reached ${s.icon} ${esc(s.name)} ${p.level}</p><h2 class="disp">Choose a perk</h2>
       <div class="opts">${tier.options.map((o) => `<button class="perk pick" data-you="perk" data-skill="${p.skill}" data-level="${p.level}" data-opt="${o.id}"><b>${esc(o.name)}</b><span>${esc(o.desc)}</span></button>`).join("")}</div>
@@ -1773,7 +1847,8 @@ body{margin:0}
       <p class="mtext">${esc(m.text)}</p>
       <div class="mopts">${m.options.map((o) => {
         const p = o.check ? momentOdds(h.world, b, o.check) : null;
-        return `<button class="perk pick" data-you="choose" data-opt="${esc(o.id)}"><b>${esc(o.label)}</b><span>${o.check ? `${esc(SK[o.check.skill].icon)} ${esc(SK[o.check.skill].name)} check \xB7 ${Math.round(p * 100)}%` : "No roll"}</span></button>`;
+        const pk = o.perk ? [].concat(o.needs).map((id) => lens.perkIndex[id]).find((x) => x && b.perks.some((q) => q.id === x.id)) : null;
+        return `<button class="perk pick ${pk ? "gated" : ""}" data-you="choose" data-opt="${esc(o.id)}"><b>${esc(o.label)}</b><span>${pk ? `\u2605 ${esc(pk.name)} \xB7 sure thing` : o.check ? `${esc(SK[o.check.skill].icon)} ${esc(SK[o.check.skill].name)} check \xB7 ${Math.round(p * 100)}%` : "No roll"}</span></button>`;
       }).join("")}</div>`;
       el.hidden = false;
       modalOpen = "moment";
@@ -1946,7 +2021,7 @@ body{margin:0}
       ] }
     ] }
   ];
-  var PERK_INDEX = Object.fromEntries(SKILLS.flatMap((s) => s.perks.flatMap((t) => t.options.map((o) => [o.id, { ...o, skill: s.id, level: t.level }]))));
+  var PERK_INDEX = Object.fromEntries(SKILLS.flatMap((s) => s.perks.flatMap((t3) => t3.options.map((o) => [o.id, { ...o, skill: s.id, level: t3.level }]))));
   var XP_TABLE = {
     chat: { a: { charisma: 2, kindness: 1 }, b: { charisma: 1 } },
     gossip: { a: { charisma: 2, curiosity: 1 }, b: { curiosity: 1 } },
@@ -2093,6 +2168,9 @@ body{margin:0}
     { id: "prophet", name: "Prophet", desc: "Someone you ran leads a movement", test: (st) => everPossessed(st).some((b) => st.movements.some((m) => !m.dissolved && m.leader === b.id)) },
     { id: "awake", name: "They Know", desc: "Someone in the city reaches Resisting", test: (st) => st.beings.some((b) => b.awareness >= 4) },
     ...SKILLS.map((sk) => ({ id: "master_" + sk.id, name: `Master of ${sk.name}`, desc: `Raise someone you ran to ${sk.name} 8`, test: (st) => everPossessed(st).some((b) => b.skills[sk.id].level >= 8) })),
+    { id: "arc_step", name: "First Step", desc: "Finish a step on any road", test: (st) => (st.meta.arcSteps ?? 0) >= 1 },
+    { id: "arc_done", name: "The Whole Road", desc: "Walk a road to the end", test: (st) => Object.keys(st.meta.arcsDone ?? {}).length >= 1 },
+    { id: "arcs_three", name: "Three Lives Lived", desc: "Finish three different roads", test: (st) => Object.keys(st.meta.arcsDone ?? {}).length >= 3 },
     { id: "hand5", name: "Old Hand", desc: "Reach Hand level 5", test: (st) => (st.meta.handLevel ?? 1) >= 5 },
     { id: "three_lives", name: "Many Lives", desc: "Run three different people", test: (st) => everPossessed(st).length >= 3 },
     { id: "legend", name: "Legend", desc: "Someone you ran reaches a total level of 45", test: (st) => everPossessed(st).some((b) => Object.values(b.skills).reduce((s, x) => s + x.level, 0) >= 45) }
@@ -2451,6 +2529,275 @@ body{margin:0}
     momentPassed: (b) => `${b.name} let the moment pass.`,
     week: (n, d, top, st) => `WEEK ${n} IN REVIEW: the city logged ${d.levelUps} level-ups${d.handLevelUps ? `, ${d.handLevelUps} of them under the hand` : ""}. ${d.questsDone ? `${d.questsDone} goals met. ` : ""}${top ? `Biggest name in town: ${top.name}.` : ""}`
   };
+  var pickRich = (st, api2, b) => others(st, api2, b).filter((o) => api2.totalLevel(o) >= api2.totalLevel(b) + 4);
+  MOMENTS.push(
+    {
+      kind: "smoke",
+      weight: 0.8,
+      when: (st, api2, b) => {
+        const p = api2.placeById(st, b.at);
+        return p && !p.props.includes("home") && others(st, api2, b).length >= 2;
+      },
+      make: (st, api2, b) => ({
+        title: "Smoke",
+        text: `Smoke pours out of the back of the ${api2.placeById(st, b.at).name}. Somebody screams that there's a kid upstairs.`,
+        options: [{ id: "run", label: "Run in", check: { skill: "grit", base: 0.3 } }, { id: "buckets", label: "Get a bucket line going", check: { skill: "charisma", base: 0.35 } }, { id: "out", label: "Get out" }]
+      }),
+      resolve(st, api2, b, m, opt, ok) {
+        const crowd = others(st, api2, b);
+        if (opt === "out") return { text: `${b.name} gets out with everyone else. The fire brigade has it out in an hour.`, xp: { grit: 3 } };
+        if (ok) {
+          for (const o of crowd) {
+            api2.believe(st, o, `about:${b.id}`, "good sort", 0.6, b.id);
+            const bd = api2.bond(st, b.id, o.id);
+            bd.met = Math.max(1, bd.met);
+            bd.trust = Math.min(1, bd.trust + 0.2);
+          }
+          return { text: opt === "run" ? `${b.name} comes out of the smoke with a crying kid under one arm. The street cheers.` : `${b.name} has twenty people passing buckets in two minutes. The fire never reaches the street.`, xp: opt === "run" ? { grit: 35, kindness: 10 } : { charisma: 35, kindness: 10 }, weight: 4, valence: 1 };
+        }
+        b.needs.rest = 1;
+        return { text: opt === "run" ? `${b.name} goes in and has to be dragged back out, coughing.` : `Nobody listens to ${b.name}; the brigade does the work.`, xp: opt === "run" ? { grit: 10 } : { charisma: 8 }, weight: 1.5, valence: -0.5 };
+      }
+    },
+    {
+      kind: "collector",
+      weight: 2,
+      when: (st, api2, b) => Object.keys(b.owes).length > 0,
+      make(st, api2, b) {
+        const [id, amt] = Object.entries(b.owes).sort((x, y) => y[1] - x[1])[0];
+        const o = api2.beingById(st, Number(id));
+        return {
+          title: "Payday",
+          creditor: o.id,
+          amt,
+          text: `${o.name} is waiting outside. "I believe you have $${amt} of mine."`,
+          options: [{ id: "pay", label: b.cash >= amt ? `Pay the $${amt}` : `Pay what you have ($${b.cash})` }, { id: "stall", label: "Ask for another week", check: { skill: "charisma", base: 0.3, mod: "persuade" } }, { id: "glare", label: "Tell them to come back with friends", check: { skill: "grit", base: 0.25 } }]
+        };
+      },
+      resolve(st, api2, b, m, opt, ok) {
+        const o = api2.beingById(st, m.creditor), bd = api2.bond(st, b.id, o.id);
+        if (opt === "pay") {
+          const paid = Math.min(b.cash, b.owes[o.id] ?? 0);
+          o.cash += paid;
+          b.owes[o.id] = (b.owes[o.id] ?? 0) - paid;
+          if (b.owes[o.id] <= 0) delete b.owes[o.id];
+          bd.trust = Math.min(1, bd.trust + 0.15);
+          return { text: `${b.name} pays ${o.name} $${paid}.`, cash: -paid, xp: { kindness: 8, grit: 4 }, who: [o.id] };
+        }
+        if (opt === "stall") return ok ? { text: `${o.name} gives ${b.name} another week, and a look.`, xp: { charisma: 18 }, who: [o.id] } : (bd.grudge = Math.min(2, bd.grudge + 0.5), { text: `${o.name} isn't having it. Word gets around that ${b.name} doesn't pay.`, xp: { charisma: 5 }, who: [o.id], valence: -0.6 });
+        if (ok) {
+          delete b.owes[o.id];
+          bd.grudge = Math.min(2, bd.grudge + 0.9);
+          api2.believe(st, o, `about:${b.id}`, "enemy", 0.7, o.id);
+          return { text: `${o.name} decides the money isn't worth it. Not today. They won't forget.`, xp: { grit: 25, cunning: 8 }, who: [o.id], weight: 2.5 };
+        }
+        b.needs.rest = 1;
+        bd.grudge = Math.min(2, bd.grudge + 0.4);
+        return { text: `${o.name} does come back with friends.`, xp: { grit: 8 }, who: [o.id], weight: 2.5, valence: -0.9 };
+      }
+    },
+    {
+      kind: "stranger",
+      weight: 0.7,
+      when: (st, api2, b) => ["railyard", "docks", "diner", "market"].includes(placeKey(st, api2, b)),
+      make: () => ({
+        title: "Off the train",
+        text: "A woman with a cardboard suitcase asks where a person could find a clean room and honest work in this town.",
+        options: [{ id: "help", label: "Walk her to a boarding house", check: { skill: "kindness", base: 0.5 } }, { id: "fleece", label: 'Charge her for "directions"', check: { skill: "cunning", base: 0.4, mod: "stealth" } }, { id: "shrug", label: "Point vaguely uptown" }]
+      }),
+      resolve(st, api2, b, m, opt, ok) {
+        if (opt === "shrug") return { text: `${b.name} points vaguely uptown.`, xp: { hustle: 2 } };
+        if (opt === "help") return ok ? { text: `${b.name} finds the newcomer a room and a job lead by nightfall. She won't forget the name ${b.name}.`, xp: { kindness: 22, charisma: 6 }, weight: 1.5, valence: 0.7 } : { text: `${b.name} gets them both lost in the Fourth Ward.`, xp: { kindness: 6 } };
+        return ok ? { text: `${b.name} charges a newcomer $4 for directions she could have asked anyone for.`, cash: 4, xp: { cunning: 14 }, valence: 0.1 } : { text: `The newcomer sees right through ${b.name} and says so, loudly.`, xp: { cunning: 5 }, valence: -0.4 };
+      }
+    },
+    {
+      kind: "dice",
+      weight: 1,
+      when: (st, api2, b) => ["railyard", "park", "docks"].includes(placeKey(st, api2, b)) && b.cash >= 2,
+      make: () => ({
+        title: "Dice on the curb",
+        text: 'Three men shooting craps against the wall. "Two bucks gets you in, sport."',
+        options: [{ id: "roll", label: "Roll ($2)", check: { skill: "hustle", base: 0.35 } }, { id: "loaded", label: "Spot the loaded dice", check: { skill: "curiosity", base: 0.3, mod: "insight" } }, { id: "pass", label: "Keep walking" }]
+      }),
+      resolve(st, api2, b, m, opt, ok) {
+        if (opt === "pass") return { text: `${b.name} keeps walking.`, xp: { grit: 1 } };
+        if (opt === "loaded") return ok ? { text: `${b.name} palms the shooter's dice and finds the weight. The game breaks up fast, and ${b.name} leaves $8 richer.`, cash: 8, xp: { curiosity: 22 }, weight: 1.5 } : { text: `${b.name} accuses the wrong man and has to leave quickly.`, xp: { curiosity: 6 }, valence: -0.4 };
+        return ok ? { text: `${b.name} rolls a seven and walks off with $10.`, cash: 10, xp: { hustle: 18 } } : { text: `Snake eyes. $2 gone.`, cash: -2, xp: { hustle: 5 }, valence: -0.3 };
+      }
+    },
+    {
+      kind: "mentor",
+      weight: 1.5,
+      when: (st, api2, b) => pickRich(st, api2, b).length > 0,
+      make(st, api2, b) {
+        const o = pickRich(st, api2, b).sort((x, y) => api2.totalLevel(y) - api2.totalLevel(x))[0];
+        const best = Object.entries(o.skills).sort((x, y) => y[1].xp - x[1].xp)[0][0];
+        return {
+          title: "Someone who knows",
+          mentor: o.id,
+          skill: best,
+          text: `${o.name} has been watching you. "You've got something. You're doing it all wrong, but you've got something."`,
+          options: [{ id: "learn", label: `Ask them to teach you`, check: { skill: "kindness", base: 0.45 } }, { id: "flatter", label: "Flatter them into it", check: { skill: "charisma", base: 0.35 } }, { id: "bristle", label: '"I do fine."' }]
+        };
+      },
+      resolve(st, api2, b, m, opt, ok) {
+        const o = api2.beingById(st, m.mentor), bd = api2.bond(st, b.id, o.id);
+        if (opt === "bristle") {
+          bd.trust = Math.max(-1, bd.trust - 0.1);
+          return { text: `${b.name} tells ${o.name} they do fine.`, xp: { grit: 4 }, who: [o.id] };
+        }
+        if (ok) {
+          bd.trust = Math.min(1, bd.trust + 0.3);
+          bd.met = Math.max(1, bd.met);
+          return { text: `${o.name} spends an hour showing ${b.name} how it's really done.`, xp: { [m.skill]: 45 }, who: [o.id], weight: 2.5, valence: 0.8 };
+        }
+        return { text: `${o.name} shrugs and goes back to their coffee.`, xp: { [m.skill]: 6 }, who: [o.id] };
+      }
+    },
+    {
+      kind: "secret",
+      weight: 1.5,
+      when: (st, api2, b) => Object.keys(b.known ?? {}).some((id) => b.beliefs[`about:${id}`]?.claim === "crook"),
+      make(st, api2, b) {
+        const id = Number(Object.keys(b.known).find((x) => b.beliefs[`about:${x}`]?.claim === "crook"));
+        const o = api2.beingById(st, id);
+        if (!o || o.gone) return null;
+        return {
+          title: "What you know",
+          mark: o.id,
+          text: `You know what ${o.name} has been doing. So far, only you.`,
+          options: [{ id: "squeeze", label: "Make them pay for your silence", check: { skill: "cunning", base: 0.35 } }, { id: "expose", label: "Tell the whole ward", check: { skill: "charisma", base: 0.35, mod: "persuade" } }, { id: "keep", label: "Keep it to yourself" }]
+        };
+      },
+      resolve(st, api2, b, m, opt, ok) {
+        const o = api2.beingById(st, m.mark), bd = api2.bond(st, b.id, o.id);
+        if (opt === "keep") {
+          delete b.beliefs[`about:${o.id}`];
+          return { text: `${b.name} decides it's not their business.`, xp: { kindness: 6 }, who: [o.id] };
+        }
+        if (opt === "squeeze") {
+          if (ok) {
+            const take = Math.min(o.cash, 20);
+            o.cash -= take;
+            bd.grudge = Math.min(2, bd.grudge + 0.6);
+            return { text: `${o.name} pays ${b.name} $${take} to keep quiet.`, cash: take, xp: { cunning: 30 }, who: [o.id], weight: 2.5 };
+          }
+          bd.grudge = Math.min(2, bd.grudge + 1);
+          api2.believe(st, o, `about:${b.id}`, "enemy", 0.9, o.id);
+          return { text: `${o.name} laughs at ${b.name}'s threat and makes one of their own.`, xp: { cunning: 8 }, who: [o.id], weight: 2.5, valence: -0.7 };
+        }
+        if (ok) {
+          for (const x of st.beings) if (!x.gone && x !== o && api2.chance(st, 0.35)) api2.believe(st, x, `about:${o.id}`, "crook", 0.6, b.id);
+          return { text: `By supper, half the ward knows what ${o.name} has been up to, and who said so.`, xp: { charisma: 25, kindness: 5 }, who: [o.id], weight: 3.5 };
+        }
+        return { text: `Nobody believes ${b.name} about ${o.name}.`, xp: { charisma: 6 }, who: [o.id], valence: -0.5 };
+      }
+    }
+  );
+  var GATED = {
+    crate_job: [{ id: "g_smuggler", label: "Run it the smuggler's way", needs: ["smuggler", "kingpin"], resolve: (st, api2, b) => ({ text: `${b.name} moves the crate through three alleys nobody else knows. $30.`, cash: 30, xp: { cunning: 35 }, weight: 2 }) }],
+    wallet: [{ id: "g_detective", label: "Track down the owner for a reward", needs: ["detective", "spymaster"], resolve: (st, api2, b, m) => {
+      const o = api2.beingById(st, m.owner);
+      o.cash = Math.max(0, o.cash - 5);
+      const bd = api2.bond(st, b.id, o.id);
+      bd.met = Math.max(1, bd.met);
+      bd.trust = Math.min(1, bd.trust + 0.4);
+      return { text: `${b.name} finds ${o.name} in an hour and gets a $5 reward and a handshake.`, cash: 5, xp: { curiosity: 20, kindness: 15 }, who: [o.id], weight: 2 };
+    } }],
+    cards: [{ id: "g_tell", label: "Read the dealer's tell", needs: ["spymaster", "grifter", "oracle"], resolve: (st, api2, b) => ({ text: `${b.name} reads every bluff at the table and walks with $40.`, cash: 40, xp: { cunning: 25, curiosity: 15 }, weight: 2.5 }) }],
+    shove: [
+      { id: "g_stare", label: "Just look at them", needs: ["iron", "enforcer", "guardian"], resolve: (st, api2, b, m) => {
+        const o = api2.beingById(st, m.foe);
+        return { text: `${b.name} just looks at ${o.name}. ${o.name} finds somewhere else to be.`, xp: { grit: 30 }, who: [o.id], weight: 2.5 };
+      } },
+      { id: "g_charm", label: "Turn it into a joke", needs: ["silver_tongue", "legend"], resolve: (st, api2, b, m) => {
+        const o = api2.beingById(st, m.foe), bd = api2.bond(st, b.id, o.id);
+        bd.grudge = Math.max(0, bd.grudge - 0.8);
+        bd.trust = Math.min(1, bd.trust + 0.3);
+        return { text: `${b.name} has ${o.name} laughing inside a minute. Feud over.`, xp: { charisma: 30 }, who: [o.id], weight: 2.5 };
+      } }
+    ],
+    pulpit: [{ id: "g_preach", label: "Preach like you mean it", needs: ["prophet", "evangelist", "shepherd"], resolve: (st, api2, b) => {
+      for (const o of others(st, api2, b)) api2.believe(st, o, `about:${b.id}`, "good sort", 0.6, b.id);
+      return { text: `${b.name} preaches until the candles gutter. People are still talking about it on Tuesday.`, xp: { faith: 40, charisma: 10 }, weight: 3.5 };
+    } }],
+    reporter: [{ id: "g_write", label: "Write the story yourself", needs: ["newshound"], resolve: (st, api2, b) => {
+      for (const o of st.beings) if (!o.gone && o !== b && api2.chance(st, 0.6)) api2.believe(st, o, `about:${b.id}`, "good sort", 0.5, b.id);
+      return { text: `${b.name} writes their own profile and the Clarion runs it word for word.`, xp: { curiosity: 25, charisma: 20 }, weight: 3.5 };
+    } }],
+    spark: [{ id: "g_heart", label: "Say exactly the right thing", needs: ["heartbreaker", "legend"], resolve: (st, api2, b, m) => {
+      const o = api2.beingById(st, m.other), bd = api2.bond(st, b.id, o.id);
+      bd.romance = 1;
+      if (!bd.couple) {
+        bd.couple = true;
+        api2.logEvent(st, { type: "couple", who: [b.id, o.id], where: b.at, weight: 2.5, text: `${b.name} and ${o.name} are stepping out together. The whole ward has noticed.` });
+      }
+      return { text: `${b.name} says exactly the right thing. ${o.name} takes their arm.`, xp: { charisma: 35 }, who: [o.id], weight: 3, valence: 1 };
+    } }],
+    collector: [{ id: "g_forgive", label: "Offer to work it off", needs: ["hard_worker", "master", "foreman"], resolve: (st, api2, b, m) => {
+      const o = api2.beingById(st, m.creditor);
+      delete b.owes[o.id];
+      const bd = api2.bond(st, b.id, o.id);
+      bd.trust = Math.min(1, bd.trust + 0.2);
+      return { text: `${b.name} works two Saturdays for ${o.name}. Debt cleared.`, xp: { craft: 30 }, who: [o.id], weight: 2 };
+    } }]
+  };
+  for (const m of MOMENTS) {
+    const extra = GATED[m.kind];
+    if (!extra) continue;
+    const make = m.make, resolve = m.resolve;
+    m.make = (st, api2, b) => {
+      const made = make(st, api2, b);
+      if (made) made.options = [...extra.map(({ id, label, needs }) => ({ id, label, needs, perk: true })), ...made.options];
+      return made;
+    };
+    m.resolve = (st, api2, b, mo, opt, ok) => extra.find((g) => g.id === opt)?.resolve(st, api2, b, mo) ?? resolve(st, api2, b, mo, opt, ok);
+  }
+  var met = (st, api2, b) => api2.bondsOf(st, b.id).filter((x) => x.met > 0).length;
+  var friends = (st, api2, b) => api2.bondsOf(st, b.id).filter((x) => x.friends).length;
+  var t = (b, k) => b.tally?.[k] ?? 0;
+  var hasPerk = (b, ...ids) => b.perks.some((p) => ids.includes(p.id));
+  var AMBITIONS = [
+    { id: "mayor", name: "The Mayor's Road", blurb: "From nobody to City Hall.", steps: [
+      { text: "Get known: 12 people know your name", test: (st, api2, b) => met(st, api2, b) >= 12, reward: { xp: { charisma: 40 } } },
+      { text: "Have 3 real friends", test: (st, api2, b) => friends(st, api2, b) >= 3, reward: { xp: { kindness: 50 } } },
+      { text: "Reach Charisma 5", test: (st, api2, b) => api2.skillLevel(b, "charisma") >= 5, reward: { xp: { charisma: 60 }, cash: 20 } },
+      { text: "Be one of the most trusted people in town", test: (st, api2, b) => api2.standing(st, b) >= 3, reward: { xp: { charisma: 80 } } },
+      { text: "Win the mayor's race", test: (st, api2, b) => st.roles.mayor === b.id, reward: { xp: { charisma: 200, hustle: 80 }, cash: 100 } }
+    ] },
+    { id: "kingpin", name: "The Kingpin's Road", blurb: "Quiet money, then all of it.", steps: [
+      { text: "Reach Cunning 4", test: (st, api2, b) => api2.skillLevel(b, "cunning") >= 4, reward: { xp: { cunning: 40 } } },
+      { text: "Pull 3 clean grifts", test: (st, api2, b) => t(b, "swindle") >= 3, reward: { xp: { cunning: 50 }, cash: 15 } },
+      { text: "Hold $120", test: (st, api2, b) => b.cash >= 120, reward: { xp: { hustle: 60 } } },
+      { text: "Reach Cunning 7", test: (st, api2, b) => api2.skillLevel(b, "cunning") >= 7, reward: { xp: { cunning: 80 } } },
+      { text: "Become a Kingpin or a Phantom", test: (st, api2, b) => hasPerk(b, "kingpin", "phantom"), reward: { xp: { cunning: 200, grit: 80 }, cash: 150 } }
+    ] },
+    { id: "saint", name: "The Saint's Road", blurb: "Be the one the ward leans on.", steps: [
+      { text: "Lend money to 3 people", test: (st, api2, b) => t(b, "loan") >= 3, reward: { xp: { kindness: 40 } } },
+      { text: "Make peace twice", test: (st, api2, b) => t(b, "reconcile") >= 2, reward: { xp: { kindness: 50 } } },
+      { text: "Reach Kindness 6", test: (st, api2, b) => api2.skillLevel(b, "kindness") >= 6, reward: { xp: { faith: 60 } } },
+      { text: "Have 6 real friends", test: (st, api2, b) => friends(st, api2, b) >= 6, reward: { xp: { charisma: 80 } } },
+      { text: "Become a Saint of the Ward or a Guardian", test: (st, api2, b) => hasPerk(b, "saint", "guardian"), reward: { xp: { kindness: 200, faith: 80 } } }
+    ] },
+    { id: "prophet", name: "The Prophet's Road", blurb: "Believe something, and make the city believe it.", steps: [
+      { text: "Reach Faith 4", test: (st, api2, b) => api2.skillLevel(b, "faith") >= 4, reward: { xp: { faith: 40 } } },
+      { text: "Believe the sky is watching", test: (st, api2, b) => (b.beliefs.sky?.strength ?? 0) >= 0.3, reward: { xp: { curiosity: 50 } } },
+      { text: "Belong to a movement", test: (st, api2, b) => !!b.movement, reward: { xp: { faith: 60 } } },
+      { text: "Bring 3 people in", test: (st, api2, b) => t(b, "recruit") >= 3, reward: { xp: { charisma: 80 } } },
+      { text: "Lead the movement", test: (st, api2, b) => st.movements.some((m) => !m.dissolved && m.leader === b.id), reward: { xp: { faith: 200, charisma: 80 } } }
+    ] },
+    { id: "selfmade", name: "The Self-Made Road", blurb: "A job, a trade, a shop, a fortune.", steps: [
+      { text: "Have a job", test: (st, api2, b) => !!b.work, reward: { xp: { craft: 40 } } },
+      { text: "Hold $60", test: (st, api2, b) => b.cash >= 60, reward: { xp: { hustle: 50 } } },
+      { text: "Reach Craft 6 or Hustle 6", test: (st, api2, b) => api2.skillLevel(b, "craft") >= 6 || api2.skillLevel(b, "hustle") >= 6, reward: { xp: { craft: 60, hustle: 30 } } },
+      { text: "Run your shop", test: (st, api2, b) => b.work && api2.placeById(st, b.work)?.boss === b.id, reward: { xp: { hustle: 80 } } },
+      { text: "Hold $300", test: (st, api2, b) => b.cash >= 300, reward: { xp: { hustle: 200, craft: 80 } } }
+    ] }
+  ];
+  var AMBITION_TEXT = {
+    arcStep: (b, arc, step2, done) => done ? `${b.name.toUpperCase()} WALKS ${arc.name.toUpperCase()} TO THE END.` : `${b.name}, ${arc.name}: ${arc.steps[step2 - 1].text.toLowerCase()} (${step2}/5).`
+  };
 
   // lens/boomtown.js
   var FIRST = ["Agnes", "Albert", "Alma", "Amos", "Anna", "Arthur", "Bea", "Benny", "Bessie", "Calvin", "Carmela", "Clara", "Clyde", "Cora", "Dolores", "Dominic", "Edna", "Elijah", "Esther", "Ezra", "Fannie", "Floyd", "Frances", "Frank", "Gus", "Hattie", "Hazel", "Henry", "Hiram", "Ida", "Ira", "Irene", "Jack", "Josephine", "Leon", "Lillian", "Lou", "Mabel", "Mae", "Marvin", "Maude", "Milton", "Minnie", "Myrtle", "Nell", "Nora", "Opal", "Otis", "Pearl", "Ray", "Rosa", "Ruby", "Sadie", "Saul", "Silas", "Stella", "Teddy", "Thelma", "Vera", "Viola", "Walter", "Willa", "Wilbur", "Zelda"];
@@ -2587,20 +2934,20 @@ body{margin:0}
       return Math.round(w);
     },
     affinity(b, p, hour) {
-      const t = b.traits, evening = hour >= 18;
+      const t3 = b.traits, evening = hour >= 18;
       switch (p.key) {
         case "jazz":
-          return evening ? 1 + t.warmth + (1 - t.piety) : 0.15;
+          return evening ? 1 + t3.warmth + (1 - t3.piety) : 0.15;
         case "backroom":
-          return evening ? 0.6 + (1 - t.honesty) + (1 - t.piety) * 0.8 : 0.3;
+          return evening ? 0.6 + (1 - t3.honesty) + (1 - t3.piety) * 0.8 : 0.3;
         case "church":
-          return 0.3 + t.piety * 2.2 + (hour < 12 ? 0.5 : 0);
+          return 0.3 + t3.piety * 2.2 + (hour < 12 ? 0.5 : 0);
         case "park":
-          return hour >= 8 && hour < 19 ? 0.6 + t.curiosity : 0.1;
+          return hour >= 8 && hour < 19 ? 0.6 + t3.curiosity : 0.1;
         case "market":
-          return hour >= 7 && hour < 17 ? 0.6 + t.ambition * 0.4 : 0.05;
+          return hour >= 7 && hour < 17 ? 0.6 + t3.ambition * 0.4 : 0.05;
         default:
-          return p.id === b.home ? 1 + b.needs.rest * 2 + (1 - t.warmth) * 0.5 : 0.8;
+          return p.id === b.home ? 1 + b.needs.rest * 2 + (1 - t3.warmth) * 0.5 : 0.8;
       }
     },
     refugeFor: (st) => st.places.find((p) => p.key === "church").id,
@@ -2617,7 +2964,7 @@ body{margin:0}
     },
     // misreading: the hand's touch means different things to different people
     interpret(st, b, kind, api2) {
-      const t = b.traits, p = st.places.find((x) => x.id === b.at);
+      const t3 = b.traits, p = st.places.find((x) => x.id === b.at);
       const where = p ? `the ${p.name}` : "the street";
       const what = {
         moved: `Found myself at ${where} with no memory of walking there`,
@@ -2626,10 +2973,10 @@ body{margin:0}
         boom: "Good fortune fell on the whole shop at once"
       }[kind] ?? "Something strange";
       if (b.awareness >= 3) return { key: "sky", claim: SKY.above, strength: 0.5, valence: 0.2, memory: `${what}. It's happening again. Something moves us.` };
-      if (t.piety > 0.62) return { key: "sky", claim: SKY.providence, strength: 0.4, valence: 0.5, memory: `${what}. Providence, surely.` };
-      if (t.curiosity > 0.66) return { key: "sky", claim: SKY.watchers, strength: 0.35, valence: 0.1, memory: `${what}. Someone is behind this.` };
-      if (t.nerve < 0.33) return { key: "self", claim: "losing my grip", strength: 0.4, valence: -0.5, memory: `${what}. Am I losing my mind?` };
-      if (t.ambition > 0.62) return { key: "luck", claim: "my luck has turned", strength: 0.4, valence: 0.6, memory: `${what}. My luck is turning.` };
+      if (t3.piety > 0.62) return { key: "sky", claim: SKY.providence, strength: 0.4, valence: 0.5, memory: `${what}. Providence, surely.` };
+      if (t3.curiosity > 0.66) return { key: "sky", claim: SKY.watchers, strength: 0.35, valence: 0.1, memory: `${what}. Someone is behind this.` };
+      if (t3.nerve < 0.33) return { key: "self", claim: "losing my grip", strength: 0.4, valence: -0.5, memory: `${what}. Am I losing my mind?` };
+      if (t3.ambition > 0.62) return { key: "luck", claim: "my luck has turned", strength: 0.4, valence: 0.6, memory: `${what}. My luck is turning.` };
       return { key: "odd", claim: "strange times", strength: 0.2, valence: 0, memory: `${what}. Strange times.` };
     },
     tick(st, api2) {
@@ -2802,7 +3149,7 @@ body{margin:0}
       newBoss: (p, b, old) => `At the ${p.name}, ${b.name} is calling the shots now, not ${old.name}.`,
       race: (cands, st) => `The mayor's race is on for tomorrow: ${cands.map((c) => c.name).join(", ")}. Every bar stool in the city has an opinion.`,
       election: (w, prev, tally2, st) => {
-        const by = tally2.map((t) => `${st.beings.find((b) => b.id === t.id).name} ${t.votes}`).join(", ");
+        const by = tally2.map((t3) => `${st.beings.find((b) => b.id === t3.id).name} ${t3.votes}`).join(", ");
         return prev && prev.id === w.id ? `MAYOR ${w.name.toUpperCase()} HOLDS CITY HALL (${by})` : `${w.name.toUpperCase()} ELECTED MAYOR (${by})`;
       },
       fire: (p) => `FIRE AT THE ${p.name.toUpperCase()}! The night sky over the ward goes orange.`,
@@ -2853,9 +3200,10 @@ body{margin:0}
     rankOf,
     perkIndex: PERK_INDEX,
     handLevels: HAND_LEVELS,
-    moments: MOMENTS
+    moments: MOMENTS,
+    ambitions: AMBITIONS
   });
-  Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT);
+  Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT);
   Object.assign(boomtown.hand, SKILL_HAND);
 
   // web/app.js
@@ -2954,8 +3302,8 @@ body{margin:0}
       n.removed = true;
       const target = world.tick;
       let from = null;
-      for (const [t, cp] of checkpoints) if (t <= n.t && (!from || t > from.tick)) from = cp;
-      for (const t of [...checkpoints.keys()]) if (t > n.t) checkpoints.delete(t);
+      for (const [t3, cp] of checkpoints) if (t3 <= n.t && (!from || t3 > from.tick)) from = cp;
+      for (const t3 of [...checkpoints.keys()]) if (t3 > n.t) checkpoints.delete(t3);
       world = runTo(boomtown, seed, nudges, target, void 0, from);
       lastEventCount = world.events.length;
       nudge({ type: "ripple", undo: id });
@@ -3219,9 +3567,9 @@ body{margin:0}
       if (kind !== "being") ride = false;
       setTab("look");
       layout();
-    }, setTab = function(t) {
-      tab = t;
-      document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+    }, setTab = function(t3) {
+      tab = t3;
+      document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t3));
       render();
     }, linkNames = function(text, ids) {
       let out = esc(text);
@@ -3327,7 +3675,7 @@ body{margin:0}
       <div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? "f" : ""} ${b.awareness === i ? "now" : ""}">${r}</div>`).join("")}</div>
       <p class="muted" style="margin:6px 0 0">${b.notable} vivid memories \xB7 ${Math.round(b.oddities * 10) / 10} unexplained things</p>
       <h3>Who they are now ${b.formative ? `<span class="muted">(changed by ${b.formative} moments)</span>` : ""}</h3>
-      <div class="bars">${TRAITS.map((t) => `<span>${t[0].toUpperCase() + t.slice(1)}</span><div class="bar"><b style="width:${Math.round(b.traits[t] * 100)}%"></b></div>`).join("")}</div>
+      <div class="bars">${TRAITS.map((t3) => `<span>${t3[0].toUpperCase() + t3.slice(1)}</span><div class="bar"><b style="width:${Math.round(b.traits[t3] * 100)}%"></b></div>`).join("")}</div>
       <h3>What they need</h3>
       <div class="bars">${[["Food", b.needs.hunger], ["Sleep", b.needs.rest], ["Company", b.needs.social]].map(([k, v]) => `<span>${k}</span><div class="bar need"><b style="width:${Math.round(v * 100)}%"></b></div>`).join("")}</div>
       <h3>What they believe</h3>
@@ -3484,7 +3832,7 @@ body{margin:0}
     });
     let lastEventCount = 0;
     const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-    const stamp = (t) => `Day ${dayOf(t) + 1} \xB7 ${timeOf(t)}`;
+    const stamp = (t3) => `Day ${dayOf(t3) + 1} \xB7 ${timeOf(t3)}`;
     const cv = $("#map"), ctx = cv.getContext("2d");
     let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
     const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s;
@@ -3566,11 +3914,11 @@ body{margin:0}
         }
         return;
       }
-      const t = e.target.closest("[data-act],[data-id],[data-undo]");
-      if (!t) return;
-      if (t.dataset.undo) return removeNudge(Number(t.dataset.undo)), render();
-      if (t.dataset.id && !t.dataset.act) return select("being", Number(t.dataset.id));
-      const a = t.dataset.act;
+      const t3 = e.target.closest("[data-act],[data-id],[data-undo]");
+      if (!t3) return;
+      if (t3.dataset.undo) return removeNudge(Number(t3.dataset.undo)), render();
+      if (t3.dataset.id && !t3.dataset.act) return select("being", Number(t3.dataset.id));
+      const a = t3.dataset.act;
       if (a === "paperAll") paperMine = false;
       if (a === "paperMine") paperMine = true;
       if (a === "newcity") {
@@ -3661,8 +4009,8 @@ body{margin:0}
       }
     });
     $("#modal").addEventListener("click", (e) => {
-      const t = e.target.closest("[data-you]");
-      if (t && you.handleClick(t)) {
+      const t3 = e.target.closest("[data-you]");
+      if (t3 && you.handleClick(t3)) {
         render();
         dirty = true;
       }

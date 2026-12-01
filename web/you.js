@@ -85,6 +85,19 @@ export function makeYou(h) {
     }).join('')}</div>`;
   }
 
+  function road(b) {
+    const arcs = lens.ambitions ?? [];
+    if (!arcs.length) return '';
+    const done = h.world.meta.arcsDone ?? {};
+    if (!b.ambition) {
+      return `<h3>Choose a road</h3><p class="muted" style="margin:0 0 6px">Five steps each, big rewards at every step. You can switch roads; progress on each is kept.</p>
+        <div class="roads">${arcs.map((a) => `<button class="road" data-you="road" data-arc="${esc(a.id)}"><b>${esc(a.name)}${done[a.id] ? ' ✓' : ''}</b><span>${esc(a.blurb)}</span><i>${b.arcs?.[a.id] ?? 0}/5</i></button>`).join('')}</div>`;
+    }
+    const a = arcs.find((x) => x.id === b.ambition), step = b.arcs?.[a.id] ?? 0;
+    return `<h3>${esc(a.name)} <span class="muted">· ${step}/5</span> <button class="linkbtn" data-you="road" data-arc="">change</button></h3>
+      <ol class="ladder2">${a.steps.map((st, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}"><b>${esc(st.text)}</b><span>${Object.entries(st.reward?.xp ?? {}).map(([k, v]) => `${esc(SK[k].icon)}${v}`).join(' ')}${st.reward?.cash ? ` $${st.reward.cash}` : ''}</span></li>`).join('')}</ol>`;
+  }
+
   function quests(b) {
     const open = (b.quests ?? []).filter((q) => !q.done && !q.failed);
     const done = (b.quests ?? []).filter((q) => q.done).slice(-3).reverse();
@@ -117,6 +130,7 @@ export function makeYou(h) {
       <div class="needs">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? 'hot' : ''}" style="width:${Math.round(v * 100)}%"></i></span>`).join('')}</div>
       ${skillGrid(b, true)}
       ${openSkill ? tree(b, openSkill, true) : ''}
+      ${road(b)}
       <h3>Goals</h3>${quests(b)}
       <h3>${here ? `At the ${esc(here.name)}` : 'On the street'}</h3>
       ${solo.length ? `<div class="acts">${solo.map((d) => {
@@ -153,6 +167,7 @@ export function makeYou(h) {
     if (a === 'tree') { openSkill = openSkill === t.dataset.skill ? null : t.dataset.skill; return true; }
     if (a === 'choose') { const b0 = me(); const before = Object.fromEntries(Object.entries(b0.skills).map(([k, v]) => [k, v.xp])); h.nudge({ type: 'choose', option: t.dataset.opt }); showOutcome(me(), before); return true; }
     if (a === 'close') { closeModal(); return true; }
+    if (a === 'road') { if (t.dataset.arc) h.nudge({ type: 'ambition', arc: t.dataset.arc }); else { const b = me(); if (b) b.ambition = null; } return true; }
     if (a === 'perk') { h.nudge({ type: 'perk', skill: t.dataset.skill, level: Number(t.dataset.level), option: t.dataset.opt }); closeModal(); return true; }
     if (a === 'act') { h.nudge({ type: 'act', kind: t.dataset.kind, target: Number(t.dataset.target) }); reportAct(); return true; }
     if (a === 'solo') { h.nudge({ type: 'solo', act: t.dataset.act }); reportAct(); return true; }
@@ -228,7 +243,8 @@ export function makeYou(h) {
       <p class="mtext">${esc(m.text)}</p>
       <div class="mopts">${m.options.map((o) => {
         const p = o.check ? momentOdds(h.world, b, o.check) : null;
-        return `<button class="perk pick" data-you="choose" data-opt="${esc(o.id)}"><b>${esc(o.label)}</b><span>${o.check ? `${esc(SK[o.check.skill].icon)} ${esc(SK[o.check.skill].name)} check · ${Math.round(p * 100)}%` : 'No roll'}</span></button>`;
+        const pk = o.perk ? [].concat(o.needs).map((id) => lens.perkIndex[id]).find((x) => x && b.perks.some((q) => q.id === x.id)) : null;
+        return `<button class="perk pick ${pk ? 'gated' : ''}" data-you="choose" data-opt="${esc(o.id)}"><b>${esc(o.label)}</b><span>${pk ? `★ ${esc(pk.name)} · sure thing` : o.check ? `${esc(SK[o.check.skill].icon)} ${esc(SK[o.check.skill].name)} check · ${Math.round(p * 100)}%` : 'No roll'}</span></button>`;
       }).join('')}</div>`;
     el.hidden = false; modalOpen = 'moment';
     h.pause(true);
