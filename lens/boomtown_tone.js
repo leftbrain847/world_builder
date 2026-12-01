@@ -6,7 +6,7 @@ export const TONE = { crime: false };
 const CUT_DRAMAS = ['raid', 'shipment'];
 const CUT_QUESTS = ['grift', 'brawl'];
 const CUT_MOMENTS = ['crate_job', 'secret'];
-const CUT_OPTIONS = { stranger: ['fleece'], collector: ['glare'], shove: ['fight'] };
+const CUT_OPTIONS = { stranger: ['fleece'], collector: ['glare'], shove: ['fight'], wallet: ['keep'] };
 const WITS_PERKS = {
   pickpocket: { name: 'Card Sharp', desc: 'Tips and deals pay more; you take a cut', mods: { tipMult: 0.25, cut: 0.25 } },
   grifter: { name: 'Poker Face', desc: 'Nobody can read you, and they believe what you say', mods: { persuade: 0.2, stealth: 0.15 } },
@@ -22,6 +22,8 @@ export function applyTone(lens, tone = TONE) {
   lens.blockedActs = ['swindle', 'fight'];
   lens.dramas = lens.dramas.filter((d) => !CUT_DRAMAS.includes(d.id));
   lens.quests = lens.quests.filter((q) => !CUT_QUESTS.includes(q.kind));
+  // a rival can only be settled by making peace now
+  lens.quests = lens.quests.map((q) => q.kind !== 'rival' ? q : { ...q, make: (st, api, b) => { const m = q.make(st, api, b); if (m) m.text = m.text.replace(': make peace or win a fight', '').replace('Settle things with', 'Make peace with'); return m; } });
   lens.moments = lens.moments.filter((m) => !CUT_MOMENTS.includes(m.kind)).map((m) => {
     const cut = CUT_OPTIONS[m.kind];
     if (!cut) return m;
