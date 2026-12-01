@@ -11,9 +11,10 @@ export const POSE = {
   sit: { thigh: [1, -0.08], shin: [0.12, -1], hip: 0.1, under: 0.16, knee: 0.1, maxDrop: 0.85, minReach: 0.25, floor: 0.04 },
   kneel: { ahead: 0.22, thigh: 0.12, knee: 0.06, bow: 0.12 }, // kneeling: shift ahead of the seat (m), thigh lean forward, knee off the floor (m), spine bow (rad)
   lie: { top: 0.5, lift: 0.1, feet: 0.9 }, // on a bed: mattress top (m, when unknown), back above it, feet this far from the bed's middle
-  lean: { bow: 0.22, reach: 0.12, apart: 0.2 }, // on a counter: spine bow, forearms past its front edge (m), hands apart
-  desk: { bow: 0.14, reach: 0.18, apart: 0.17, far: 0.5 }, // hands on a desk or table; no surface nearer than `far`: hands in the lap
-  mouth: { fwd: 0.11, up: 0.02 }, // from the head bone
+  lean: { bow: 0.22, reach: 0.04, apart: 0.2 }, // on a counter: spine bow, hands past its front edge (m), hands apart
+  desk: { bow: 0.2, reach: 0.02, apart: 0.17, far: 0.5 }, // hands on a desk or table; no surface nearer than `far`: hands in the lap
+  mouth: { fwd: 0.1, up: 0.04, wrist: [0.1, 0.04, 0.03] }, // from the head bone; the wrist this far below, to the side and ahead of it, so the cup is at the lips
+  reach: 0.44, // m: the furthest a resting hand goes ahead of the shoulders (beyond it, short of the surface)
   hands: { lap: 0.62, chest: 0.28, carry: [0.34, 0.12, 0.21], waist: 0.98, give: 0.45, guard: 0.3, point: 0.5 },
   wipe: [0.12, 0.06], stir: 0.05, write: [0.035, 0.012], bench: 0.07, sweep: { reach: 0.75, swing: 0.32 },
   near: 1.2, // m: a rigged body jumping less than this (onto a seat, off it) slides over the blend time instead of popping
@@ -159,7 +160,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
     },
     // forearms on the counter ahead (it.front: { ahead, top })
     lean(n, it, w) { surfaceHands(n, it, w, P.lean, true); },
-    table(n, it, w) { surfaceHands(n, it, w, P.desk, false); },
+    table(n, it, w) { surfaceHands(n, it, w, P.desk, true); },
     lap(n, it, w) {
       const b = n.bones;
       weighted(n, ARMS, w, () => {
@@ -171,7 +172,8 @@ export function createBodies(parent, C = BODY, P = POSE) {
     },
     drink(n, it, w, t) {
       const b = n.bones, k = cycle(it.seed, t, C.rhythm.drink);
-      wp(b.head, v1); const mouth = v1.clone().addScaledVector(F, P.mouth.fwd * it.sc).addScaledVector(UP, P.mouth.up * it.sc);
+      wp(b.head, v1); const [wd, ws, wf] = P.mouth.wrist;
+      const mouth = v1.clone().addScaledVector(F, (P.mouth.fwd + wf) * it.sc).addScaledVector(UP, (P.mouth.up - wd) * it.sc).addScaledVector(R, ws * it.sc);
       wp(b.rh, v2); const rest = it.seated ? null : v2.clone();
       weighted(n, ['ra', 'rfa', 'rh'], w, () => {
         const from = rest ?? restPoint(n, it, 1);
@@ -210,7 +212,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
       const a = (t / C.rhythm.stir[0] + it.seed * 0.17) * Math.PI * 2, r = P.stir;
       weighted(n, ARMS, w, () => {
         ik(b.la, b.lfa, b.lh, s.clone().addScaledVector(R, -0.22 * it.sc).addScaledVector(UP, 0.06 * it.sc), dir.copy(R).multiplyScalar(-1).addScaledVector(DOWN, 0.7).normalize().clone());
-        ik(b.ra, b.rfa, b.rh, s.clone().addScaledVector(R, (0.1 + Math.cos(a) * r) * it.sc).addScaledVector(F, Math.sin(a) * r * it.sc).addScaledVector(UP, 0.2 * it.sc), dir.copy(R).addScaledVector(DOWN, 0.7).normalize().clone());
+        ik(b.ra, b.rfa, b.rh, s.clone().addScaledVector(R, (0.1 + Math.cos(a) * r) * it.sc).addScaledVector(F, Math.sin(a) * r * it.sc).addScaledVector(UP, 0.12 * it.sc), dir.copy(R).addScaledVector(DOWN, 0.7).normalize().clone());
       });
     },
     bench(n, it, w, t) {
@@ -284,16 +286,23 @@ export function createBodies(parent, C = BODY, P = POSE) {
     return new THREE.Vector3(ox + F.x * (f.ahead + S.reach), it.y + f.top + 0.03, oz + F.z * (f.ahead + S.reach));
   }
   function restPoint(n, it, side) { // where a resting hand goes: on the table ahead, else on the thigh
-    const s = surface(it, P.desk); if (s) return s.addScaledVector(R, side * P.desk.apart * it.sc);
+    const s = surface(it, P.desk); if (s) return within(n, it, s.addScaledVector(R, side * P.desk.apart * it.sc));
     const b = n.bones; wp(side > 0 ? b.ru : b.lu, v1); wp(side > 0 ? b.rl : b.ll, v2); return v1.clone().lerp(v2, P.hands.lap).addScaledVector(UP, 0.06 * it.sc);
+  }
+  /** Pull a hand target back toward the body when it's further ahead of the shoulders than P.reach. */
+  function within(n, it, p) {
+    const b = n.bones; wp(b.la, v1); wp(b.ra, v2); v1.add(v2).multiplyScalar(0.5);
+    const ahead = (p.x - v1.x) * F.x + (p.z - v1.z) * F.z, max = P.reach * it.sc;
+    if (ahead > max) p.addScaledVector(F, max - ahead);
+    return p;
   }
   function surfaceHands(n, it, w, S, bow) {
     const b = n.bones, s = surface(it, S);
-    if (!s) { if (!bow && it.sit != null) L.lap(n, it, w); return; }
+    if (!s) { if (S === P.desk && it.sit != null) L.lap(n, it, w); return; } // nothing to rest on: hands in the lap
     if (bow) weighted(n, SPINE, w, () => turn(b.chest, PITCH, -S.bow));
     weighted(n, ARMS, w, () => {
-      ik(b.la, b.lfa, b.lh, s.clone().addScaledVector(R, -S.apart * it.sc), dir.copy(R).multiplyScalar(-0.7).addScaledVector(DOWN, 0.6).addScaledVector(F, -0.3).normalize().clone());
-      ik(b.ra, b.rfa, b.rh, s.clone().addScaledVector(R, S.apart * it.sc), dir.copy(R).multiplyScalar(0.7).addScaledVector(DOWN, 0.6).addScaledVector(F, -0.3).normalize().clone());
+      ik(b.la, b.lfa, b.lh, within(n, it, s.clone().addScaledVector(R, -S.apart * it.sc)), dir.copy(R).multiplyScalar(-0.7).addScaledVector(DOWN, 0.6).addScaledVector(F, -0.3).normalize().clone());
+      ik(b.ra, b.rfa, b.rh, within(n, it, s.clone().addScaledVector(R, S.apart * it.sc)), dir.copy(R).multiplyScalar(0.7).addScaledVector(DOWN, 0.6).addScaledVector(F, -0.3).normalize().clone());
     });
   }
 
@@ -309,7 +318,8 @@ export function createBodies(parent, C = BODY, P = POSE) {
       turn(nb, UP, yaw * LK.neck);
       turn(b.head, UP, yaw * (1 - LK.neck));
       const ax = PITCH.clone().applyAxisAngle(UP, yaw);
-      turn(b.head, ax, pitch);
+      turn(b.neck1 ?? nb, ax, pitch * LK.neck); // the pitch shared down the neck, so the head doesn't hinge at the skull
+      turn(b.head, ax, pitch * (1 - LK.neck));
     });
   }
 
@@ -353,6 +363,10 @@ export function createBodies(parent, C = BODY, P = POSE) {
      */
     apply(n, it, body, dt, t) {
       if (!bonesOf(n)) return;
+      // the mixer only writes a bone when the clip moves it, so keep the clip's own pose: restore() puts it back next frame
+      const list = n.boneList ??= Object.values(n.bones).filter(Boolean);
+      n.clipPose ??= list.map(() => new THREE.Quaternion());
+      list.forEach((x, i) => n.clipPose[i].copy(x.quaternion));
       // a short hop (onto a seat, to a kneeler) slides over the blend time rather than jumping
       if (n.last && !it.moving) { off.set(n.last.x - it.x, 0, n.last.z - it.z); const d = off.length(); if (d > 1e-3 && d < P.near) n.slide = (n.slide ?? new THREE.Vector3()).copy(off); }
       if (n.slide) { n.root.position.add(n.slide); n.slide.multiplyScalar(Math.max(0, 1 - dt / C.blend)); if (n.slide.lengthSq() < 1e-6) n.slide = null; }
@@ -372,6 +386,8 @@ export function createBodies(parent, C = BODY, P = POSE) {
       const pw = body.prop && ease(n.lw.get(body.layers[body.layers.length - 1]) ?? 0) > 0.5 ? body.prop : null;
       placeProps(n, it, pw);
     },
+    /** Before the mixer runs: put back the clip's pose under last frame's layers (call every frame, before mixer.update). */
+    restore(n) { if (n?.clipPose) n.boneList.forEach((x, i) => x.quaternion.copy(n.clipPose[i])); },
     /** Hide a person's props (they're not drawn rigged this frame). */
     hide(n) { if (n?.props) for (const m of Object.values(n.props)) { m.visible = false; if (m.bristles) m.bristles.visible = false; } },
     weights: (n) => n.lw ?? new Map(),

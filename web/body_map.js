@@ -24,7 +24,7 @@ export const BODY = {
     fight: { clip: 'idle', layers: ['guard'], look: 'partner' },
     sit: { clip: 'idle', layers: ['sit', 'lap'], look: 'player' },
     sit_talk: { clip: 'idle', layers: ['sit', 'lap', 'hand_talk'], look: 'partner' },
-    eat: { clip: 'idle', layers: ['sit', 'table', 'drink'], look: 'down', prop: 'cup' },
+    eat: { clip: 'idle', layers: ['sit', 'table', 'drink'], look: 'player', prop: 'cup' },
     drink: { clip: 'idle', layers: ['sit', 'table', 'drink'], prop: 'cup' },
     drink_stand: { clip: 'idle', layers: ['lean', 'drink'], prop: 'cup' },
     lean: { clip: 'idle', layers: ['lean'], look: 'player' },
@@ -84,7 +84,7 @@ export const BODY = {
   talk: { dist: 1.2, ticks: 10, reach: 6, seatedReach: 3.5 }, // m apart; sim ticks a talk lasts; how far a standing one walks over, how far seated ones talk across
   perform: { seconds: 12 }, // a Watched event is acted out this long (street seconds)
   // the head: how far it turns (rad) and to what
-  look: { yaw: 1.15, pitch: 0.45, down: 0.42, player: 3.5, neck: 0.4, away: 1.0 },
+  look: { yaw: 1.15, pitch: 0.45, down: 0.3, player: 3.5, neck: 0.4, away: 1.0 },
   // rhythms (s): [period, share of it spent at the top]
   rhythm: { drink: [6.5, 0.32], write: [0.9, 0.5], wipe: [2.6, 0.5], stir: [1.8, 0.5], sweep: [1.6, 0.5], bench: [1.2, 0.5], point: [2.4, 0.4], hand_talk: [3.2, 0.45], browse: [5, 0.5] },
 };

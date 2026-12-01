@@ -581,7 +581,7 @@ export function createCrowd(parent, o) {
   const tmp = new THREE.Object3D();
   // what bodies do beyond the clips (sit, kneel, lie, hands at work, a head that turns): body_pose.js, from body_map.js
   const bodies = createBodies(parent);
-  let clock = 0; // s: the street's own clock (stops when the game is paused), for the bodies' rhythms
+  let clock = 0, lastT = null; // s: the street's own clock (stops when the game is paused), for the bodies' rhythms; the last frame's time (ms)
   return {
     /** The per-being record ({ model, near }), made (and its model loaded) on first sight. null until the manifest is in. */
     person(b) {
@@ -590,6 +590,8 @@ export function createCrowd(parent, o) {
       if (!pp) { pp = { model: lookFor(b, manifest.people), near: null }; per.set(b.id, pp); loadModel(pp.model); }
       return pp;
     },
+    /** Move the bodies' clock on by s seconds without the sim (screenshots of a rhythm: a cup raised, a broom swept). */
+    advanceClock(s) { clock += s; },
     /** Bake one queued pose (call once a frame, so loading never stalls the page). */
     work() { jobs.shift()?.(); },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
@@ -601,6 +603,7 @@ export function createCrowd(parent, o) {
      */
     draw(items, near, dt, t) {
       clock += dt;
+      const settle = Math.min(0.1, Math.max(dt, lastT == null ? 0 : (t - lastT) / 1000)); lastT = t; // poses settle even while the game is paused
       for (const mod of models.values()) for (const im of mod.inst) im.count = 0;
       for (const pp of per.values()) if (pp.near) { pp.near.root.visible = false; bodies.hide(pp.near); }
       let nn = 0;
@@ -619,8 +622,8 @@ export function createCrowd(parent, o) {
           n.walk.weight = n.w; n.run.weight = n.r; n.talk.weight = stand * n.tk; n.idle.weight = stand * (1 - n.tk);
           n.walk.timeScale = Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)); n.run.timeScale = Math.max(0.7, Math.min(1.6, it.speed / 3.4));
           n.talk.timeScale = body.gesture ?? 1;
-          n.mixer.update(dt);
-          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, dt, clock); // after the clip: the layers
+          bodies.restore(n); n.mixer.update(dt);
+          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, settle, clock); // after the clip: the layers
           continue;
         }
         const pose = moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;
