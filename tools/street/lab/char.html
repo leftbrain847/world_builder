@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><style>html,body{margin:0;background:#000}canvas{display:block}</style>
+<script type="importmap">{"imports":{"three":"/three/build/three.module.js","three/addons/":"/three/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
+const q = new URLSearchParams(location.search);
+const W = +q.get('w') || 900, H = +q.get('h') || 900;
+const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+r.setSize(W, H); r.toneMapping = THREE.ACESFilmicToneMapping; r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+document.body.appendChild(r.domElement);
+const scene = new THREE.Scene();
+const hdr = await new RGBELoader().loadAsync('/assets/raw/hdri/pretville_street_2k.hdr');
+hdr.mapping = THREE.EquirectangularReflectionMapping; scene.environment = hdr; scene.background = new THREE.Color(0x8899aa);
+const sun = new THREE.DirectionalLight(0xfff1dd, 3); sun.position.set(3, 6, 4); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5 }); scene.add(sun);
+const g = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0x777066, roughness: 0.9 }));
+g.rotation.x = -Math.PI / 2; g.receiveShadow = true; scene.add(g);
+const names = (q.get('m') || 'walter').split(',');
+const gls = await Promise.all(names.map((n) => new GLTFLoader().loadAsync('/build/' + n + '.glb')));
+const mixers = [];
+gls.forEach((g2, i) => { g2.scene.position.x = (i - (gls.length - 1) / 2) * 0.85; if (i) { scene.add(g2.scene); const mx = new THREE.AnimationMixer(g2.scene); mx.clipAction(g2.animations.find((a) => a.name === (q.get('clip') || 'walk'))).play(); mixers.push(mx);
+  g2.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (/hair|brows|lashes/.test(o.name)) { o.material.alphaTest = 0.5; o.material.side = THREE.DoubleSide; } } }); } });
+const gl = gls[0];
+const man = gl.scene; scene.add(man);
+man.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+  const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = 0.5; m.transparent = false; m.side = THREE.DoubleSide; } } });
+if (q.has('grey')) [man, ...gls.slice(1).map((g) => g.scene)].forEach((m) => m.traverse((o) => { if (o.isMesh && /body/.test(o.name)) o.material = new THREE.MeshStandardMaterial({ color: 0x9a9a98, roughness: 0.6 }); }));
+const mixer = new THREE.AnimationMixer(man);
+const clip = gl.animations.find((a) => a.name === (q.get('clip') || 'walk')) || gl.animations[0];
+const act = mixer.clipAction(clip); if (!q.has('rest')) act.play();
+const cam = new THREE.PerspectiveCamera(+q.get('fov') || 30, W / H, 0.05, 100);
+const view = q.get('view') || 'front';
+const P = { front: [0, 1.0, 4.2], side: [4.2, 1.0, 0], back: [0, 1.6, -3.5], face: [0, 1.62, 0.9], hat: [0.9, 1.95, 0.9], hand: [0.45, 1.1, 0.75], q34: [2.2, 1.3, 3.0] }[view];
+cam.position.set(...P); cam.lookAt(0, /face|hat/.test(view) ? 1.62 : view === 'hand' ? 1.0 : 0.95, 0);
+window.__info = { clips: gl.animations.map((a) => [a.name, a.duration, a.tracks.length]) };
+window.renderAt = (t) => { mixer.setTime(t); mixers.forEach((m) => m.setTime(t)); r.render(scene, cam); return true; };
+window.footY = (t) => { mixer.setTime(t); man.updateMatrixWorld(true); const out = {}; man.traverse((o) => { if (o.isBone && new RegExp(q.get("bones") || "ToeBase|Foot$|Hips").test(o.name)) { const v = new THREE.Vector3(); o.getWorldPosition(v); out[o.name] = v.toArray(); } }); return out; };
+window.__ready = true;
+</script>

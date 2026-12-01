@@ -204,3 +204,10 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
 }
 @media(max-width:520px){header h1{display:none}.speeds button{min-width:38px;height:34px}header{padding-top:calc(4px + env(safe-area-inset-top,0px));padding-bottom:4px}#game.inset header{padding-top:4px}}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
+
+/* drop-in street view: full screen over the game */
+.streetview{position:fixed;inset:0;z-index:50;background:#0e1f1c}
+.streetview .street3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.streetbar{position:absolute;z-index:2;left:0;right:0;top:0;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 10px max(12px,env(safe-area-inset-left,0px));background:linear-gradient(#0e1f1cd9,#0e1f1c00)}
+.streetbar b{flex:1;color:#f4efe3;font:700 18px Georgia,serif;text-shadow:0 1px 2px #000}
+.streetwait{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:#d9cfb8;font:15px system-ui}
