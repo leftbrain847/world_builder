@@ -634,11 +634,26 @@ export async function buildStreet(renderer, opts = {}) {
     csm.lights.forEach((l) => { l.color.set(0xfff0dc); l.shadow.normalBias = 0.03; l.shadow.radius = 2; });
     scene.traverse((o) => { if (o.isMesh) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((m) => { if (!m.userData.csm && !m.isMeshBasicMaterial) { const prev = m.onBeforeCompile, key = m.customProgramCacheKey; csm.setupMaterial(m); const mine = m.onBeforeCompile; m.onBeforeCompile = (sh, rr) => { mine(sh, rr); if (prev && prev !== THREE.Material.prototype.onBeforeCompile) prev(sh, rr); }; if (key) m.customProgramCacheKey = () => 'csm' + key.call(m); m.userData.csm = 1; } }); } });
   }
+  /**
+   * Daylight from the game's hour (fractional): the sun dims and warms toward evening, night darkens the frame and
+   * lights the shop rooms and lamps. Returns how dark it is (0 day .. 1 night) so the caller can grade the frame.
+   */
+  const baseSun = opts.sun ?? 3.2, baseRoom = M.room.emissiveIntensity, baseLamp = M.lampGlow.emissiveIntensity;
+  function setDaylight(hour) {
+    const day = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI)), night = 1 - Math.min(1, day * DAYLIGHT.ramp);
+    const k = night > 0.9 ? DAYLIGHT.moon : 0.35 + 0.65 * Math.min(1, day * 2);
+    const col = day < 0.15 ? DAYLIGHT.dusk[0] : day < 0.35 ? DAYLIGHT.dusk[1] : 0xfff0dc;
+    if (csm) csm.lights.forEach((l) => { l.intensity = baseSun * k; l.color.set(col); }); else { sun.intensity = baseSun * k; sun.color.set(col); }
+    scene.backgroundIntensity = 1 - DAYLIGHT.skyDim * night;
+    M.room.emissiveIntensity = baseRoom + (DAYLIGHT.windows - baseRoom) * night;
+    M.lampGlow.emissiveIntensity = baseLamp + DAYLIGHT.lamps * night;
+    return night;
+  }
   function aimShadow(target) {
     if (csm) { csm.update(); return; }
     sun.target.position.copy(target); sun.position.copy(target).addScaledVector(sunDir, 60); sun.target.updateMatrixWorld();
   }
-  return { scene, sun, sunDir, people, trucks, doors, animate, aimShadow, spawn, useCamera, M, L };
+  return { scene, sun, sunDir, people, trucks, doors, animate, aimShadow, setDaylight, spawn, useCamera, M, L };
 }
 
 // cinematic grade + vignette, after tone mapping
@@ -669,6 +684,9 @@ export function makeComposer(renderer, scene, camera, w, h, o = {}) {
 
 // ---------------------------------------------------------------- the live street (in the game view)
 // Camera modes: 'behind' is the raised chase camera, 'pov' is through their eyes. The city view from above is city3d.js.
+/** Day and night on the street (matches the city view's CITY_ART.night). */
+export const DAYLIGHT = { ramp: 7, dim: 0.55, moon: 0.08, skyDim: 0.85, windows: 1.3, lamps: 6, dusk: [0x9fb4e8, 0xffc08a] };
+
 export const STREET = {
   speed: 1.15, smallWidth: 700, crowd: { small: 24, big: 52 }, // phones draw fewer passers-by (memory)
   wallGap: 0.35, // the camera stays this far (m) in front of the shopfronts
@@ -676,6 +694,7 @@ export const STREET = {
   wrap: 0.8, // cruising walkers loop at this fraction of the street's half-length
   ring: { r: 0.42, color: 0xd9b45b },
   pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
+  whereEvery: 1500, // ms between checks of where each townsperson is in the game (going indoors, coming out)
   fov: 52,
 };
 
@@ -685,7 +704,7 @@ export const STREET = {
  * Callbacks: onPick(id) a townsperson was tapped; onDoor(door) a door was tapped ({place, x, z}); onMoved(state) the
  * controlled walker's gait/destination changed. Returns the controller (setMode, follow, select, setGait, walkTo, ...).
  */
-export async function mountStreet(host, { base, being, cast = [], places = [], mode = 'behind', onReady, onPick, onDoor, onMoved, onLost, timeScale = () => 1 } = {}) {
+export async function mountStreet(host, { base, being, cast = [], places = [], mode = 'behind', onReady, onPick, onDoor, onMoved, onLost, timeScale = () => 1, hour = null, whereabouts = null } = {}) {
   const manifest = await fetch(`${base}manifest.json`).then((r) => r.json());
   const small = host.clientWidth < STREET.smallWidth;
   const W = () => host.clientWidth, H = () => host.clientHeight;
@@ -704,6 +723,7 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
   if (hero.id != null) dress(hero.root, heroModel, hero.id);
   st.useCamera(cam);
   const comp = makeComposer(renderer, st.scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
+  const grade = comp.passes.find((q) => q.uniforms?.vig); // the colour grade pass (night cools it)
   // ---- movement: every person is an engine agent; walkers cruise and loop, talkers stand, nobody walks through anybody
   const S = CFG.street, L = st.L, edge = S.half + S.walk - STREET.walkEdge;
   const bounds = { minX: -edge, maxX: edge, minZ: -L, maxZ: L };
@@ -759,16 +779,37 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
   // keep the camera out of the shopfronts: clamp it to the open street between the building lines
   const wallX = S.half + S.walk - STREET.wallGap;
   const clamp = (q) => ({ ...q, x: Math.max(-wallX, Math.min(wallX, q.x)), y: Math.max(0.4, q.y) });
-  let alive = true, paused = false, last = performance.now(), raf = 0, lastFree = 0;
+  let alive = true, paused = false, last = performance.now(), raf = 0, lastFree = 0, lastWhere = 0;
+  // ---- going indoors: townsfolk whose place has a door on this street walk to it and go in; they come out when they leave
+  const doorOf = (placeId) => st.doors.find((d) => d.place?.id === placeId) || null;
+  function goIndoors() {
+    for (const p of st.people) {
+      if (p.id == null || p === target || p.talker) continue;
+      const w = whereabouts(p.id); if (!w) continue;
+      if (p.inside != null) {
+        if (w.moving || w.at !== p.inside) { // out they come, onto the pavement in front of the door
+          const d = doorOf(p.inside); p.inside = null; show(p, true);
+          if (d) { p.agent.x = d.x - d.side * 0.8; p.agent.z = d.z; p.agent.heading = p.id % 2 ? 0 : Math.PI; }
+          p.agent.dest = null; p.agent.cruise = true; p.agent.gait = 'walk';
+        }
+        continue;
+      }
+      const d = !w.moving ? doorOf(w.at) : null;
+      if (d && !p.entering) { p.entering = w.at; goTo(p.agent, d.x, d.z, 'walk'); }
+      else if (!d && p.entering) { p.entering = null; p.agent.dest = null; p.agent.cruise = true; }
+    }
+  }
   function frame(now) {
     if (!alive) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!paused) {
       const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it, 0.5 is slow motion
       if (sdt > 0) {
-        const all = st.people.map((p) => p.agent); all.push(explorer);
+        if (whereabouts && now - lastWhere > STREET.whereEvery) { lastWhere = now; goIndoors(); }
+        const all = st.people.filter((p) => !p.inside).map((p) => p.agent); all.push(explorer);
         const arrived = step(all, sdt, bounds);
         if (arrived.includes(controlled())) { pin.visible = false; onMoved?.(state()); }
+        for (const p of st.people) if (p.entering && arrived.includes(p.agent)) { p.inside = p.entering; p.entering = null; show(p, false); }
         for (const p of st.people) {
           const a = p.agent;
           if (a.cruise && Math.abs(a.z) > L * STREET.wrap) a.z = -Math.sign(a.z) * L * STREET.wrap; // loop the passers-by round
@@ -777,14 +818,15 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
         }
         st.animate(sdt);
       }
-      const ta = controlled(), tp = rig.mode === 'explore' ? { x: explorer.x, y: S.curb, z: explorer.z, heading: explorer.heading } : { x: target.root.position.x, y: target.root.position.y, z: target.root.position.z, heading: target.root.rotation.y };
+      const tp = rig.mode === 'explore' ? { x: explorer.x, y: S.curb, z: explorer.z, heading: explorer.heading } : { x: target.root.position.x, y: target.root.position.y, z: target.root.position.z, heading: target.root.rotation.y };
       const f = rig.update(tp, dt, clamp);
       cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
       const fov = rig.fov(STREET.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
       if (picked) { ring.visible = true; picked.root.add(ring); ring.position.set(0, 0.02, 0); } else ring.visible = false;
+      if (hour) { const night = st.setDaylight(hour()); renderer.toneMappingExposure = CFG.exposure * (1 - DAYLIGHT.dim * night);
+        if (grade) { grade.uniforms.warm.value = 0.03 - 0.07 * night; grade.uniforms.sat.value = 1.08 - 0.3 * night; } }
       st.aimShadow(new THREE.Vector3(tp.x, tp.y, tp.z)); comp.render();
       if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, st.scene); }
-      void ta;
     }
     raf = requestAnimationFrame(frame);
   }

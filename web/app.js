@@ -12,6 +12,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ config (reconfigure here)
   const CFG = {
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
+    streetSkipPlaces: ['park', 'docks', 'river', 'railyard', 'market'], // open-air places: no shop door on the street
+    watchToastMs: 7000, // event pop-ups with a Watch button stay up longer
     streetMaxSpeed: 4, // the street plays the game's speed up to this (16x would turn walkers into a blur); pause freezes it
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
@@ -113,7 +115,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (eraEv && world.eras?.length) { const c = world.eras[world.eras.length - 1]; if (catching) pendingEra = c; else openEpilogue(c); }
     const big = fresh.filter((e) => e.weight >= CFG.slowDownWeight);
     if (big.length) {
-      toast(big[big.length - 1].text);
+      { const ev = big[big.length - 1]; toast(ev.text, false, (ev.who ?? []).find((id) => B(id) && !B(id).gone && B(id).age >= world.tuning.life.adultAge)); }
       if (speed > 1) setSpeed(1);
     } else {
       const me = world.possessed != null ? B(world.possessed) : null;
@@ -220,7 +222,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
   function setView(v, who) {
     if (!STREET_OK && v !== 'city') return;
-    viewMode = v;
+    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city';
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
     if (city2d) {
@@ -243,6 +245,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
       import('./street3d.js').then(({ mountStreet }) => mountStreet(el, {
         base: `${import.meta.env.BASE_URL}street/`, being: b, cast: streetCast(), mode, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
+        places: world.places.filter((p) => !STREET_SKIP.has(p.key)).map((p) => ({ id: p.id, name: SHORT[p.key] ?? p.name })),
+        hour: () => hourOf(world.tick) + (world.tick % 6) / 6,
+        whereabouts: (id) => { const x = B(id); return x && !x.gone ? { at: x.at, goal: x.goal, moving: x.at !== x.goal } : null; },
+        onDoor: (d) => openDoor(d),
+        onMoved: (s) => showGait(s),
         onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; },
         onLost: () => { if (tok !== streetSeq) return; streetSeq++; street?.dispose(); street = null; setView('city'); toast('The street view ran out of memory on this device.'); },
         onPick: (id) => {
@@ -256,6 +263,29 @@ import { boomtown as lens } from '../lens/boomtown.js';
         .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; $('#streetwait').hidden = true; setView('city'); toast(`The street didn't load: ${String(err?.message || err).slice(0, 80)}`); }); // the reason shows, for UAT reports
     }
   }
+  // places that aren't shopfronts on a street (the park, the docks, the river) don't get a door
+  const STREET_SKIP = new Set(CFG.streetSkipPlaces);
+  /** A door on the street was tapped: what you can do there (through the engine's verbs). */
+  function openDoor(d) {
+    const p = P(d.place.id); if (!p) return;
+    const me = world.possessed != null ? B(world.possessed) : null, following = street?.following;
+    const acts = [];
+    if (me && following === me.id) acts.push({ label: `Go in`, run: () => { nudge({ type: 'walk', place: p.id }); street?.walkTo(d.x, d.z, 'walk'); closeMenu(); toast(`${me.name.split(' ')[0]} heads into the ${SHORT[p.key] ?? p.name}`, true); } });
+    acts.push({ label: 'Look inside', run: () => { closeMenu(); select('place', p.id); if (sheet === 0) setSheet(1); } });
+    openMenu(SHORT[p.key] ?? p.name, acts);
+  }
+  function openMenu(title, acts) {
+    const m = $('#streetmenu'); m.replaceChildren();
+    const h = document.createElement('b'); h.textContent = title; m.append(h);
+    for (const a of acts) { const bt = document.createElement('button'); bt.className = 'pill'; bt.textContent = a.label; bt.addEventListener('click', a.run); m.append(bt); }
+    const x = document.createElement('button'); x.className = 'x'; x.setAttribute('aria-label', 'Close'); x.textContent = '×'; x.addEventListener('click', closeMenu); m.append(x);
+    m.hidden = false;
+  }
+  function closeMenu() { $('#streetmenu').hidden = true; }
+  /** Walk / Run / Stop for whoever you're moving on the street. */
+  function showGait(s) { document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
+  document.querySelectorAll('#gait button').forEach((b) => b.addEventListener('click', () => { street?.setGait(b.dataset.g); showGait(street?.state); }));
+
   /** "Walk with them": go down to the street behind this person (or through their eyes, if that's the view) */
   function walkWith(b) { if (!b) return; if (sheet && matchMedia(CFG.phoneQuery).matches) setSheet(0); setView(viewMode === 'pov' ? 'pov' : 'behind', b); } // phones: tuck the panel so the street is full screen
   document.querySelectorAll('#views button').forEach((bt) => bt.addEventListener('click', () => setView(bt.dataset.v)));
@@ -827,11 +857,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
   });
 
   let toastTimer;
-  function toast(text, hand) {
+  /** A short message. watch: a being id, to offer a Watch button that drops you onto the street behind them. */
+  function toast(text, hand, watch) {
     const el = $('#toast');
     el.textContent = text; el.classList.toggle('hand', !!hand);
+    if (watch != null && STREET_OK) { const bt = document.createElement('button'); bt.className = 'towatch'; bt.textContent = 'Watch'; bt.addEventListener('click', () => { el.classList.remove('on'); walkWith(B(watch)); }); el.append(' ', bt); }
     el.classList.add('on');
-    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), watch != null ? CFG.watchToastMs : 4200);
   }
 
   // ------------------------------------------------------------ loop

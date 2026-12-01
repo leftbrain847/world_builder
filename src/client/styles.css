@@ -412,3 +412,16 @@ ul.plain li .muted{font-size:12px}
 
 @media(max-width:420px){.opts{grid-template-columns:1fr}.sk{padding:6px 8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* street controls: Walk / Run / Stop above the dock, a choice card for doors, Watch on event pop-ups */
+#gait{position:absolute;z-index:3;left:calc((100% - var(--panel)) / 2);transform:translateX(-50%);bottom:calc(var(--sheeth) + var(--dock, 16px) + 14px);transition:bottom .3s var(--ease)}
+#gait>button{min-width:64px}
+#streetmenu{position:absolute;z-index:6;left:calc((100% - var(--panel)) / 2);transform:translateX(-50%);bottom:calc(var(--sheeth) + var(--dock, 16px) + 70px);display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:var(--r2);max-width:min(calc(100% - 32px),420px)}
+#streetmenu>b{flex:1 1 100%;font-size:15px;color:var(--ink)}
+#streetmenu .pill{height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--accent);color:var(--accent-ink);font:600 14px system-ui,-apple-system,sans-serif;cursor:pointer}
+#streetmenu .pill+.pill{background:transparent;color:var(--ink)}
+#streetmenu .x{position:absolute;top:4px;right:6px;width:32px;height:32px;border:0;background:none;color:var(--soft);font-size:20px;cursor:pointer}
+#toast.on{pointer-events:auto}
+#toast .towatch{margin-left:4px;height:30px;padding:0 12px;border-radius:999px;border:0;background:var(--accent);color:var(--accent-ink);font:600 13px system-ui,-apple-system,sans-serif;cursor:pointer}
+@media(max-width:430px){#views .seg>button:not(.on)>span{display:none}#views .seg>button{min-width:42px;padding:0 8px}}
+#gait{bottom:calc(var(--sheeth) + var(--dock, 16px) + 64px)}
+#streetmenu{bottom:calc(var(--sheeth) + var(--dock, 16px) + 120px)}
