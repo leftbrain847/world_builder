@@ -181,6 +181,22 @@ if spec.get('full_body'):
         for i, d, nd in zip(ids, (depth[i] for i in ids), need):
             m[i] = max(m[i], min(cap[i], max(amt[i], nd)) * min(1.0, (d + 1) / ramp))
     HIDDEN = {i for i, d in rings_in(UNDER, adj).items() if d >= 2}
+    # covered skin moves with its garment: skin close under a garment (within `follow_reach` m) takes that garment's
+    # bone weights at the nearest cloth points, eased in over `follow_ramp` rings from the cover's edge. MakeHuman
+    # weights each garment from a few reference vertices, so cloth and skin drift apart by a centimetre or more at the
+    # elbows and hips, and a sunk vertex still came out through the cloth mid-stride. Nothing under cloth is seen, so
+    # the skin may bend like the cloth.
+    FR, FRAMP = spec.get('follow_reach', 0.02), max(1, spec.get('follow_ramp', 2))
+    best = np.full(len(BODY_V), np.inf); FOLLOW_W = {}
+    for nm, (cov, off, p) in COV.items():
+        depth = rings_in(cov, adj); gw = p.skin(weights); tree_g = cKDTree(p.v)
+        ids = np.array([i for i in depth if not np.isnan(off[i]) and abs(off[i]) < FR and abs(off[i]) < best[i]])
+        if not len(ids): continue
+        dd, nn = tree_g.query(BODY_V[ids], k=3); wk = 1 / np.maximum(dd, 1e-5); wk /= wk.sum(1, keepdims=True)
+        a = np.array([min(1.0, depth[i] / FRAMP) for i in ids])
+        for k, i in enumerate(ids):
+            best[i] = abs(off[i]); FOLLOW_W[i] = (a[k], {b: float((w[nn[k]] * wk[k]).sum()) for b, w in gw.items()})
+    print('skin following its garment', len(FOLLOW_W), 'verts')
     # closed footwear: nothing inside a shoe can be seen, and kept foot skin bends out through the sole when the toes
     # flex in the mocap. Delete what lies `closed_keep` rings or more inside these garments (the ankle stays).
     for p, ps in zip(proxies, spec['proxies']):
@@ -265,6 +281,10 @@ def make_mesh(name, V, faces, fuv, uvs, mat, vgroups, alpha=False):
 bw = {}
 for b, vw in weights.items():
     a = np.zeros(len(H.v)); a[vw[:, 0].astype(int)] = vw[:, 1]; bw[b] = a
+for i, (a, gw) in (FOLLOW_W.items() if spec.get('full_body') else ()):
+    for b in set(bw) | set(gw):
+        if b not in bw: bw[b] = np.zeros(len(H.v))
+        bw[b][i] = (1 - a) * bw[b][i] + a * gw.get(b, 0.0)
 faces = [H.base.f[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
 fuv = [H.base.ft[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
 skin = mhmat(os.path.join(spec['assets'], spec['skin'])); skin['_rough'] = 0.5; skin['_spec'] = 0.5
@@ -304,6 +324,7 @@ for p, ps in zip(proxies, spec['proxies']):
     m = mhmat(os.path.join(p.dir, mf)) if mf else {'diffuseColor': '0.4 0.35 0.3'}
     m['_rough'] = max(0.85, ps.get('rough', 0.8)) if ps.get('name') in ('suit', 'shirt') else ps.get('rough', 0.8); m['_spec'] = ps.get('spec', 0.15 if ps.get('name') in ('suit', 'shirt') else 0.3)
     objs.append(make_mesh(ps.get('name', p.name), p.v, p.obj.f, p.obj.ft, p.obj.vt, m, p.skin(weights), ps.get('alpha', False)))
+    if 'layer' in ps: objs[-1]['layer'] = ps['layer']  # glTF node extras: which garment is worn over which at the waist
 
 # armature
 arm = bpy.data.armatures.new('rig'); rig = bpy.data.objects.new('rig', arm)

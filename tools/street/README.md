@@ -14,7 +14,7 @@ run it by hand when the cast, clips or materials change, then commit the packed 
    `gltf-transform optimize in.glb people/<name>/<name>.gltf --compress quantize --texture-compress webp --texture-size 512`
    and pack the outfit shrink masks to 8 bits with
    `gltf-transform quantize people/<name>/<name>.gltf people/<name>/<name>.gltf --pattern "_SHRINK*" --quantize-generic 8`,
-   then copy `<name>.json` and run `phone_assets.py public/street`.
+   then copy `<name>.json`, run `node tools/street/speck_push.mjs` (see "Specks" below) and `phone_assets.py public/street`.
    Never meshopt or draco (their decoders need WebAssembly) and never images inside a .glb (three loads those as
    blob: URLs): the host CSP allows neither, and the street would fail only on the real host.
 
@@ -38,13 +38,27 @@ Every person ships the whole MakeHuman body, under the clothes too (a loose coll
 hole). The one exception is closed footwear (`closed` in `cast.py`): skin three or more rings inside a shoe
 is deleted, because nothing inside a shoe can be seen and a kept foot bends out through the sole in the mocap. The body keeps its true shape; what a garment needs from the skin it covers travels with the outfit:
 
-- **Mask.** For each garment with a `delete_verts` list in its `.mhclo`, `build_human.py` writes a per-body-vertex sink
-  depth in metres: `under_shrink` everywhere it covers, plus `under_shrink_bone` × the vertex's weight to the arm,
+- **Mask.** What a garment covers is its `.mhclo` `delete_verts` list (where it has one) plus, for cloth (`cover_names`:
+  suit, shirt, shoes), every body vertex the garment's surface lies over: a ray from 2 cm inside the skin along its
+  normal meets the garment within 3 cm, on a face that looks the same way (`COVER` in `build_human.py`; many community
+  garments ship no delete list, and the lists that exist stop short of the cloth's edge, which left single skin
+  vertices poking through). For each garment `build_human.py` writes a per-body-vertex sink depth in metres:
+  `under_shrink` everywhere it covers, plus `under_shrink_bone` × the vertex's weight to the arm,
   forearm, shoulder, leg and foot bones (where tight sleeves and stiff shoes meet bending joints), at least enough to sit `under_margin` m behind the garment
   where it fits tighter than the skin (a sleeve inside the arm, a shoe's toe), never more than `under_thick` of the body's
   own thickness there (so toes can't sink out through the sole), ramped in over `under_ramp` vertex rings
   from the garment's edge so no step shows at a collar or cuff. Knobs live in `cast.py` (`UNDER_SHRINK`,
   `UNDER_SHRINK_BONE`, `UNDER_KEEP`, `SHRINK_SCALE`).
+- **Skin follows its garment.** Skin within `follow_reach` (2 cm) under a garment takes that garment's bone weights at
+  the nearest cloth points, eased in over `follow_ramp` rings from the cover's edge. MakeHuman weights a garment from a
+  few reference vertices, so cloth and skin drifted apart at elbows and hips; nothing under cloth is seen.
+- **Specks.** `speck_push.mjs` (after packing) plays every clip frame by frame and, for any covered skin vertex still
+  standing out of its garment, raises that garment's 8-bit channel by how far it came out plus 3 mm, half that on its
+  neighbours, until a pass finds nothing. The measure is in `people_gltf.mjs` (`claims`, `pokes`).
+- **Layers at the waist.** Two-piece outfits give each garment a `layer` in `cast.py` (higher = outer: a sweater over
+  trousers, trousers over a tucked shirt). `build_human.py` sinks the inner garment's band under the outer one to sit
+  6 mm behind it (eased out over two rings below the hem), pushes what the rays miss (belt loops, the waistband's rim)
+  straight in under the outer surface, and writes `layer` into the garment node's glTF extras.
 - **Format.** One body vertex attribute `_SHRINK` (VEC4, unsigned byte, normalized), one channel per garment, value =
   metres / `shrink_scale`. The body node's glTF extras name the channels, in order, by garment mesh name
   (`shrink_channels`, e.g. `"shoes,suit"`) and give `shrink_scale` (metres at 1.0; 0.04 today). `<name>.json` repeats
@@ -60,5 +74,7 @@ is deleted, because nothing inside a shoe can be seen and a kept foot bends out 
 - **Clothing inside.** Garments are double-sided; their back faces are shaded darker (`CLOTH_INSIDE` in
   `web/street3d.js`), so a gap reads as the inside of the cloth.
 - **Check.** `tests/people_bodies.test.mjs` (in `npm test`) reads every packed person, full and phone set: the body is
-  whole (vertex count, every height band, head, neck, chest, hips, hands, feet), and with the shipped outfit's mask
-  applied, skin a garment claims stays under that garment through sampled walk, run and idle frames.
+  whole (vertex count, every height band, head, neck, chest, hips, hands, feet); with the shipped outfit's mask
+  applied, not one covered skin vertex stands more than 2 mm out of its garment in 8 walk, 8 run and 4 idle frames
+  (skin within 2 cm of a collar, cuff or hem is meant to show and is not checked); and where `layer` extras pair two
+  garments, the inner one never comes out through the outer one at the waist.
