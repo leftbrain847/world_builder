@@ -11,6 +11,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     slowDownWeight: 4, // big events drop fast-forward back to 1x
     paperMinWeight: 1.5,
     storageKey: 'world_builder.v1',
+    saveVersion: 3, // bump whenever the world's shape changes; older saved worlds are replayed instead of loaded
     fortune: 40,
     misfortune: -25,
   };
@@ -48,7 +49,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
       // fast path: a saved copy of the whole world at the same tick; otherwise replay history from the seed
       let snap = null;
       try { snap = JSON.parse(localStorage.getItem(CFG.storageKey + '.world') || 'null'); } catch { snap = null; }
-      world = snap && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length ? snap : runTo(lens, seed, nudges, saved.tick ?? lens.startHour * 6);
+      const ok = snap && snap.saveVersion === CFG.saveVersion && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length && Array.isArray(snap.beings) && snap.beings.every((b) => b.skills);
+      world = ok ? snap : runTo(lens, seed, nudges, saved.tick ?? lens.startHour * 6);
       return true;
     }
     fresh(String(Date.now() % 1e9));
@@ -62,7 +64,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function save() {
     const data = { seed, nudges, tick: world.tick, follows: [...follows] };
     try { localStorage.setItem(CFG.storageKey, JSON.stringify(data)); } catch {}
-    try { localStorage.setItem(CFG.storageKey + '.world', JSON.stringify(world)); } catch { try { localStorage.removeItem(CFG.storageKey + '.world'); } catch {} }
+    try { localStorage.setItem(CFG.storageKey + '.world', JSON.stringify({ ...world, saveVersion: CFG.saveVersion })); } catch { try { localStorage.removeItem(CFG.storageKey + '.world'); } catch {} }
     return data;
   }
   window.claude?.hot?.snapshot?.(() => save());
@@ -584,7 +586,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   $('#modal').addEventListener('click', (e) => { const t = e.target.closest('[data-you]'); if (t && you.handleClick(t)) { render(); dirty = true; } });
 
   // ------------------------------------------------------------ boot
-  const returning = load();
+  let returning = false;
+  try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
   lastEventCount = world.events.length;
   checkpoints.set(world.tick, structuredClone(world));
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
@@ -595,8 +598,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   $('#become').addEventListener('click', () => {
     $('#intro').hidden = true;
     const cand = world.beings.filter((x) => !x.gone && x.at != null && x.at !== x.home && x.jailedUntil <= world.tick).sort((x, y) => totalLevel(x) - totalLevel(y) || x.id - y.id);
-    const pick = cand[Math.floor(cand.length * 0.3)] ?? cand[0];
-    you.possess(pick.id);
+    const pick = cand[Math.floor(cand.length * 0.3)] ?? cand[0] ?? world.beings.find((x) => !x.gone);
+    if (pick) you.possess(pick.id);
     setSpeed(1);
   });
   requestAnimationFrame(frame);

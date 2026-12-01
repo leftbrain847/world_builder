@@ -2878,7 +2878,8 @@ body{margin:0}
         } catch {
           snap = null;
         }
-        world = snap && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length ? snap : runTo(boomtown, seed, nudges, saved.tick ?? boomtown.startHour * 6);
+        const ok = snap && snap.saveVersion === CFG.saveVersion && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length && Array.isArray(snap.beings) && snap.beings.every((b) => b.skills);
+        world = ok ? snap : runTo(boomtown, seed, nudges, saved.tick ?? boomtown.startHour * 6);
         return true;
       }
       fresh(String(Date.now() % 1e9));
@@ -2900,7 +2901,7 @@ body{margin:0}
       } catch {
       }
       try {
-        localStorage.setItem(CFG.storageKey + ".world", JSON.stringify(world));
+        localStorage.setItem(CFG.storageKey + ".world", JSON.stringify({ ...world, saveVersion: CFG.saveVersion }));
       } catch {
         try {
           localStorage.removeItem(CFG.storageKey + ".world");
@@ -3427,6 +3428,8 @@ body{margin:0}
       // big events drop fast-forward back to 1x
       paperMinWeight: 1.5,
       storageKey: "world_builder.v1",
+      saveVersion: 3,
+      // bump whenever the world's shape changes; older saved worlds are replayed instead of loaded
       fortune: 40,
       misfortune: -25
     };
@@ -3664,7 +3667,14 @@ body{margin:0}
         dirty = true;
       }
     });
-    const returning = load();
+    let returning = false;
+    try {
+      returning = load();
+    } catch (err) {
+      console.error(err);
+      fresh(String(Date.now() % 1e9));
+      returning = false;
+    }
     lastEventCount = world.events.length;
     checkpoints.set(world.tick, structuredClone(world));
     new ResizeObserver(() => layout()).observe($("#mapwrap"));
@@ -3681,8 +3691,8 @@ body{margin:0}
     $("#become").addEventListener("click", () => {
       $("#intro").hidden = true;
       const cand = world.beings.filter((x) => !x.gone && x.at != null && x.at !== x.home && x.jailedUntil <= world.tick).sort((x, y) => totalLevel(x) - totalLevel(y) || x.id - y.id);
-      const pick2 = cand[Math.floor(cand.length * 0.3)] ?? cand[0];
-      you.possess(pick2.id);
+      const pick2 = cand[Math.floor(cand.length * 0.3)] ?? cand[0] ?? world.beings.find((x) => !x.gone);
+      if (pick2) you.possess(pick2.id);
       setSpeed(1);
     });
     requestAnimationFrame(frame);
