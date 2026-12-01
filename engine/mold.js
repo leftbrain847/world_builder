@@ -14,7 +14,7 @@ import { eraStep } from './eras.js';
 export { die } from './life.js';
 
 // bump whenever the same seed and touches would play out differently (shared links say so when they differ)
-export const HISTORY_VERSION = 1;
+export const HISTORY_VERSION = 2; // 2: family rules (canCouple, first jobs, unique names)
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
 
 // ---------------------------------------------------------------- time and chance
