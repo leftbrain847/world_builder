@@ -22,6 +22,9 @@ export const TOWN_ART = {
   night: { dim: 0.55, ramp: 7 }, // share of the exposure taken away at full night
   windows: { day: 0.04, night: 0.22 }, // rooms behind the glass (emissive, warm): an empty room at night is only faintly lit
   lit: { color: 0xffb466, room: 1.4, glass: 0.9, per: 0.15 }, // occupied places at night: room glow, dark-glass glow, + per person inside (up to x2)
+  kerb: 0.375, // m in from the road's edge: street lamps and hydrants stand at the kerb, off the walking line
+  wallProp: 0.55, // m out from a wall: crates, cans and barrels stand against the building, off the walking line
+  stacksBack: 0.5, // the ironworks' stacks stand this share of its depth back from the front, so from the City camera they don't rise over the lot across the street
   plaque: { w: 1.9, h: 0.5, at: 1.45 }, // m: the name board on posts by the door of houses, the church and the works
 };
 const DECK = { docks: 0.5, rail: 0.08, park: 0.12, market: 0.1 }; // m: what open places are floored with, so feet land on it
@@ -134,7 +137,7 @@ function works(M, w, d) { // the ironworks: a brick shed with a sawtooth roof an
   add(box(w * 0.4, 5.2, 0.2, 1), M.door, -w * 0.18, 2.6, 0.02);
   for (let x = w * 0.08; x < w / 2 - 1; x += 2.4) for (const y of [2.4, 5.6]) add(box(1.3, 2.0, 0.1, 1), M.glassDark, x, y, 0.03);
   add(box(w + 0.3, 0.5, 0.4, 1), M.stone, 0, h - 0.2, 0.1);
-  for (let i = 0; i < 3; i++) { const sx = w / 2 - 1.6 - i * 2.4; add(new THREE.CylinderGeometry(0.7, 0.95, 8, 16), M.brick, sx, h + 4, -d * 0.3); add(new THREE.CylinderGeometry(0.82, 0.82, 0.5, 16), M.metal, sx, h + 8, -d * 0.3); }
+  for (let i = 0; i < 3; i++) { const sx = w / 2 - 1.6 - i * 2.4; add(new THREE.CylinderGeometry(0.7, 0.95, 8, 16), M.brick, sx, h + 4, -d * TOWN_ART.stacksBack); add(new THREE.CylinderGeometry(0.82, 0.82, 0.5, 16), M.metal, sx, h + 8, -d * TOWN_ART.stacksBack); }
   return shadows(g);
 }
 function docks(M, w, d, toWater) {
@@ -207,6 +210,44 @@ function plaque(M, name, bg, fg) {
   board.position.set(0, P.at, 0); g.add(board);
   for (const s of [-1, 1]) { const p = new THREE.Mesh(box(0.09, P.at + P.h / 2, 0.09, 1), M.wood3); p.position.set(s * (P.w / 2 + 0.03), (P.at + P.h / 2) / 2, -0.03); g.add(p); }
   return shadows(g);
+}
+
+/** One enclosed place's model in its facade frame (x along the front, +z out of it, y up), as buildTown places it;
+ * exported so tests can measure what is really drawn. putProp(name, x, z, ry, s) receives the props it scatters. */
+export function placeModel(M, pl, p, name, r, inset, putProp = () => {}) {
+  const F = pl.facade, fw = F.w, fd = F.d, full = fw + 2 * inset, look = pl.look;
+  let obj = null, h = 0, shop = null;
+  const world3 = (lx, lz) => F.toWorld(lx, lz);
+  if (look.kind === 'houses') {
+    obj = new THREE.Group(); const n = Math.max(1, Math.round(fw / 6.5)), hw = fw / n; // as town_plan.doorAlong
+    for (let i = 0; i < n; i++) { const hs = house(M, hw - 1.0, fd - 2.4, [M.wood, M.wood2, M.plaster][(p.id + i) % 3], r); hs.position.set(-full / 2 + inset + hw * (i + 0.5), 0, -2.2); obj.add(hs); }
+    h = 5.6 + full * 0.2;
+    const q = world3(-fw / 2 + 0.3, TOWN_ART.wallProp); putProp('metal_trash_can', q.x, q.z);
+  } else if (look.kind === 'church') { obj = church(M, fw, fd); h = 19; }
+  else if (look.kind === 'works') { obj = works(M, fw, fd); h = 12;
+    for (let i = 0; i < 4; i++) { const q = world3(fw / 2 - 0.8 - i * 0.9, TOWN_ART.wallProp); putProp(i % 2 ? 'barrel_03' : 'wooden_crate_02', q.x, q.z, r() * 3); } }
+  else {
+    const floors = look.floors;
+    h = floorsHeight(floors);
+    const kind = /wood/.test(look.wall) ? 'wood' : 'masonry', sg = look.sign ?? ['#1f2a24', '#e8d9a8'];
+    obj = building(M, { w: fw, h, depth: fd, wall: look.wall, trim: look.trim, floors, kind, sign: name, signBg: sg[0], signFg: sg[1], awning: look.awning ?? null }, r);
+    if (fd > 9) clutter(obj, M, { w: fw, h, floors, kind, name }, r);
+    const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; obj.add(m); return m; };
+    add(box(fw, 0.16, fd - 0.3, 3), M.roofs[p.id % M.roofs.length], 0, h + 0.08, -fd / 2 - 0.15);
+    for (let i = 0, n = Math.max(1, Math.floor(fw / 5)); i < n; i++) { const sx = -fw / 2 + (i + 0.5) * fw / n;
+      add(box(1.6, 0.5, 2.4, 1), M.frame, sx, h + 0.3, -fd * 0.55); add(box(1.4, 0.06, 2.2, 1), M.skylight, sx, h + 0.56, -fd * 0.55); }
+    add(box(0.9, 0.35, 0.9, 1), M.wood3, fw / 2 - 1.4, h + 0.3, -fd + 1.4);
+    for (const s of [-1, 1]) if (r() < 0.7) add(box(0.7, 1.6, 0.9, 1), M[look.wall === 'stone' || look.wall === 'plaster' ? 'brick' : look.wall], s * (fw / 2 - 0.6), h + 0.8, -fd * 0.3 - r() * fd * 0.4);
+    add(box(0.3, 0.6, fd - 0.3, 2), M[look.wall], -fw / 2 + 0.15, h + 0.3, -fd / 2 - 0.15); add(box(0.3, 0.6, fd - 0.3, 2), M[look.wall], fw / 2 - 0.15, h + 0.3, -fd / 2 - 0.15);
+    add(box(fw, 0.6, 0.3, 2), M[look.wall], 0, h + 0.3, -fd + 0.15);
+    for (let i = 0; i < 2; i++) add(new THREE.CylinderGeometry(0.3, 0.3, 0.7, 10), M.metal, (r() - 0.5) * (fw - 3), h + 0.5, -1.5 - r() * (fd - 3));
+    shop = { w: fw - 1.4 };
+    if (p.props.includes('food') || p.props.includes('leisure') || r() < 0.5) { const q = world3((r() < 0.5 ? -1 : 1) * (fw / 2 - 0.1), TOWN_ART.wallProp); putProp(['metal_trash_can', 'barrel_03', 'wooden_crate_01', 'cardboard_box_01'][Math.floor(r() * 4)], q.x, q.z, r() * 3); }
+  }
+  if (look.kind) { // a name board by the door: houses, the church and the works have no shop sign
+    const bd = plaque(M, name, '#e9e0c8', '#3a1d16'); bd.position.set(pl.door.along + (look.kind === 'church' ? 2.6 : 1.7), 0, 1.15); obj.add(bd);
+  }
+  return { obj, h, shop };
 }
 
 // vertex clustering: snap vertices to a grid of q metres (kept apart by which way they face) and average them.
@@ -342,37 +383,8 @@ export async function buildTown(world, plan, M, o) {
       else { obj = market(M, w, d); obj.position.set(cx, 0, cz); h = 3;
         for (let i = 0; i < 6; i++) putProp(['wooden_crate_01', 'barrel_03', 'cardboard_box_01'][i % 3], x0 + 0.8 + r() * (w - 1.6), cz + (r() - 0.5) * 1.2, r() * 3, 0.9); }
     } else {
-      const F = pl.facade, fw = F.w, fd = F.d, full = fw + 2 * inset, name = short[p.key] ?? p.name;
-      const world3 = (lx, lz) => F.toWorld(lx, lz);
-      if (look.kind === 'houses') {
-        obj = new THREE.Group(); const n = Math.max(1, Math.round(fw / 6.5)), hw = fw / n; // as town_plan.doorAlong
-        for (let i = 0; i < n; i++) { const hs = house(M, hw - 1.0, fd - 2.4, [M.wood, M.wood2, M.plaster][(p.id + i) % 3], r); hs.position.set(-full / 2 + inset + hw * (i + 0.5), 0, -2.2); obj.add(hs); }
-        h = 5.6 + full * 0.2;
-        const q = world3(-fw / 2 + 0.3, 1.2); putProp('metal_trash_can', q.x, q.z);
-      } else if (look.kind === 'church') { obj = church(M, fw, fd); h = 19; }
-      else if (look.kind === 'works') { obj = works(M, fw, fd); h = 12;
-        for (let i = 0; i < 4; i++) { const q = world3(fw / 2 - 0.8 - i * 0.9, 1.2); putProp(i % 2 ? 'barrel_03' : 'wooden_crate_02', q.x, q.z, r() * 3); } }
-      else {
-        const floors = look.floors;
-        h = floorsHeight(floors);
-        const kind = /wood/.test(look.wall) ? 'wood' : 'masonry', sg = look.sign ?? ['#1f2a24', '#e8d9a8'];
-        obj = building(M, { w: fw, h, depth: fd, wall: look.wall, trim: look.trim, floors, kind, sign: name, signBg: sg[0], signFg: sg[1], awning: look.awning ?? null }, r);
-        if (fd > 9) clutter(obj, M, { w: fw, h, floors, kind, name }, r);
-        const add = (geo, mat, x, y, z) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; obj.add(m); return m; };
-        add(box(fw, 0.16, fd - 0.3, 3), M.roofs[p.id % M.roofs.length], 0, h + 0.08, -fd / 2 - 0.15);
-        for (let i = 0, n = Math.max(1, Math.floor(fw / 5)); i < n; i++) { const sx = -fw / 2 + (i + 0.5) * fw / n;
-          add(box(1.6, 0.5, 2.4, 1), M.frame, sx, h + 0.3, -fd * 0.55); add(box(1.4, 0.06, 2.2, 1), M.skylight, sx, h + 0.56, -fd * 0.55); }
-        add(box(0.9, 0.35, 0.9, 1), M.wood3, fw / 2 - 1.4, h + 0.3, -fd + 1.4);
-        for (const s of [-1, 1]) if (r() < 0.7) add(box(0.7, 1.6, 0.9, 1), M[look.wall === 'stone' || look.wall === 'plaster' ? 'brick' : look.wall], s * (fw / 2 - 0.6), h + 0.8, -fd * 0.3 - r() * fd * 0.4);
-        add(box(0.3, 0.6, fd - 0.3, 2), M[look.wall], -fw / 2 + 0.15, h + 0.3, -fd / 2 - 0.15); add(box(0.3, 0.6, fd - 0.3, 2), M[look.wall], fw / 2 - 0.15, h + 0.3, -fd / 2 - 0.15);
-        add(box(fw, 0.6, 0.3, 2), M[look.wall], 0, h + 0.3, -fd + 0.15);
-        for (let i = 0; i < 2; i++) add(new THREE.CylinderGeometry(0.3, 0.3, 0.7, 10), M.metal, (r() - 0.5) * (fw - 3), h + 0.5, -1.5 - r() * (fd - 3));
-        rec.shop = { w: fw - 1.4 };
-        if (p.props.includes('food') || p.props.includes('leisure') || r() < 0.5) { const q = world3((r() < 0.5 ? -1 : 1) * (fw / 2 - 0.1), 1.0); putProp(['metal_trash_can', 'barrel_03', 'wooden_crate_01', 'cardboard_box_01'][Math.floor(r() * 4)], q.x, q.z, r() * 3); }
-      }
-      if (look.kind) { // a name board by the door: houses, the church and the works have no shop sign
-        const bd = plaque(M, name, '#e9e0c8', '#3a1d16'); bd.position.set(pl.door.along + (look.kind === 'church' ? 2.6 : 1.7), 0, 1.15); obj.add(bd);
-      }
+      const F = pl.facade, name = short[p.key] ?? p.name;
+      const pm = placeModel(M, pl, p, name, r, inset, putProp); obj = pm.obj; h = pm.h; if (pm.shop) rec.shop = pm.shop;
       obj.position.set(F.x, y0, F.z); obj.rotation.y = pl.rot;
       pl.footprint.h = y0 + h; // the camera clamp lets the camera over the roof
       // states drawn over the building's front: boards when closed
@@ -392,18 +404,20 @@ export async function buildTown(world, plan, M, o) {
   // street lamps and hydrants along the roads, off the buildings
   const inPlace = (x, z, m) => plan.places.some((p) => x > p.rect[0] - m && x < p.rect[2] + m && z > p.rect[1] - m && z < p.rect[3] + m);
   const roadsX = plan.roads.filter((q) => q[3] - q[1] > q[2] - q[0]), roadsZ = plan.roads.filter((q) => q[2] - q[0] >= q[3] - q[1]);
-  const edge = R.width * U / 2 + 0.15 * U;
+  const edge = R.width * U / 2 + C.kerb;
   let li = 0;
-  for (const q of roadsX) { const cx = (q[0] + q[2]) / 2; for (let z = U; z < H * U; z += C.lampsAt * U) { const side = li++ % 2 ? -1 : 1, x = cx + side * edge; if (!inPlace(x, z, 0.2 * U)) putProp('street_lamp_01', x, z, side > 0 ? Math.PI : 0); } }
+  for (const q of roadsX) { const cx = (q[0] + q[2]) / 2; for (let z = U; z < H * U; z += C.lampsAt * U) { const side = li++ % 2 ? -1 : 1, x = cx + side * edge; if (!inPlace(x, z, 0.2 * U) && !roadsZ.some((h2) => z > h2[1] - 0.5 && z < h2[3] + 0.5)) putProp('street_lamp_01', x, z, side > 0 ? Math.PI : 0); } }
   for (const q of roadsZ) { const cz = (q[1] + q[3]) / 2; for (let x = 5 * U; x < W * U; x += C.lampsAt * U) { const side = li++ % 2 ? -1 : 1, z = cz + side * edge; if (!inPlace(x, z, 0.2 * U) && !roadsX.some((v) => x > v[0] - 0.5 && x < v[2] + 0.5)) putProp('street_lamp_01', x, z, side > 0 ? -Math.PI / 2 : Math.PI / 2); } }
-  for (const v of roadsX) for (const hq of roadsZ) if (r() < 0.5) { const x = v[2] + 0.25 * U, z = hq[3] + 0.25 * U; if (!inPlace(x, z, 0)) putProp('fire_hydrant', x, z); }
+  for (const v of roadsX) for (const hq of roadsZ) if (r() < 0.5) { const x = v[2] + C.kerb, z = hq[3] + C.kerb; if (!inPlace(x, z, 0)) putProp('fire_hydrant', x, z); }
 
   // ---- telegraph poles and sagging wires down one side of every road (as the old main street had)
+  const poles = []; // [x, z, ry] of every pole (tests check they keep off the walking line)
   {
     const PO = C.poles, chains = [], keep = R.apron * U + 0.3; // poles stand clear of the pavement round buildings
-    for (const q of roadsX) { const x = q[0] - PO.inset; let run = []; for (let z = q[1] + 6; z < q[3] - 4; z += PO.every) { if (inPlace(x, z, keep)) { if (run.length) chains.push(run); run = []; continue; } run.push([x, z, 0]); } if (run.length) chains.push(run); }
+    for (const q of roadsX) { const x = q[0] - PO.inset; let run = []; for (let z = q[1] + 6; z < q[3] - 4; z += PO.every) { if (inPlace(x, z, keep) || roadsZ.some((h2) => z > h2[1] - 1.5 && z < h2[3] + 1.5)) { if (run.length) chains.push(run); run = []; continue; } run.push([x, z, 0]); } if (run.length) chains.push(run); }
     for (const q of roadsZ) { const z = q[1] - PO.inset; let run = []; for (let x = q[0] + 8; x < q[2] - 4; x += PO.every) { if (inPlace(x, z, keep) || roadsX.some((v) => x > v[0] - 1.5 && x < v[2] + 1.5)) { if (run.length) chains.push(run); run = []; continue; } run.push([x, z, Math.PI / 2]); } if (run.length) chains.push(run); }
     const poleG = new THREE.Group();
+    for (const run of chains) poles.push(...run);
     for (const run of chains) {
       run.forEach(([x, z, ry]) => {
         const p = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.15, PO.height, 10), M.pole); p.position.set(x, PO.height / 2, z); poleG.add(p);
@@ -480,7 +494,7 @@ export async function buildTown(world, plan, M, o) {
     }
     return burning;
   }
-  return { group, recs, onTop, lampGlass, pools, update, lit: litOn.lit, get burning() { return burning; } };
+  return { group, recs, onTop, lampGlass, pools, update, props, poles, lit: litOn.lit, get burning() { return burning; } };
 }
 
 // ---------------------------------------------------------------- townsfolk: baked poses drawn instanced, the nearest rigged

@@ -23,7 +23,7 @@ const PLACES = [
   { key: 'bank', name: 'First Savings Bank', x: 27, y: 6, w: 4, h: 4, props: ['work'], social: 0.5 },
   { key: 'clarion', name: 'Daily Clarion', x: 31, y: 6, w: 5, h: 4, props: ['work'], social: 1.2 },
   { key: 'precinct', name: 'Third Precinct', x: 15, y: 14, w: 5, h: 4, props: ['work', 'jail'], social: 0.6 },
-  { key: 'diner', name: 'Lucky Star Diner', x: 27, y: 14, w: 4, h: 4, props: ['work', 'food'], social: 1.4 },
+  { key: 'diner', name: 'Lucky Star Diner', x: 32, y: 14, w: 4, h: 4, props: ['work', 'food'], social: 1.4 },
   { key: 'jazz', name: 'Blue Note Club', x: 14, y: 22, w: 5, h: 4, props: ['work', 'leisure'], social: 1.5 },
   { key: 'backroom', name: 'Barber\'s Back Room', x: 19, y: 22, w: 4, h: 4, props: ['work', 'leisure', 'speakeasy'], social: 1.6 },
   { key: 'church', name: 'St. Brigid\'s', x: 27, y: 22, w: 5, h: 4, props: ['work', 'leisure', 'faith'], social: 0.9 },

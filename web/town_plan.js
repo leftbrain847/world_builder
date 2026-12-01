@@ -37,6 +37,9 @@ export const TOWN = {
   camGap: 0.3, // m the camera keeps from walls
   door: { out: 0.25, stand: 1.6, halfWidth: 0.8, height: 2.6 }, // m: the door's tap target in front of the facade (half width, height), and the spot on the pavement where people stand to go in
   roomHeight: 10, // m: a footprint's height until the town builder sets it
+  propStrip: 0.5, // m along each edge of a sidewalk where lamps, poles, hydrants and crates may stand; the middle is the walking line
+  minGap: 0.5, // m: the least space between two buildings' walls
+  frontReach: 1.5, // m: how far a building's fittings (awning, steps, name board) may reach past its lot over the sidewalk; back and sides stay inside
 };
 
 const FACING = { S: 0, E: Math.PI / 2, N: Math.PI, W: -Math.PI / 2 }; // rotation about y: local +z (the facade's outward side) -> world

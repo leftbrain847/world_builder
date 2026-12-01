@@ -5,7 +5,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createWorld } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
-import { makePlan } from '../web/town_plan.js';
+import { makePlan, TOWN } from '../web/town_plan.js';
+import { townModels } from './_town_models.mjs';
+import { CITY_ART } from '../web/city_art.js';
 
 // read STREETS from web/app.js itself, so this test always checks the town the game draws
 const src = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
@@ -34,9 +36,37 @@ test('no building footprint overlaps a road or a sidewalk, and no open place sit
   }
 });
 
-test('no two places overlap', () => {
+test('no two places overlap, and buildings keep a gap between their walls', () => {
   const ps = plan.places;
   for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) assert.ok(!overlap(ps[i].rect, ps[j].rect, EPS), `${ps[i].key} overlaps ${ps[j].key}`);
+  const fs = plan.places.filter((p) => p.footprint), g = TOWN.minGap / 2;
+  const grow = (r) => [r[0] - g, r[1] - g, r[2] + g, r[3] + g];
+  for (let i = 0; i < fs.length; i++) for (let j = i + 1; j < fs.length; j++) assert.ok(!overlap(grow(fs[i].footprint.rect), grow(fs[j].footprint.rect), EPS), `${fs[i].key} and ${fs[j].key} are closer than ${TOWN.minGap} m`);
+});
+
+// the models town.js really draws, measured vertex by vertex
+const models = townModels(world, plan);
+
+test('every drawn building stays inside its own lot: back and sides within it, front fittings only over the sidewalk', () => {
+  assert.equal(models.length, plan.places.filter((p) => !p.open).length);
+  for (const m of models) {
+    const r = m.pl.rect, f = m.pl.facing, out = { W: r[0], N: r[1], E: r[2], S: r[3] };
+    for (const pts of m.meshes) for (const [x, , z] of pts) {
+      const past = { W: out.W - x, N: out.N - z, E: x - out.E, S: z - out.S };
+      for (const side of ['W', 'N', 'E', 'S']) assert.ok(past[side] <= (side === f ? TOWN.frontReach : EPS), `${m.key} reaches ${past[side].toFixed(2)} m past its ${side} lot line`);
+    }
+  }
+});
+
+test('from the City camera, no building rises over another place', () => {
+  // the City view's camera is orthographic, tilted CITY_ART.pitchDeg with no yaw: a point at height y shows where the
+  // ground point y / tan(pitch) further north is. Each mesh's shadow on the ground that way must stay off other places.
+  const k = 1 / Math.tan((CITY_ART.pitchDeg * Math.PI) / 180);
+  for (const m of models) for (const pts of m.meshes) {
+    const xs = pts.map((q) => q[0]), zs = pts.map((q) => q[2] - q[1] * k);
+    const seen = [Math.min(...xs), Math.min(...zs), Math.max(...xs), Math.max(...zs)];
+    for (const o of plan.places) if (o.id !== m.pl.id) assert.ok(!overlap(seen, o.open ? o.rect : o.footprint.rect, EPS), `${m.key} is drawn over ${o.key} in the City view`);
+  }
 });
 
 test('every enterable place has its door on a sidewalk, facing the road beyond it', () => {
