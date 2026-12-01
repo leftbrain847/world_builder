@@ -160,7 +160,7 @@ test('possession is replayable: same nudges, same city; take one back and it cha
 
 test('quests appear for whoever you run, and finishing one pays', () => {
   const r = playSession({ seed: 'q1', minutes: 8 });
-  const me = r.world.beings.find((b) => b.id === r.world.possessed);
+  const me = r.world.beings.find((b) => b.id === r.meId);
   assert.ok(me.quests.length >= 3);
   assert.ok(r.quests >= 1, 'a greedy player should finish at least one goal in 8 minutes');
   assert.ok(r.world.meta.milestones.first_hand);
@@ -170,7 +170,7 @@ test('quests appear for whoever you run, and finishing one pays', () => {
 test('pacing: first level-up inside a minute, a reward every minute or so, no long droughts, no instant max', () => {
   for (const seed of ['p1', 'p2', 'p3']) {
     const r = playSession({ seed, minutes: 10 });
-    const me = r.world.beings.find((b) => b.id === r.world.possessed);
+    const me = r.world.beings.find((b) => b.id === r.meId);
     const msg = `${seed}: ${JSON.stringify({ first: r.firstLevelUp, perMin: r.perMinute, drought: r.longestDrought, total: r.total })}`;
     assert.ok(r.firstLevelUp != null && r.firstLevelUp <= 60, msg);
     assert.ok(r.perMinute >= 0.8, msg);
@@ -194,7 +194,7 @@ test('your Hand levels up from XP earned under it, and its bonuses apply', async
 
 test('at most one hard goal is open at a time, so easy goals keep flowing', () => {
   const r = playSession({ seed: 'hard', minutes: 15 });
-  const me = r.world.beings.find((b) => b.id === r.world.possessed);
+  const me = r.world.beings.find((b) => b.id === r.meId);
   const hard = new Set(lens.quests.filter((q) => q.hard).map((q) => q.kind));
   const open = me.quests.filter((q) => !q.done && !q.failed);
   assert.ok(open.filter((q) => hard.has(q.kind)).length <= 1);
