@@ -6,10 +6,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng } from './street3d.js';
-import { makePlan, nearestWalkable, clampOut, cameraClamp } from './town_plan.js';
+import { makePlan, nearestWalkable, clampOut, cameraClamp, placeOf } from './town_plan.js';
 import { createWalkers } from './town_walkers.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
-import { createRig, makeAgent, setGait, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
+import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
+import { buildRoom } from './interior_view.js';
+import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from './interior_plan.js';
 
 /** Day and night on the street (the town's own lights come from town.js; this is the sky and the frame). */
 export const DAYLIGHT = { dim: 0.55, skyDim: 0.85, fogDim: 0.8 };
@@ -32,15 +34,19 @@ export const STREET = {
   syncEvery: 300, // ms between reads of the sim (who goes in, who comes out, who sets off where)
   ring: { r: 0.42, color: 0xd9b45b },
   pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
+  // inside a place (interior_view.js): a fade between the street and the room, who's drawn rigged, how seats are tapped
+  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7 }, // rise: m the chase camera climbs when the walls pull it in close
+  sittable: ['sit', 'pray', 'drink', 'work'], // spot verbs with a seat you can take
 };
 
 /**
  * Mount the live street into host. o: { base, world: () => the world, being (who to follow first), mode, streetsX,
- * streetsY, short (place key -> sign name), timeScale, hour, onReady, onPick(id), onDoor({place, x, z}),
- * onMoved(state), onLost }. Returns the controller (setMode, follow, select, setGait, walkTo, ...).
+ * streetsY, short (place key -> sign name), timeScale, hour, onReady, onPick(id, {inside}), onDoor({place, x, z, inside}),
+ * onInside(place or null), onMoved(state), onLost }. Returns the controller (setMode, follow, select, setGait, walkTo,
+ * goIn, enter, leave, ...).
  */
 export async function mountStreet(host, o) {
-  const { base, onReady, onPick, onDoor, onMoved, onLost } = o;
+  const { base, onReady, onPick, onDoor, onMoved, onLost, onInside } = o;
   const timeScale = o.timeScale ?? (() => 1);
   setBase(base);
   const W0 = o.world();
@@ -79,7 +85,9 @@ export async function mountStreet(host, o) {
     scene.add(sun, sun.target);
     const moon = new THREE.HemisphereLight(0x8aa0d8, 0x2a2a30, 0); scene.add(moon);
     const burnLight = new THREE.PointLight(0xff7a30, 0, 30, 2); scene.add(burnLight);
-    const crowd = createCrowd(scene, { gl, base, alive: () => alive });
+    // the townsfolk and the markers live in one group that goes wherever the camera is: the street, or a room
+    const folk = new THREE.Group(); scene.add(folk);
+    const crowd = createCrowd(folk, { gl, base, alive: () => alive });
 
     const cam = new THREE.PerspectiveCamera(STREET.fov, W() / H(), 0.08, 900);
     const comp = makeComposer(renderer, scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
@@ -92,11 +100,12 @@ export async function mountStreet(host, o) {
     // the explorer: a bodiless agent for the Explore camera
     const explorer = makeAgent({ x: target.agent.x, z: target.agent.z, heading: 0, gait: 'stop' });
     // ---- markers: a brass ring under whoever is selected, a small pale ring where you tapped to go
-    const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; scene.add(m); return m; };
+    const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
     const rig = createRig(); rig.setMode(o.mode === 'pov' ? 'pov' : o.mode === 'explore' ? 'explore' : 'behind');
     let picked = null;
-    const controlled = () => (rig.mode === 'explore' ? explorer : target.agent);
+    let inside = null, goingIn = null, fading = false, cur = scene; // the room you're in (see enterNow), a door you're walking to go in by
+    const controlled = () => (inside ? inside.me : rig.mode === 'explore' ? explorer : target.agent);
     // ---- input: one finger drags to look or taps; two fingers pinch to zoom
     const el = renderer.domElement, touches = new Map(); let downAt = null, moved = false;
     const pinchD = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
@@ -122,15 +131,18 @@ export async function mountStreet(host, o) {
     const shown = []; // who is drawn this frame: [{ w, x, y, z }]
     function tap(cx, cy) {
       const ndc = toNdc(cx, cy, el.getBoundingClientRect());
+      if (fading) return;
+      if (inside) { tapInside(ndc); return; }
       const who = pickColumn(cam, shown.filter((s) => !(rig.mode === 'pov' && s.w === target)), ndc);
       if (who) { onPick?.(who.w.id); return; }
       const door = pickColumn(cam, doorItems, ndc);
       if (door) { const p = o.world().places.find((q) => q.id === door.d.placeId); if (p) { onDoor?.({ place: { id: p.id, name: p.name }, x: door.d.sx, z: door.d.sz }); return; } }
       const g = pickGround(cam, ndc, plan.C.road.curb * 0.5);
-      if (g) walkTo(g.x, g.z);
+      if (g) { goingIn = null; walkTo(g.x, g.z); }
     }
     /** Send whoever you're moving to (x, z): round the buildings, along the streets. The explorer jumps there. */
     function walkTo(x, z, gait) {
+      if (inside) { walkInside(x, z, gait); return; }
       if (rig.mode === 'explore') {
         const q = clampOut(plan, x, z), s = nearestWalkable(plan, q.x, q.z);
         explorer.heading = Math.atan2(s.x - explorer.x, s.z - explorer.z) - rig.yaw; explorer.x = s.x; explorer.z = s.z; explorer.dest = null; rig.snap(); return;
@@ -138,7 +150,145 @@ export async function mountStreet(host, o) {
       const s = walkers.walkTo(x, z, gait); if (!s) return;
       pin.position.set(s.x, T.onTop(s.x, s.z) + 0.02, s.z); pin.visible = true; onMoved?.(state());
     }
-    const state = () => { const a = controlled(); return { gait: a.gait, going: !!a.dest || a.cruise, mode: rig.mode }; };
+
+    // ---- inside a place: its room in a scene of its own (interior_view.js), swapped in behind a short fade, so the
+    // phone keeps one renderer and one WebGL context. You come in at the door; the townsfolk the sim puts here sit,
+    // stand and work at the room's spots; you leave by the same door and stand on the pavement outside it.
+    const veil = document.createElement('div'); veil.className = 'streetveil'; host.appendChild(veil);
+    function setScene(sc) { for (const p of comp.passes) if (p.scene) p.scene = sc; sc.add(folk); cur = sc; }
+    function fade(fn) {
+      if (fading) return; fading = true; veil.classList.add('on');
+      setTimeout(() => { try { if (alive) fn(); } finally { veil.classList.remove('on'); fading = false; } }, STREET.inside.fade);
+    }
+    const mover = (agent) => ({ agent, route: null });
+    function follow(x, pts, gait) { x.route = pts.length ? pts : null; x.agent.fixed = false; if (x.route) goTo(x.agent, x.route[0].x, x.route[0].z, gait); }
+    function next(x) { if (x.route && x.route.length > 1) { x.route.shift(); goTo(x.agent, x.route[0].x, x.route[0].z); return false; } x.route = null; return true; }
+    function settle(f) { // at their spot: on the seat, or standing there
+      const a = f.agent, s = f.a; a.dest = null; a.fixed = true; a.heading = s.heading;
+      if (s.pose === 'sit') { a.x = s.seat.x; a.z = s.seat.z; f.seated = true; } else { a.x = s.x; a.z = s.z; }
+    }
+    function enterNow(id) {
+      const pp = placeOf(plan, id), wp = o.world().places.find((q) => q.id === id), spec = interiorSpecOf(pp, wp);
+      if (!spec || inside) return false;
+      const R = buildRoom(spec, M), d = R.room.door;
+      const me = makeAgent({ x: d.inside.x, z: d.inside.z, heading: Math.PI, gait: 'walk' });
+      const body = rig.mode !== 'explore';
+      if (body) walkers.hold(true);
+      inside = { id, name: wp.name, pp, R, me, mx: mover(me), body, folk: new Map(), first: true, seat: null, wantSeat: null };
+      goingIn = null; pin.visible = false; ring.visible = false; lastSync = -1e9;
+      setScene(R.scene); syncInside(); rig.snap();
+      const step0 = nearestFree(R.grid, d.inside.x, d.inside.z - STREET.inside.walkIn); // a few steps in, so the camera has room behind you
+      if (rig.mode !== 'explore') follow(inside.mx, roomPath(R.grid, me, step0), 'walk'); else { me.x = step0.x; me.z = step0.z; }
+      onInside?.({ id, name: wp.name }); onMoved?.(state());
+      return true;
+    }
+    function leaveNow() {
+      if (!inside) return;
+      const ex = exitPoint(inside.pp);
+      if (inside.body) walkers.hold(false, ex);
+      explorer.x = ex.x; explorer.z = ex.z; explorer.heading = ex.heading - rig.yaw; explorer.dest = null; explorer.cruise = false;
+      setScene(scene); inside.R.dispose(); inside = null; rig.snap();
+      onInside?.(null); onMoved?.(state());
+    }
+    const enter = (id) => fade(() => enterNow(id));
+    const leave = () => fade(leaveNow);
+    /** Read the sim for the room: who has come in (to their spot), who is leaving (out of the door). */
+    function syncInside() {
+      const I = inside, R = I.R, w = o.world(), place = w.places.find((q) => q.id === I.id), hour = o.hour ? o.hour() : 12;
+      const here = new Set();
+      for (const b of w.beings) if (!b.gone && b.at === I.id && b.goal === I.id && !(I.body && b.id === target.id)) here.add(b.id);
+      for (const f of I.folk.values()) if (!here.has(f.id) && !f.leaving) { f.leaving = true; f.seated = false; follow(f, roomPath(R.grid, f.agent, R.room.door.inside), 'walk'); }
+      const room = INSIDE.cap - I.folk.size;
+      const fresh = [...here].filter((id) => !I.folk.has(id)).slice(0, Math.max(0, room)).map((id) => ({ id, activity: activityOf(B(id), place, hour) }));
+      if (fresh.length) {
+        const live = [...I.folk.values()].filter((f) => !f.leaving);
+        const taken = live.map((f) => f.a.spot).filter(Boolean).concat(I.seat ? [I.seat.name] : []);
+        const at = live.map((f) => bodyAt(f.a)).concat(I.body ? [{ x: I.me.x, z: I.me.z }] : []); // nobody is put down on top of anyone, you included
+        for (const a of assignSpots(R.room, fresh, { taken, at })) {
+          const d = clearPoint(R.grid, [I.me, ...[...I.folk.values()].map((q) => q.agent)], R.room.door.inside.x, R.room.door.inside.z), f = { id: a.id, a, agent: makeAgent({ x: d.x, z: d.z, heading: Math.PI, id: a.id }), route: null, seated: false, leaving: false };
+          if (I.first) settle(f); else follow(f, roomPath(R.grid, f.agent, a), 'walk'); // already here when you came in, or coming in now
+          I.folk.set(a.id, f);
+        }
+      }
+      I.first = false;
+    }
+    function stepInside(dt) {
+      const I = inside, me = I.me;
+      // one crowd: you (when you have a body) and the townsfolk; people at their spots are fixed, the rest steer round
+      // them (the engine's nav), then settleCrowd keeps everyone a personal space apart and off the furniture
+      const crowdIn = [...(I.body ? [me] : []), ...[...I.folk.values()].map((f) => f.agent)];
+      const done = new Set(navStep(crowdIn, dt, I.R.room.bounds[0]));
+      if (!I.body) navStep([me], dt, I.R.room.bounds[0]).forEach((a) => done.add(a));
+      settleCrowd(crowdIn, I.R.grid);
+      if (!I.body && !I.seat) { const q = nearestFree(I.R.grid, me.x, me.z); me.x = q.x; me.z = q.z; }
+      const near = (x, tgt) => !x.leaving && x.route?.length === 1 && Math.hypot(x.agent.x - tgt.x, x.agent.z - tgt.z) < STREET.inside.closeEnough;
+      for (const f of [...I.folk.values()]) {
+        if ((done.has(f.agent) && next(f)) || (near(f, f.a) && f.agent.dest)) { f.route = null; if (f.leaving) I.folk.delete(f.id); else settle(f); } // at their spot (or as near as the crowd lets them)
+        else if (f.leaving && done.has(f.agent)) I.folk.delete(f.id);
+      }
+      let arrived = false;
+      if ((done.has(me) && next(I.mx)) || (I.wantSeat && I.mx.route?.length === 1 && Math.hypot(me.x - I.wantSeat.x, me.z - I.wantSeat.z) < STREET.inside.closeEnough)) { arrived = true; I.mx.route = null; me.dest = null; if (I.wantSeat) sitMe(I.wantSeat); I.wantSeat = null; }
+      if (!I.seat && walkingOut(I.R.room, me)) leave();
+      return arrived;
+    }
+    const takenSpot = (name) => (inside.seat?.name === name) || [...inside.folk.values()].some((f) => !f.leaving && f.a.spot === name);
+    function standUp() { const I = inside; if (!I?.seat) return; I.me.x = I.seat.x; I.me.z = I.seat.z; I.me.fixed = false; I.seat = null; }
+    // a seat you can take: nobody's spot, and nobody (there now or on their way to a spot) within personal space of it
+    const seatFree = (s) => !takenSpot(s.name) && [...inside.folk.values()].every((f) => f.leaving || [f.agent, bodyAt(f.a)].every((q) => Math.hypot(q.x - s.seat.x, q.z - s.seat.z) >= INSIDE.space));
+    function sitMe(s) { const I = inside, me = I.me; if (!seatFree(s)) return; I.legs = legRoom(I.R.room, s.seat, s.heading); me.x = s.seat.x; me.z = s.seat.z; me.heading = s.heading; me.dest = null; me.cruise = false; me.fixed = true; I.seat = s; I.mx.route = null; pin.visible = false; onMoved?.(state()); }
+    function sitOn(s) {
+      const I = inside; standUp(); I.wantSeat = s;
+      if (rig.mode === 'explore') { sitMe(s); I.wantSeat = null; return; }
+      follow(I.mx, roomPath(I.R.grid, I.me, s), I.me.gait === 'run' ? 'run' : 'walk'); onMoved?.(state());
+    }
+    function walkInside(x, z, gait) {
+      const I = inside; standUp(); I.wantSeat = null;
+      const q = nearestFree(I.R.grid, x, z);
+      if (rig.mode === 'explore') { I.me.x = q.x; I.me.z = q.z; I.me.dest = null; I.mx.route = null; rig.snap(); return; }
+      follow(I.mx, roomPath(I.R.grid, I.me, q), gait || (I.me.gait === 'stop' ? 'walk' : I.me.gait));
+      pin.position.set(q.x, 0.02, q.z); pin.visible = true; onMoved?.(state());
+    }
+    const shownIn = []; // who is drawn in the room this frame: [{ id, x, y, z }]
+    function tapInside(ndc) {
+      const I = inside;
+      const who = pickColumn(cam, shownIn, ndc);
+      if (who) { onPick?.(who.id, { inside: true }); return; }
+      const seats = I.R.room.spots.filter((s) => s.seat && STREET.sittable.includes(s.verb) && seatFree(s))
+        .map((s) => ({ x: s.seat.x, y: 0, z: s.seat.z, halfWidth: STREET.inside.seat.halfWidth, height: s.seat.y + STREET.inside.seat.over, s }));
+      const seat = pickColumn(cam, seats, ndc);
+      if (seat) { sitOn(seat.s); return; }
+      const d = I.R.room.door;
+      if (pickColumn(cam, [{ x: d.x, y: 0, z: d.z - STREET.inside.door.depth, halfWidth: d.width / 2, height: d.height }], ndc)) { onDoor?.({ place: { id: I.id, name: I.name }, inside: true }); return; }
+      const g = pickGround(cam, ndc, 0);
+      if (g) walkInside(g.x, g.z);
+    }
+    function drawInside(dt, now) {
+      const I = inside, me = I.me, items = [];
+      shownIn.length = 0;
+      const tb = I.body && rig.mode === 'behind' ? B(target.id) : null;
+      if (tb && crowd.person(tb)) items.push({ b: tb, x: me.x, y: 0, z: me.z, heading: me.heading, speed: me.moving ? me.speed : 0, sc: STREET.personScale * (tb.age < 16 ? STREET.kidScale : 1), sit: I.seat ? I.seat.seat.y : null, legs: I.seat ? I.legs : null, d: 0 });
+      for (const f of I.folk.values()) {
+        const b = B(f.id); if (!b || !crowd.person(b)) continue;
+        const a = f.agent;
+        items.push({ b, x: a.x, y: 0, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), sit: f.seated ? f.a.seat.y : null, legs: f.seated ? f.a.legs : null, d: Math.hypot(a.x - cam.position.x, a.z - cam.position.z) });
+        shownIn.push({ id: f.id, x: a.x, y: 0, z: a.z });
+      }
+      items.sort((p, q) => p.d - q.d);
+      crowd.draw(items, small ? STREET.inside.near.small : STREET.inside.near.big, dt, now);
+      const pf = picked != null ? I.folk.get(picked) : null;
+      ring.visible = !!pf; if (pf) ring.position.set(pf.agent.x, 0.02, pf.agent.z);
+    }
+    /** Go into a place: in Explore at once; with a person, they walk to its door first (and go in there). */
+    function goIn(id) {
+      if (inside || fading) return false;
+      const pp = placeOf(plan, id); if (!pp?.door) return false;
+      if (rig.mode === 'explore' || timeScale() <= 0) { enter(id); return true; } // exploring, or time stands still: straight in
+      const a = target.agent;
+      if (Math.hypot(a.x - pp.door.sx, a.z - pp.door.sz) < INSIDE.enter.reach + 0.6) { enter(id); return true; }
+      walkTo(pp.door.sx, pp.door.sz, 'walk'); goingIn = id; return true;
+    }
+
+    const state = () => { const a = controlled(); return { gait: a.gait, going: !!a.dest || a.cruise, mode: rig.mode, inside: inside ? inside.id : null, seated: !!inside?.seat }; };
     const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
     // keep the camera out of buildings: from the person it looks at toward where it wants to be, stop before any wall
     let tp = { x: 0, y: 0, z: 0, heading: 0 };
@@ -161,9 +311,29 @@ export async function mountStreet(host, o) {
       if (!paused) {
         const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it
         if (sdt > 0) {
-          if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(cam.position); }
-          const { done, mine } = walkers.step(sdt, [explorer]);
-          if (mine || (done.has(explorer) && rig.mode === 'explore')) { pin.visible = false; onMoved?.(state()); }
+          if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); if (inside) syncInside(); }
+          const { done, mine } = walkers.step(sdt, inside ? [] : [explorer]);
+          if (inside) { if (stepInside(sdt)) { pin.visible = false; onMoved?.(state()); } }
+          else {
+            if (mine || (done.has(explorer) && rig.mode === 'explore')) { pin.visible = false; onMoved?.(state()); }
+            if (mine && goingIn != null) enter(goingIn);
+            else if (!fading && (rig.mode === 'explore' || target.ctl)) { const into = doorWalkedInto(plan.doors, controlled()); if (into != null) enter(into); } // only someone you're moving
+          }
+        }
+        if (inside) {
+          const me = inside.me, drop = inside.seat ? -STREET.inside.seatedDrop : 0;
+          tp = { x: me.x, y: drop, z: me.z, heading: me.heading };
+          const room = inside.R.room;
+          const f = rig.update(tp, dt, (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q, 0.25, STREET.inside.rise));
+          cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
+          const fov = rig.fov(STREET.inside.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+          const S = skyAt(o.hour ? o.hour() : 12);
+          inside.R.light(S); renderer.toneMappingExposure = STREET.exposure;
+          if (grade) { grade.uniforms.warm.value = 0.04; grade.uniforms.sat.value = 1.05; }
+          crowd.work(); drawInside(sdt, now);
+          comp.render();
+          if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, cur); }
+          raf = requestAnimationFrame(frame); return;
         }
         const ta = rig.mode === 'explore' ? explorer : target.agent;
         tp = { x: ta.x, y: T.onTop(ta.x, ta.z), z: ta.z, heading: ta.heading };
@@ -196,7 +366,7 @@ export async function mountStreet(host, o) {
         const pw = picked != null ? walkers.get(picked) : null;
         if (pw && pw.inside == null) { ring.visible = true; ring.position.set(pw.agent.x, T.onTop(pw.agent.x, pw.agent.z) + 0.02, pw.agent.z); } else ring.visible = false;
         comp.render();
-        if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, scene); }
+        if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, cur); }
       }
       raf = requestAnimationFrame(frame);
     }
@@ -209,11 +379,16 @@ export async function mountStreet(host, o) {
       /** 'behind' | 'pov' | 'explore' (Explore starts a step behind the person the camera is with) */
       setMode(m) {
         if (m === rig.mode) return;
+        if (inside) { // in a room: the same spot, another camera; your person comes in with you when you stop exploring
+          if (m !== 'explore' && !inside.body) { walkers.hold(true); inside.body = true; inside.folk.delete(target.id); }
+          rig.setMode(m); pin.visible = false; onMoved?.(state()); return;
+        }
         if (m === 'explore') { const a = target.agent, h = a.heading + rig.yaw, q = nearestWalkable(plan, a.x - Math.sin(h) * 2.5, a.z - Math.cos(h) * 2.5); explorer.x = q.x; explorer.z = q.z; explorer.heading = a.heading; explorer.gait = 'stop'; explorer.dest = null; }
         rig.setMode(m); pin.visible = false; onMoved?.(state());
       },
       /** follow a townsperson: everyone is somewhere in the town; someone indoors steps out of their door */
       follow(id) {
+        if (inside && inside.body && id !== target.id) leaveNow(); // walking with someone else: back out on the street with them
         const w = walkers.setTarget(id); if (!w) return false;
         target = w; rig.snap(); pin.visible = false; onMoved?.(state()); return true;
       },
@@ -221,12 +396,18 @@ export async function mountStreet(host, o) {
       has(id) { const b = B(id); return !!b && !b.gone; },
       /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */
       setGait(g) {
-        if (rig.mode === 'explore') { setGait(explorer, g); if (g !== 'stop' && !explorer.dest) explorer.cruise = true; if (g === 'stop') explorer.cruise = false; }
+        if (inside) { const me = inside.me; if (g !== 'stop') standUp(); setGait(me, g); if (g !== 'stop' && !me.dest) me.cruise = true; if (g === 'stop') { me.cruise = false; inside.mx.route = null; } }
+        else if (rig.mode === 'explore') { setGait(explorer, g); if (g !== 'stop' && !explorer.dest) explorer.cruise = true; if (g === 'stop') explorer.cruise = false; }
         else walkers.gait(g);
         if (g === 'stop') pin.visible = false;
         onMoved?.(state());
       },
       walkTo,
+      goIn,
+      /** Go into a place now (behind a fade); leave by its door. */
+      enter(id) { if (!inside) enter(id); },
+      leave() { if (inside) leave(); },
+      get inside() { return inside ? { id: inside.id, name: inside.name } : null; },
       /** Flip the drag directions (player setting). */
       setInvert(x, y) { rig.setInvert(x, y); },
       /** Explore: raise (+1) or lower (-1) the eye one step. */
@@ -238,8 +419,13 @@ export async function mountStreet(host, o) {
         /** where a ground point is on screen (client px) */
         screen(x, y, z) { const v = new THREE.Vector3(x, y, z).project(cam), r = el.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; },
         /** stand whoever the camera is with at (x, z) facing heading, stopped (screenshots, UAT) */
-        put(x, z, heading) { const a = controlled(); a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore') { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
-      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
+        /** the room you're in: its spots, furniture, door and who is where (screenshots, tests) */
+        room() { if (!inside) return null; const R = inside.R.room; return { id: inside.id, spec: inside.R.spec, spots: R.spots, door: R.door, size: R.size, stats: R.stats, me: { x: inside.me.x, z: inside.me.z, seat: inside.seat?.name ?? null }, folk: [...inside.folk.values()].map((f) => ({ id: f.id, spot: f.a.spot, verb: f.a.verb, pose: f.a.pose, seated: f.seated, x: f.agent.x, z: f.agent.z, leaving: f.leaving })) }; },
+        sit(name) { const s = inside?.R.room.spots.find((q) => q.name === name); if (s) sitMe(s); return !!inside?.seat && inside.seat === s; },
+        /** the free seats you could take now (names) */
+        freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
+        put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
+      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
 }

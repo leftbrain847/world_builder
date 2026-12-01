@@ -1,5 +1,5 @@
-// Phone memory budget test (iPhone 13 profile). Walks city -> select -> "Walk with" -> city -> someone else -> Eyes -> city,
-// then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
+// Phone memory budget test (iPhone 13 profile). Walks city -> select -> "Walk with" -> city -> someone else -> Eyes -> into the
+// diner and out again (ROOMS=2 times; fails if the heap keeps growing) -> city, then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
 // memory on its own and getContext('2d') starts returning null), if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
 // and depth buffers not included) goes over the budget or the JS heap keeps growing (a leak).
 // iOS Safari kills a page that holds too much memory ("A problem repeatedly occurred"); this is the guard against that.
@@ -35,6 +35,15 @@ server.listen(0, '127.0.0.1', async () => {
     console.log('select', await pick(5)); await p.waitForTimeout(800);
     await p.evaluate(() => document.querySelector('[data-act="street"]').click()); await p.waitForTimeout(500); await waitStreet(); await p.waitForTimeout(4000); const s = await snap('walk with #2');
     await p.evaluate(() => document.querySelector('#views [data-v="pov"]').click()); await p.waitForTimeout(3000); await snap('eyes');
+    // into a place and out again, twice: the room is built on the way in and freed on the way out (no growth)
+    const room = async (what) => p.evaluate((what) => { const S = window.__wb.street; if (what === 'in') S.enter(S.debug.plan.places.find((q) => q.key === 'diner').id); else S.leave(); }, what);
+    const isIn = () => p.evaluate(() => !!window.__wb.street?.inside);
+    let r0 = null;
+    for (let c = 0; c < Number(process.env.ROOMS ?? 2); c++) {
+      await room('in'); await p.waitForTimeout(4000); if (!(await isIn())) errs.push(`room cycle ${c + 1}: did not go inside`); await snap(`room ${c + 1} inside`);
+      await room('out'); await p.waitForTimeout(3000); if (await isIn()) errs.push(`room cycle ${c + 1}: did not come out`); const o2 = await snap(`room ${c + 1} out`);
+      if (c === 0) r0 = o2; else { const g = (o2.heap - r0.heap) / 1048576; console.log(`heap growth over ${c} more room visits: ${g.toFixed(0)} MB`); if (g > Number(process.env.ROOM_LEAK_MB || 15)) errs.push(`heap grew ${g.toFixed(0)} MB over room visits (leak)`); }
+    }
     await p.evaluate(() => document.querySelector('#views [data-v="city"]').click()); await p.waitForTimeout(3000); let e = await snap('city again');
     const heap0 = e.heap;
     for (let c = 0; c < Number(process.env.CYCLES ?? 2); c++) { // leak check: down to the street and back, again and again

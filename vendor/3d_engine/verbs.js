@@ -8,8 +8,13 @@
  *   verbs.menuFor(actor, { kind: 'door', locked: false })  // -> [{ id: 'enter', label: 'Go in', ... }]
  *
  * A verb: { id, label, icon?, when?(actor, target, ctx) -> bool, range?: metres the actor must be within (0 = any),
- *           solo?: true when usable with no controlled actor (an explorer can still "look") }.
+ *           solo?: true when usable with no controlled actor (an explorer can still "look"),
+ *           data?(actor, target, ctx) -> anything the game needs to carry the verb out (a seat, a door side, a climb
+ *           direction); it lands on the menu entry as `data` (null when the verb has none) }.
  */
+import { seatFor, seatSide, aboard, VEHICLES } from './vehicles.js';
+import { climbDir, ladderEnds } from './ladders.js';
+
 export function createVerbs() {
   const kinds = new Map();
   return {
@@ -26,14 +31,18 @@ export function createVerbs() {
         if (!actor && !v.solo) continue;
         if (v.when && !v.when(actor, target, ctx)) continue;
         const far = !!(v.range && ctx.distance != null && ctx.distance > v.range);
-        out.push({ id: v.id, label: v.label, icon: v.icon || null, far, range: v.range || 0 });
+        out.push({ id: v.id, label: v.label, icon: v.icon || null, far, range: v.range || 0, data: v.data ? v.data(actor, target, ctx) : null });
       }
       return out;
     },
   };
 }
 
-/** The engine's starting set: every game gets these and can add more with define(). */
+/**
+ * The engine's starting set: every game gets these and can add more with define().
+ * drive / ride: data {seat, side, role} (the seat they'd take and which door). get_out: data {side}.
+ * climb: data {dir: 'up' | 'down', from: {x, z}} (where the climb starts, so the game can walk there first).
+ */
 export function defaultVerbs() {
   return createVerbs()
     .define('person', [
@@ -45,9 +54,21 @@ export function defaultVerbs() {
       { id: 'enter', label: 'Go in', icon: 'door', range: 1.5, when: (a, d) => !d.locked },
       { id: 'knock', label: 'Knock', icon: 'door', range: 1.5, when: (a, d) => !!d.locked },
     ])
-    .define('ladder', [{ id: 'climb', label: 'Climb', icon: 'up', range: 1.2 }])
+    .define('ladder', [{
+      id: 'climb', label: 'Climb', icon: 'up', range: 1.2, when: (a) => !a?.climb,
+      data: (a, l) => { const dir = climbDir(a, l), e = l.top != null ? ladderEnds(l) : null, p = e ? (dir === 'up' ? e.foot : e.landing) : { y: 0, x: l.x, z: l.z }; return { dir, from: { x: p.x, z: p.z } }; },
+    }])
     .define('vehicle', [
-      { id: 'drive', label: 'Drive', icon: 'car', range: 2, when: (a, v) => !v.driver },
-      { id: 'ride', label: 'Ride along', icon: 'car', range: 2, when: (a, v) => !!v.driver && (v.seats ?? 1) > 0 },
-    ]);
+      { id: 'drive', label: 'Drive', icon: 'car', range: 2, when: (a, v) => !v.driver && !aboard(v, a), data: (a, v) => seat(v, true) },
+      { id: 'ride', label: 'Ride along', icon: 'car', range: 2, when: (a, v) => !!v.driver && !aboard(v, a) && !!seatFor(v, false), data: (a, v) => seat(v, false) },
+      { id: 'get_out', label: 'Get out', icon: 'car', when: (a, v) => aboard(v, a), data: (a, v) => ({ side: sideOf(v, a) }) },
+    ])
+    // furniture (interiors.js furniture kinds): seats are free unless taken
+    .define('chair', [SIT]).define('stool', [SIT]).define('bench', [SIT]).define('pew', [SIT])
+    .define('counter', [{ id: 'use', label: 'Use counter', icon: 'hand', range: 1.2 }])
+    .define('bed', [{ id: 'lie', label: 'Lie down', icon: 'bed', range: 1.2, when: (a, b) => !b.taken }])
+    .define('stairs', [{ id: 'climb', label: 'Go up', icon: 'up', range: 1.2 }]);
 }
+const SIT = { id: 'sit', label: 'Sit', icon: 'seat', range: 1.2, when: (a, s) => !s.taken };
+const seat = (v, asDriver) => { const s = seatFor(v, asDriver); return s && { ...s, role: s.seat === 0 ? 'driver' : 'passenger' }; };
+const sideOf = (v, a) => { const s = v.seatOf?.[a.id] ?? (v.driver === a.id ? 0 : 1); return VEHICLES.kinds[v.type] ? seatSide(v, s) : (s === 0 ? 'left' : 'right'); };

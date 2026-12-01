@@ -406,6 +406,8 @@ ul.plain li .muted{font-size:12px}
 /* ---------------------------------------------------------------- the live street */
 .streetlive{position:absolute;inset:0;z-index:2;background:#0d0f12}
 .streetlive .street3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.streetveil{position:absolute;inset:0;background:#0b0c0e;opacity:0;pointer-events:none;transition:opacity .24s ease}
+.streetveil.on{opacity:1}
 .streetwait{position:absolute;inset:0;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;margin:0;color:var(--soft);font-size:14px}
 .spin{width:28px;height:28px;border-radius:50%;border:2px solid var(--fill3);border-top-color:var(--accent);animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}

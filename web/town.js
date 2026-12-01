@@ -19,14 +19,17 @@ export const TOWN_ART = {
   trucks: 4, // parked trucks along the roads
   sun: 3.0,
   night: { dim: 0.55, ramp: 7 }, // share of the exposure taken away at full night
-  windows: { day: 0.04, night: 1.3 }, // lit rooms behind the glass (emissive, warm)
+  windows: { day: 0.04, night: 0.22 }, // rooms behind the glass (emissive, warm): an empty room at night is only faintly lit
+  lit: { color: 0xffb466, room: 1.4, glass: 0.9, per: 0.15 }, // occupied places at night: room glow, dark-glass glow, + per person inside (up to x2)
   plaque: { w: 1.9, h: 0.5, at: 1.45 }, // m: the name board on posts by the door of houses, the church and the works
 };
 const DECK = { docks: 0.5, rail: 0.08, park: 0.12, market: 0.1 }; // m: what open places are floored with, so feet land on it
 const PROPS = ['street_lamp_01', 'fire_hydrant', 'metal_trash_can', 'wooden_barrels_01', 'wooden_crate_01', 'wooden_crate_02', 'painted_wooden_bench', 'barrel_03', 'cardboard_box_01', 'hand_truck'];
 
 // ---------------------------------------------------------------- merging: the whole town becomes one mesh per material
-function collect(bins, obj) {
+// lit: the place's number + 1 (0 = none) stamped on the geometry of window materials, so each place's windows can glow on
+// their own (occupied at night) while the town stays one mesh per material
+function collect(bins, obj, lit = 0) {
   obj.updateMatrixWorld(true);
   obj.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.keep) return;
@@ -38,6 +41,7 @@ function collect(bins, obj) {
     if (!g.attributes.normal) g.computeVertexNormals();
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
     g.applyMatrix4(o.matrixWorld);
+    if (bins.litMats?.has(m)) g.setAttribute('lit', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(lit), 1));
     if (!bins.has(m)) bins.set(m, { geos: [], cast: false });
     const b = bins.get(m); b.geos.push(g); b.cast ||= o.castShadow;
   });
@@ -49,6 +53,26 @@ function flush(bins, parent) {
     for (const g of b.geos) g.dispose();
   }
   bins.clear();
+}
+/**
+ * Per-place window glow: mats get uniforms uLit[n] (0..2 per place, how lit it is) and their glow colour; a vertex's
+ * 'lit' attribute (place number + 1, 0 = none) picks its place. Returns { lit: Float32Array(n), set(night) }.
+ */
+function litGlow(mats, n, L) {
+  const lit = new Float32Array(Math.max(1, n)), glow = mats.map(() => ({ value: new THREE.Color(0, 0, 0) }));
+  mats.forEach((m, k) => {
+    m.onBeforeCompile = (sh) => {
+      sh.uniforms.uLit = { value: lit }; sh.uniforms.uGlow = glow[k];
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nattribute float lit; uniform float uLit[${lit.length}]; varying float vLit;`)
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvLit = lit > 0.5 ? uLit[int(lit + 0.5) - 1] : 0.0;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec3 uGlow; varying float vLit;')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += uGlow * vLit;');
+    };
+    m.customProgramCacheKey = () => `litglow${lit.length}`;
+    m.needsUpdate = true;
+  });
+  const base = new THREE.Color(L.color), K = [L.room, L.glass];
+  return { lit, set(night) { glow.forEach((g, k) => g.value.copy(base).multiplyScalar(night * (K[k] ?? L.glass))); } };
 }
 const shadows = (o) => { o.traverse((m) => { if (m.isMesh) { m.castShadow = !m.material.transparent; m.receiveShadow = true; } }); return o; };
 
@@ -243,6 +267,8 @@ export async function buildTown(world, plan, M, o) {
   const C = { ...TOWN_ART, ...(o.config ?? {}) };
   const U = plan.U, R = plan.C.road, L0 = world.land, W = L0.w, H = L0.h, P = C.pad;
   const group = new THREE.Group(), bins = new Map();
+  bins.litMats = new Set([M.room, M.glassDark]);
+  const litOn = litGlow([M.room, M.glassDark], world.places.length, C.lit);
   const heightAt = (L, x, y) => L.height[Math.min(L.h - 1, Math.max(0, Math.floor(y))) * L.w + Math.min(L.w - 1, Math.max(0, Math.floor(x)))];
   const smoothH = (L, x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
     return (heightAt(L, ix, iy) * (1 - fx) + heightAt(L, ix + 1, iy) * fx) * (1 - fy) + (heightAt(L, ix, iy + 1) * (1 - fx) + heightAt(L, ix + 1, iy + 1) * fx) * fy; };
@@ -355,7 +381,7 @@ export async function buildTown(world, plan, M, o) {
         bg.position.set(F.x, y0, F.z); bg.rotation.y = pl.rot; bg.translateZ(0.05); bg.visible = false; shadows(bg); group.add(bg); rec.boards = bg;
       }
     }
-    collect(bins, obj); rec.h = h;
+    collect(bins, obj, pl.open ? 0 : rec.idx + 1); rec.h = h;
     const top = pl.facade ? pl.facade.toWorld(0, 0.3) : { x: cx, z: cz };
     const fl = new THREE.Mesh(plane(w + 1.6, d + 1.6, 4), floodM); fl.rotation.x = -Math.PI / 2; fl.position.set(cx, 0.45, cz); fl.visible = false; group.add(fl); rec.flood = fl;
     const fire = new THREE.Sprite(fireM); fire.scale.set(w * 0.9, h * 0.8, 1); fire.position.set(top.x, y0 + h * 0.6, top.z); fire.visible = false; group.add(fire); rec.fire = fire;
@@ -438,6 +464,11 @@ export async function buildTown(world, plan, M, o) {
     for (const m of lampGlass) m.emissiveIntensity = night * 8;
     poolM.opacity = night * 0.55; pools.visible = night > 0.02;
     burning = null;
+    // windows of places with people in them glow at night; a full place a little brighter
+    litOn.lit.fill(0);
+    if (night > 0.01) for (const x of w.beings) if (!x.gone && x.at != null && x.at === x.goal) { const i = w.places.findIndex((q) => q.id === x.at); if (i >= 0 && i < litOn.lit.length) litOn.lit[i] = Math.min(2, (litOn.lit[i] || 1 - C.lit.per) + C.lit.per); }
+    for (const b of recs) if (b.open) litOn.lit[b.idx] = 0;
+    litOn.set(night);
     for (const b of recs) {
       b.p = w.places[b.idx] ?? b.p; // the world object is replaced on load, rebuild and shared cities
       const on = b.p.burning > 0; if (on && !burning) burning = b;
@@ -448,7 +479,7 @@ export async function buildTown(world, plan, M, o) {
     }
     return burning;
   }
-  return { group, recs, onTop, lampGlass, pools, update, get burning() { return burning; } };
+  return { group, recs, onTop, lampGlass, pools, update, lit: litOn.lit, get burning() { return burning; } };
 }
 
 // ---------------------------------------------------------------- townsfolk: baked poses drawn instanced, the nearest rigged
@@ -497,7 +528,10 @@ function crowdMaterial() {
   return m;
 }
 
-export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62] };
+export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62],
+  // seated pose: thigh and shin directions (forward, up), hips above the seat (m), what the knees keep from a table top
+  // or a counter face (m), the furthest the thighs tip down and the least they reach forward (share of the thigh), feet off the floor (m)
+  sit: { thigh: [1, -0.08], shin: [0.12, -1], hip: 0.1, under: 0.16, knee: 0.1, maxDrop: 0.85, minReach: 0.25, floor: 0.04 } };
 
 /**
  * The townsfolk: each being gets a model (street_cast.lookFor) and the same outfit in every view. parent: the group
@@ -546,6 +580,40 @@ export function createCrowd(parent, o) {
     return pp.near;
   }
   const tmp = new THREE.Object3D();
+  // there is no sit clip: thighs forward, shins down, hips lowered onto the seat (it.sit: the seat's height, m)
+  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), dir = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion();
+  function aim(bone, child, want) {
+    bone.getWorldPosition(v1); child.getWorldPosition(v2); dir.subVectors(v2, v1).normalize();
+    qa.setFromUnitVectors(dir, want); bone.getWorldQuaternion(qb); qb.premultiply(qa);
+    bone.parent.getWorldQuaternion(qc); bone.quaternion.copy(qc.invert().multiply(qb)); bone.updateMatrixWorld(true);
+  }
+  // it.legs (interior_plan.legRoom): what's in front of the seat. Under a table the knees stay below its top; before a
+  // counter or the pew ahead they come no further than its face, and the shins tuck back so the feet stay on the floor.
+  const kp = new THREE.Vector3(), fp = new THREE.Vector3();
+  function sitPose(n, it) {
+    const r = n.root; r.updateMatrixWorld(true);
+    const bones = n.bones ??= (() => { const f = (k) => r.getObjectByName(k); const b = { hips: f('Hips'), lu: f('LeftUpLeg'), ll: f('LeftLeg'), lf: f('LeftFoot'), ru: f('RightUpLeg'), rl: f('RightLeg'), rf: f('RightFoot') }; return Object.values(b).every(Boolean) ? b : null; })();
+    if (!bones) return;
+    const S = C.sit, fwd = new THREE.Vector3(Math.sin(it.heading), 0, Math.cos(it.heading)), down = new THREE.Vector3(0, -1, 0);
+    bones.hips.getWorldPosition(v1); // the hips first (leg bends don't move them), so the hip joints' height is known
+    r.position.y += it.sit + S.hip * it.sc - v1.y; r.updateMatrixWorld(true);
+    const lg = it.legs, d0 = new THREE.Vector2(S.thigh[0], -S.thigh[1]).normalize();
+    for (const [u, l, f] of [[bones.lu, bones.ll, bones.lf], [bones.ru, bones.rl, bones.rf]]) {
+      u.getWorldPosition(v1); l.getWorldPosition(kp); f.getWorldPosition(fp);
+      const L = v1.distanceTo(kp), Sh = kp.distanceTo(fp), hipAhead = (v1.x - it.x) * fwd.x + (v1.z - it.z) * fwd.z;
+      let h = L * d0.x, drop = L * d0.y;
+      if (lg && Number.isFinite(lg.ahead)) {
+        if (lg.open) { const maxKnee = lg.top - S.under; if (v1.y - drop > maxKnee) { drop = Math.min(S.maxDrop * L, v1.y - maxKnee); h = Math.sqrt(L * L - drop * drop); } }
+        else { const room = lg.ahead - hipAhead - S.knee; if (h > room) { h = Math.max(S.minReach * L, room); drop = Math.sqrt(Math.max(0, L * L - h * h)); } }
+      }
+      aim(u, l, dir.copy(fwd).multiplyScalar(h).addScaledVector(down, drop).normalize().clone());
+      const kneeY = v1.y - drop;
+      let shin;
+      if (kneeY >= Sh) shin = fwd.clone().multiplyScalar(lg && !lg.open && Number.isFinite(lg.ahead) ? 0 : S.shin[0]).add(down).normalize();
+      else { const v = Math.max(0, kneeY - S.floor), back = Math.sqrt(Math.max(0, Sh * Sh - v * v)); shin = fwd.clone().multiplyScalar(-back).addScaledVector(down, v).normalize(); } // tucked back under the seat
+      aim(l, f, shin);
+    }
+  }
   return {
     /** The per-being record ({ model, near }), made (and its model loaded) on first sight. null until the manifest is in. */
     person(b) {
@@ -559,7 +627,7 @@ export function createCrowd(parent, o) {
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
     rootOf(id) { const pp = per.get(id); return pp?.near?.root?.visible ? pp.near.root : null; },
     /**
-     * Draw everyone: items [{ b, x, y, z, heading, speed, sc }], nearest first; the first `near` of them are rigged.
+     * Draw everyone: items [{ b, x, y, z, heading, speed, sc, sit? (seat height: sat down) }], nearest first; the first `near` of them are rigged.
      */
     draw(items, near, dt, t) {
       for (const mod of models.values()) for (const im of mod.inst) im.count = 0;
@@ -577,6 +645,7 @@ export function createCrowd(parent, o) {
           n.walk.weight = n.w; n.run.weight = n.r; n.idle.weight = Math.max(0, 1 - n.w - n.r);
           n.walk.timeScale = Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)); n.run.timeScale = Math.max(0.7, Math.min(1.6, it.speed / 3.4));
           n.mixer.update(dt);
+          if (it.sit != null) sitPose(n, it); // seated: after the clip, bend the legs onto the seat
           continue;
         }
         const pose = moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;

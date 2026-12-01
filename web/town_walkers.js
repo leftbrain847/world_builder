@@ -61,6 +61,7 @@ export function createWalkers(plan, world, o = {}) {
         const w = all.get(b.id);
         if (b.gone) { if (w && w !== target) all.delete(b.id); continue; }
         if (!w) { add(b); continue; }
+        if (w.hold) continue; // gone indoors with you: the room moves them until you come out
         if (w.ctl) { // you're moving them; once they stand idle, the sim's next errand takes them back
           if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise) continue;
           w.ctl = false;
@@ -78,7 +79,7 @@ export function createWalkers(plan, world, o = {}) {
      */
     step(dt, extra = []) {
       for (let i = 0; i < C.routesPerStep && queue.length; i++) { const w = queue.shift(); if (w.wantRoute && all.has(w.id)) routeNow(w); }
-      const out = [...all.values()].filter((w) => w.inside == null);
+      const out = [...all.values()].filter((w) => w.inside == null && !w.hold);
       const done = new Set(step([...out.map((w) => w.agent), ...extra], dt, plan.bounds));
       let mine = false;
       for (const w of out) { const a = w.agent; if (!a.fixed) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
@@ -89,7 +90,7 @@ export function createWalkers(plan, world, o = {}) {
     setTarget(id) {
       const b = B(id); if (!b || b.gone) return null;
       const w = all.get(id) ?? add(b);
-      if (target && target !== w) { const t = target; target = w; t.ctl = false; if (!t.route) settle(t, B(t.id)?.at ?? t.goal); }
+      if (target && target !== w) { const t = target; target = w; t.ctl = false; t.hold = false; if (!t.route) settle(t, B(t.id)?.at ?? t.goal); }
       target = w; comeOut(w); if (!w.route) w.agent.fixed = false;
       return w;
     },
@@ -100,6 +101,13 @@ export function createWalkers(plan, world, o = {}) {
       w.ctl = true; w.inside = null;
       follow(w, findPath(plan, a, s).slice(1), gait || (a.gait === 'stop' ? 'walk' : a.gait));
       return w.route ? s : null;
+    },
+    /** The followed person goes indoors with you (hold) or comes back out at (x, z) facing heading, standing. */
+    hold(on, at = null) {
+      const w = target; if (!w) return;
+      w.hold = !!on; w.route = null; w.wantRoute = false; w.inside = null; w.agent.dest = null; w.agent.cruise = false; w.agent.fixed = true;
+      if (at) { w.agent.x = at.x; w.agent.z = at.z; w.agent.heading = at.heading; }
+      if (!on) w.ctl = true; // they stand where they came out until the sim sends them on
     },
     /** Walk, Run or Stop for the followed person. Walk/Run with nowhere to go keeps going ahead. */
     gait(g) {
