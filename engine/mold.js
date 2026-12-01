@@ -6,6 +6,9 @@
 // Everything else (leaders, feuds, movements, enterprises) is a combination of these.
 // The whole world is one plain, serialisable object. Same seed + same nudges = same history.
 
+import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending } from './skills.js';
+export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS } from './skills.js';
+
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
 
 // ---------------------------------------------------------------- time and chance
@@ -65,6 +68,20 @@ export const DEFAULT_TUNING = {
   electionEveryDays: 5,
   firstElectionDay: 3,
   movementMinMembers: 4,
+  skills: {
+    base: 20, // XP from level 1 to 2; each level after costs `growth` times the one before
+    growth: 1.75,
+    npcMult: 3, // the city grows on its own, slower than under the hand
+    maxLevel: 10,
+    startMax: 4, // natural talent: starting levels run 1..startMax from temperament
+    possessedMult: 1.5, // the hand is a good coach
+    openQuests: 3,
+    actCooldown: 6, // ticks before the same act on the same person teaches again
+    soloCooldown: 12,
+    comboWindow: 4, // ticks between acts that keep a streak alive
+    comboStep: 0.1, // +10% XP per streak step
+    comboMax: 11, // up to double XP
+  },
 };
 
 // ---------------------------------------------------------------- world creation
@@ -87,6 +104,8 @@ export function createWorld(lens, seed, tuning = {}) {
     roles: {}, // emergent: who holds what, e.g. roles.mayor
     movements: [],
     meta: { ripples: 0, appliedNudges: [] },
+    possessed: null,
+    skillDefs: lens.skills ? skillDefs(lens) : null,
   };
   lens.build(st, api);
   // seed bonds: lens can pre-link kin/coworkers; everyone else starts as strangers
@@ -146,6 +165,7 @@ export function addBeing(st, spec) {
   const home = placeById(st, b.home);
   if (home) { b.x = home.x + home.w / 2; b.y = home.y + home.h / 2; }
   st.beings.push(b);
+  initSkills(st, b);
   return b;
 }
 export const beingById = (st, id) => st.beings.find((b) => b.id === id);
@@ -153,6 +173,7 @@ export const placeById = (st, id) => st.places.find((p) => p.id === id);
 export const present = (st, placeId) => st.beings.filter((b) => !b.gone && b.at === placeId && b.goal === placeId);
 
 export function remember(st, b, m) {
+  if ((m.valence ?? 0) < 0 && mod(b, 'stoic')) m = { ...m, valence: m.valence * (1 - Math.min(0.8, mod(b, 'stoic'))) };
   const mem = { t: st.tick, ...m };
   b.memories.push(mem);
   if (Math.abs(m.valence ?? 0) >= 0.5) b.notable++;
@@ -220,7 +241,7 @@ export function step(st, lens) {
     b.needs.hunger = clamp(b.needs.hunger + T.hungerPerTick);
     b.needs.rest = clamp(b.needs.rest + (hour >= 22 || hour < 6 ? T.restPerTick * 1.5 : T.restPerTick));
     b.needs.social = clamp(b.needs.social + T.socialPerTick);
-    if (st.tick >= b.lockUntil && st.tick >= b.jailedUntil) {
+    if (st.tick >= b.lockUntil && st.tick >= b.jailedUntil && b.id !== st.possessed) {
       if (b.at === b.goal || st.tick % 3 === b.id % 3) chooseGoal(st, lens, b, hour);
     }
     move(st, b);
@@ -239,7 +260,8 @@ export function step(st, lens) {
     const place = placeById(st, placeId);
     const asleep = (hour >= 23 || hour < 6) && place.props?.includes('home');
     for (const a of group) {
-      if (!chance(st, T.encounterChance * (place.social ?? 1) * (asleep ? 0.1 : 1))) continue;
+      if (a.id === st.possessed) continue; // the hand chooses for them
+      if (!chance(st, T.encounterChance * (place.social ?? 1) * (asleep ? 0.1 : 1) * (1 + mod(a, 'social')))) continue;
       const others = group.filter((o) => o !== a);
       const b = pickWeighted(st, others, (o) => 1 + (peekBond(st, a.id, o.id)?.trust ?? 0) * 2 + (peekBond(st, a.id, o.id)?.grudge ?? 0));
       if (b) encounter(st, lens, a, b, place);
@@ -247,6 +269,8 @@ export function step(st, lens) {
   }
 
   lens.tick?.(st, api);
+  if (st.possessed != null && st.tick % 3 === 0) tickQuests(st, lens, api);
+  if (st.tick % 6 === 0) checkMilestones(st, lens, api);
 
   // daily rhythms: wages, ladder, roles, movements, elections
   if (st.tick % TICKS_PER_DAY === TICKS_PER_DAY - 1) endOfDay(st, lens);
@@ -335,6 +359,7 @@ function move(st, b) {
 
 function arrive(st, b, p) {
   b.at = p.id;
+  (b.visited ??= {})[p.id] = 1;
 }
 
 function satisfy(st, lens, b) {
@@ -349,63 +374,122 @@ function satisfy(st, lens, b) {
   const others = present(st, p.id).length - 1;
   if (others > 0) b.needs.social = clamp(b.needs.social - 0.02 * Math.min(others, 4));
   if (p.props?.includes('leisure') && b.cash > 2 && chance(st, 0.05)) { b.cash -= 1; p.till = (p.till ?? 0) + 1; }
+  // time spent somewhere teaches something
+  const px = lens.placeXp?.(st, b, p, hourOf(st.tick));
+  if (px) for (const k in px) gainXp(st, lens, b, k, px[k]);
 }
 
 // ---------------------------------------------------------------- encounters
-// The engine decides what kind of collision happens from traits, bonds, needs and beliefs.
+// The engine decides what kind of collision happens from traits, skills, perks, bonds, needs and beliefs.
 // The lens only supplies words. That keeps every outcome inside the physics.
-export function encounter(st, lens, a, b, place) {
+// `forced` is a kind chosen by the player for a possessed being; the outcome is still rolled.
+export const ACTS = ['chat', 'gossip', 'court', 'loan', 'tip', 'collect', 'investigate', 'recruit', 'argue', 'swindle', 'fight', 'reconcile'];
+
+export function actAvailable(st, a, b, kind) {
+  const bd = peekBond(st, a.id, b.id);
+  switch (kind) {
+    case 'loan': return a.cash >= 6;
+    case 'tip': return true;
+    case 'collect': return (b.owes[a.id] ?? 0) > 0;
+    case 'swindle': return b.cash > 0;
+    case 'recruit': return !!a.movement && b.movement !== a.movement;
+    case 'reconcile': return !!bd && bd.grudge > 0.15;
+    case 'court': return a.age > 18 && b.age > 18 && !bd?.couple;
+    case 'gossip': return Object.keys(a.beliefs).some((k) => a.beliefs[k].strength > 0.15 && k !== `about:${b.id}`);
+    default: return true;
+  }
+}
+
+// odds the player sees before acting; the same numbers the roll uses
+export function actOdds(st, a, b, kind) {
+  const bd = peekBond(st, a.id, b.id) ?? { trust: 0, grudge: 0, romance: 0 };
+  const ta = a.traits, tb = b.traits;
+  switch (kind) {
+    case 'swindle': return { label: 'Get away with it', p: clamp(1 - (0.2 + tb.curiosity * 0.5 + mod(b, 'catch') - mod(a, 'stealth') - skillLevel(a, 'cunning') * 0.03)) };
+    case 'fight': return { label: 'Win', p: clamp(0.5 + (ta.nerve - tb.nerve) * 0.5 + (mod(a, 'fight') - mod(b, 'fight')) + (skillLevel(a, 'grit') - skillLevel(b, 'grit')) * 0.03, 0.05, 0.95) };
+    case 'court': return { label: 'They warm to you', p: clamp(0.25 + tb.warmth * 0.3 + Math.max(0, bd.trust) * 0.4 + mod(a, 'charm') + skillLevel(a, 'charisma') * 0.025 - bd.grudge * 0.5, 0.03, 0.95) };
+    case 'recruit': return { label: 'They join', p: clamp(0.2 + (b.beliefs.sky?.strength ?? 0) * 0.6 + tb.piety * 0.3 + Math.max(0, bd.trust) * 0.3 + mod(a, 'recruit'), 0, 0.9) };
+    case 'gossip': return { label: 'They believe you', p: clamp(0.25 + (1 - tb.curiosity) * 0.25 + Math.max(0, bd.trust) * 0.4 + mod(a, 'persuade')) };
+    case 'reconcile': return { label: 'They forgive you', p: clamp(0.3 + tb.warmth * 0.4 + mod(a, 'reconcile') + skillLevel(a, 'kindness') * 0.03 - bd.grudge * 0.25, 0.05, 0.95) };
+    case 'collect': return { label: 'They can pay', p: b.cash >= (b.owes[a.id] ?? 0) ? 1 : 0 };
+    case 'investigate': return { label: 'Learn something', p: clamp(0.45 + ta.curiosity * 0.3 + mod(a, 'insight') + skillLevel(a, 'curiosity') * 0.03, 0.1, 0.98) };
+    default: return null;
+  }
+}
+
+export function encounter(st, lens, a, b, place, forced) {
   const bd = bond(st, a.id, b.id);
   const first = bd.met === 0;
   bd.met++;
+  if (first) {
+    const ft = mod(a, 'firstTrust') + mod(b, 'firstTrust');
+    if (ft) bd.trust = clamp(bd.trust + ft, -1, 1);
+  }
   const ta = a.traits, tb = b.traits;
   const opinionOfB = a.beliefs[`about:${b.id}`];
   const sour = (opinionOfB?.claim === 'crook' ? opinionOfB.strength : 0) + bd.grudge;
-  const options = [
-    ['chat', 2 + ta.warmth * 2 + bd.trust - sour],
-    ['gossip', 1 + ta.curiosity * 1.5 + (Object.keys(a.beliefs).length ? 1 : 0)],
-    ['argue', 0.12 + (1 - ta.warmth) * 0.5 + sour * 1.2 + (a.needs.rest > 0.8 ? 0.3 : 0)],
-    ['loan', a.cash > 15 && b.cash < 5 ? 0.6 + ta.warmth + ta.ambition * 0.5 : 0],
-    ['tip', ta.ambition > 0.5 ? 0.4 + bd.trust : 0],
-    ['swindle', ta.honesty < 0.3 && b.cash > 3 ? 0.1 + (1 - ta.honesty) * 0.5 + ta.ambition * 0.3 : 0],
-    ['court', !first && ta.warmth > 0.45 && tb.warmth > 0.45 && a.age > 18 && b.age > 18 && Math.abs(a.age - b.age) < 15 && !hasPartner(st, a, b) && !hasPartner(st, b, a) ? 0.3 + bd.trust : 0],
-    ['fight', bd.grudge > 0.8 && ta.nerve > 0.55 ? bd.grudge * ta.nerve * 1.5 : 0],
-    ['recruit', a.movement && !b.movement ? 0.8 + ta.ambition : 0],
-    ['collect', a.owes && b.owes[a.id] > 0 ? 1.5 : 0],
-  ];
-  const kind = pickWeighted(st, options, (o) => o[1])?.[0] ?? 'chat';
+  const w = (k) => mod(a, 'w:' + k);
+  let kind = forced;
+  if (!kind) {
+    const options = [
+      ['chat', 2 + ta.warmth * 2 + bd.trust - sour + w('chat')],
+      ['gossip', 1 + ta.curiosity * 1.5 + (Object.keys(a.beliefs).length ? 1 : 0) + w('gossip')],
+      ['argue', 0.12 + (1 - ta.warmth) * 0.5 + sour * 1.2 + (a.needs.rest > 0.8 ? 0.3 : 0) + w('argue')],
+      ['loan', a.cash > 15 && b.cash < 5 ? 0.6 + ta.warmth + ta.ambition * 0.5 + w('loan') : 0],
+      ['tip', ta.ambition > 0.5 ? 0.4 + bd.trust + w('tip') : 0],
+      ['swindle', (ta.honesty < 0.3 || mod(a, 'w:swindle') > 0) && b.cash > 3 ? 0.1 + (1 - ta.honesty) * 0.5 + ta.ambition * 0.3 + w('swindle') : 0],
+      ['court', !first && ta.warmth > 0.45 && tb.warmth > 0.45 && a.age > 18 && b.age > 18 && Math.abs(a.age - b.age) < 15 && !hasPartner(st, a, b) && !hasPartner(st, b, a) ? 0.3 + bd.trust + w('court') : 0],
+      ['fight', bd.grudge > 0.8 && ta.nerve > 0.55 ? bd.grudge * ta.nerve * 1.5 + w('fight') : 0],
+      ['recruit', a.movement && !b.movement ? 0.8 + ta.ambition + w('recruit') : 0],
+      ['collect', b.owes[a.id] > 0 ? 1.5 : 0],
+      ['reconcile', bd.grudge > 0.3 ? mod(a, 'reconcile') * 3 + w('reconcile') : 0],
+      ['investigate', ta.curiosity > 0.6 ? 0.3 + w('investigate') : w('investigate')],
+    ];
+    kind = pickWeighted(st, options, (o) => o[1])?.[0] ?? 'chat';
+  } else if (!actAvailable(st, a, b, kind)) {
+    kind = 'chat';
+  }
   const ctx = { a, b, place, first, bd };
   const T = lens.text;
+  const out = { kind, ok: true, text: '' };
+  const odds = actOdds(st, a, b, kind);
 
   switch (kind) {
     case 'chat': {
       const warmth = (ta.warmth + tb.warmth) / 2;
-      bd.trust = clamp(bd.trust + 0.05 + warmth * 0.08, -1, 1);
+      bd.trust = clamp(bd.trust + (0.05 + warmth * 0.08) * (1 + mod(a, 'trustGain')), -1, 1);
       if (first) logEvent(st, { type: 'meet', who: [a.id, b.id], where: place.id, weight: 0.3, text: T.meet(ctx) });
       if (bd.trust > 0.6 && !bd.friends) {
         bd.friends = true;
         logEvent(st, { type: 'friends', who: [a.id, b.id], where: place.id, weight: 1.5, text: T.friends(ctx) });
         remember(st, a, { kind: 'friend', who: b.id, where: place.id, valence: 0.6, text: `Became friends with ${b.name}`, shapes: { warmth: +1 } });
         remember(st, b, { kind: 'friend', who: a.id, where: place.id, valence: 0.6, text: `Became friends with ${a.name}`, shapes: { warmth: +1 } });
+        out.text = 'friends';
       }
       break;
     }
     case 'gossip': {
-      const keys = Object.keys(a.beliefs).filter((k) => a.beliefs[k].strength > 0.25 && k !== `about:${b.id}`);
+      const keys = Object.keys(a.beliefs).filter((k) => a.beliefs[k].strength > 0.15 && k !== `about:${b.id}`);
       if (!keys.length) { bd.trust = clamp(bd.trust + 0.03, -1, 1); break; }
       const key = pickWeighted(st, keys, (k) => a.beliefs[k].strength);
       const bel = a.beliefs[key];
-      const credulity = 0.25 + (1 - tb.curiosity) * 0.25 + Math.max(0, bd.trust) * 0.4;
-      if (chance(st, st.tuning.gossipChance)) {
+      const credulity = odds.p;
+      if (forced || chance(st, st.tuning.gossipChance)) {
         believe(st, b, key, bel.claim, bel.strength * credulity, a.id);
         bd.trust = clamp(bd.trust + 0.03, -1, 1);
         if (key.startsWith('sky')) { b.oddities += 0.34; }
-        const w = key.startsWith('sky') ? 1.2 : 0.6;
-        logEvent(st, { type: 'gossip', who: [a.id, b.id], where: place.id, weight: w, key, claim: bel.claim, text: T.gossip(ctx, key, bel.claim, st) });
+        const wt = key.startsWith('sky') ? 1.2 : 0.6;
+        logEvent(st, { type: 'gossip', who: [a.id, b.id], where: place.id, weight: wt, key, claim: bel.claim, text: T.gossip(ctx, key, bel.claim, st) });
+        // eavesdroppers pick it up too
+        for (const o of present(st, place.id)) {
+          if (o === a || o === b || !mod(o, 'eavesdrop')) continue;
+          if (chance(st, mod(o, 'eavesdrop'))) { believe(st, o, key, bel.claim, bel.strength * 0.5, a.id); gainXp(st, lens, o, 'curiosity', 2); }
+        }
       }
       break;
     }
     case 'argue': {
+      if (!forced && mod(a, 'reconcile') && chance(st, mod(a, 'reconcile'))) { kind = out.kind = 'reconcile'; return finishReconcile(st, lens, a, b, place, bd, ctx, out, true); }
       bd.trust = clamp(bd.trust - 0.15, -1, 1);
       bd.grudge = clamp(bd.grudge + 0.25 + (1 - tb.warmth) * 0.15, 0, 2);
       const ev = logEvent(st, { type: 'argue', who: [a.id, b.id], where: place.id, weight: bd.grudge > 1 ? 2.2 : 1, text: T.argue(ctx) });
@@ -419,13 +503,16 @@ export function encounter(st, lens, a, b, place) {
       }
       break;
     }
+    case 'reconcile':
+      return finishReconcile(st, lens, a, b, place, bd, ctx, out, chance(st, odds.p));
     case 'loan': {
-      const amt = Math.min(Math.floor(a.cash * 0.4), 10 + Math.floor(rand(st) * 15));
+      const amt = Math.max(1, Math.min(Math.floor(a.cash * 0.4), 10 + Math.floor(rand(st) * 15)));
       a.cash -= amt; b.cash += amt;
       b.owes[a.id] = (b.owes[a.id] ?? 0) + amt;
-      bd.trust = clamp(bd.trust + 0.15, -1, 1);
+      bd.trust = clamp(bd.trust + 0.15 * (1 + mod(a, 'trustGain')), -1, 1);
       logEvent(st, { type: 'loan', who: [a.id, b.id], where: place.id, weight: 1.2, amt, text: T.loan(ctx, amt) });
       remember(st, b, { kind: 'debt', who: a.id, where: place.id, valence: 0.4, text: `Borrowed $${amt} from ${a.name}` });
+      out.text = `$${amt}`;
       break;
     }
     case 'collect': {
@@ -434,7 +521,13 @@ export function encounter(st, lens, a, b, place) {
         b.cash -= due; a.cash += due; delete b.owes[a.id];
         bd.trust = clamp(bd.trust + 0.1, -1, 1);
         logEvent(st, { type: 'repaid', who: [b.id, a.id], where: place.id, weight: 0.8, text: T.repaid(ctx, due) });
+      } else if (mod(a, 'forgive')) {
+        delete b.owes[a.id];
+        bd.trust = clamp(bd.trust + 0.35, -1, 1);
+        logEvent(st, { type: 'forgiven', who: [a.id, b.id], where: place.id, weight: 2, text: T.forgiven(ctx, due) });
+        remember(st, b, { kind: 'mercy', who: a.id, where: place.id, valence: 0.9, text: `${a.name} forgave my $${due}`, shapes: { warmth: +1 }, weight: 2 });
       } else {
+        out.ok = false;
         bd.grudge = clamp(bd.grudge + 0.3, 0, 2);
         bd.trust = clamp(bd.trust - 0.2, -1, 1);
         logEvent(st, { type: 'default', who: [a.id, b.id], where: place.id, weight: 1.8, text: T.defaulted(ctx, due) });
@@ -444,18 +537,21 @@ export function encounter(st, lens, a, b, place) {
       break;
     }
     case 'tip': {
-      const amt = 3 + Math.floor(rand(st) * 12);
+      const amt = Math.round((3 + Math.floor(rand(st) * 12)) * (1 + mod(a, 'tipMult')));
       b.cash += amt;
       bd.trust = clamp(bd.trust + 0.12, -1, 1);
       logEvent(st, { type: 'tip', who: [a.id, b.id], where: place.id, weight: 0.9, amt, text: T.tip(ctx, amt) });
       remember(st, b, { kind: 'tip', who: a.id, where: place.id, valence: 0.5, text: `A tip from ${a.name} paid $${amt}`, shapes: { ambition: +1 } });
+      if (mod(a, 'cut')) a.cash += Math.round(amt * mod(a, 'cut'));
+      out.text = `$${amt}`;
       break;
     }
     case 'swindle': {
-      const amt = Math.min(b.cash, 2 + Math.floor(rand(st) * 10));
+      const amt = Math.min(b.cash, Math.round((2 + Math.floor(rand(st) * 10)) * (1 + mod(a, 'take'))));
       b.cash -= amt; a.cash += amt;
       a.drama += 0.5;
-      const caught = chance(st, 0.2 + tb.curiosity * 0.5);
+      const caught = !chance(st, odds.p);
+      out.ok = !caught; out.text = `$${amt}`;
       if (caught) {
         bd.grudge = clamp(bd.grudge + 0.8, 0, 2);
         bd.trust = clamp(bd.trust - 0.6, -1, 1);
@@ -470,39 +566,88 @@ export function encounter(st, lens, a, b, place) {
       break;
     }
     case 'court': {
-      bd.romance = clamp(bd.romance + 0.2 + rand(st) * 0.15);
-      if (bd.romance >= 0.8 && !bd.couple) {
+      const warm = forced ? chance(st, odds.p) : true;
+      if (!warm) {
+        out.ok = false;
+        bd.trust = clamp(bd.trust - 0.05, -1, 1);
+        logEvent(st, { type: 'rebuff', who: [a.id, b.id], where: place.id, weight: 0.8, text: T.rebuff(ctx) });
+        remember(st, a, { kind: 'rebuff', who: b.id, where: place.id, valence: -0.4, text: `${b.name} turned me down` });
+        break;
+      }
+      bd.romance = clamp(bd.romance + (0.2 + rand(st) * 0.15) * (1 + mod(a, 'charm')));
+      if (bd.romance >= 0.8 && !bd.couple && !hasPartner(st, a, b) && !hasPartner(st, b, a)) {
         bd.couple = true;
         logEvent(st, { type: 'couple', who: [a.id, b.id], where: place.id, weight: 2.5, text: T.couple(ctx) });
         remember(st, a, { kind: 'love', who: b.id, where: place.id, valence: 0.9, text: `Fell for ${b.name}`, shapes: { warmth: +1 }, weight: 2 });
         remember(st, b, { kind: 'love', who: a.id, where: place.id, valence: 0.9, text: `Fell for ${a.name}`, shapes: { warmth: +1 }, weight: 2 });
+        out.text = 'couple';
       }
       break;
     }
     case 'fight': {
-      const aWins = chance(st, 0.5 + (ta.nerve - tb.nerve) * 0.5);
-      const [w, l] = aWins ? [a, b] : [b, a];
-      l.needs.rest = 1; l.lockUntil = st.tick + 12; l.goal = l.home;
+      const aWins = chance(st, odds.p);
+      const [wn, l] = aWins ? [a, b] : [b, a];
+      out.ok = aWins;
+      l.needs.rest = 1; l.lockUntil = st.tick + 12; if (l.id !== st.possessed) l.goal = l.home;
       bd.grudge = clamp(bd.grudge + 0.4, 0, 2);
-      const ev = logEvent(st, { type: 'fight', who: [w.id, l.id], where: place.id, weight: 3.5, text: T.fight({ ...ctx, w, l }) });
-      remember(st, w, { kind: 'fight', who: l.id, where: place.id, valence: -0.4, text: `Put ${l.name} down at the ${place.name}`, shapes: { nerve: +1, warmth: -1 }, weight: ev.weight });
-      remember(st, l, { kind: 'beaten', who: w.id, where: place.id, valence: -0.9, text: `${w.name} beat me at the ${place.name}`, shapes: { nerve: -1 }, weight: ev.weight });
-      lens.onFight?.(st, api, w, l, place);
+      const ev = logEvent(st, { type: 'fight', who: [wn.id, l.id], where: place.id, weight: 3.5, text: T.fight({ ...ctx, w: wn, l }) });
+      remember(st, wn, { kind: 'fight', who: l.id, where: place.id, valence: -0.4, text: `Put ${l.name} down at the ${place.name}`, shapes: { nerve: +1, warmth: -1 }, weight: ev.weight });
+      remember(st, l, { kind: 'beaten', who: wn.id, where: place.id, valence: -0.9, text: `${wn.name} beat me at the ${place.name}`, shapes: { nerve: -1 }, weight: ev.weight });
+      gainXp(st, lens, wn, 'grit', 6); gainXp(st, lens, l, 'grit', 3);
+      lens.onFight?.(st, api, wn, l, place);
       break;
     }
     case 'recruit': {
       const m = st.movements.find((x) => x.id === a.movement);
-      if (m && chance(st, Math.min(0.9, 0.2 + (b.beliefs.sky?.strength ?? 0) * 0.6 + tb.piety * 0.3 + Math.max(0, bd.trust) * 0.3))) {
+      if (m && chance(st, odds.p)) {
         joinMovement(st, lens, b, m, a);
       } else if (m) {
+        out.ok = false;
         bd.trust = clamp(bd.trust - 0.05, -1, 1);
         believe(st, b, `about:${a.id}`, 'zealot', 0.3, b.id);
       }
       break;
     }
+    case 'investigate': {
+      const ok = chance(st, odds.p);
+      out.ok = ok;
+      if (ok) {
+        a.known ??= {};
+        a.known[b.id] = st.tick;
+        // learn their strongest belief and what they really think of you
+        const top = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength)[0];
+        if (top) believe(st, a, top[0], top[1].claim, top[1].strength * 0.3, b.id);
+        if (tb.honesty < 0.3) believe(st, a, `about:${b.id}`, 'crook', 0.5, a.id);
+        out.text = top ? top[1].claim : '';
+        logEvent(st, { type: 'investigate', who: [a.id, b.id], where: place.id, weight: 0.5, text: T.investigate(ctx, top) });
+      } else {
+        bd.trust = clamp(bd.trust - 0.08, -1, 1);
+        logEvent(st, { type: 'nosy', who: [a.id, b.id], where: place.id, weight: 0.6, text: T.nosy(ctx) });
+      }
+      break;
+    }
   }
+  awardXp(st, lens, a, b, kind, out.ok);
   a.needs.social = clamp(a.needs.social - 0.1);
   b.needs.social = clamp(b.needs.social - 0.1);
+  return out;
+}
+
+function finishReconcile(st, lens, a, b, place, bd, ctx, out, ok) {
+  out.ok = ok;
+  if (ok) {
+    bd.grudge = Math.max(0, bd.grudge - 0.6);
+    bd.trust = clamp(bd.trust + 0.2, -1, 1);
+    if (bd.feud && bd.grudge < 0.6) { bd.feud = false; delete a.beliefs[`about:${b.id}`]; delete b.beliefs[`about:${a.id}`]; }
+    logEvent(st, { type: 'reconcile', who: [a.id, b.id], where: place.id, weight: 1.6, text: lens.text.reconcile(ctx) });
+    remember(st, b, { kind: 'peace', who: a.id, where: place.id, valence: 0.6, text: `Made peace with ${a.name}`, shapes: { warmth: +1 } });
+    remember(st, a, { kind: 'peace', who: b.id, where: place.id, valence: 0.6, text: `Made peace with ${b.name}`, shapes: { warmth: +1 } });
+  } else {
+    bd.grudge = clamp(bd.grudge + 0.1, 0, 2);
+    logEvent(st, { type: 'cold', who: [a.id, b.id], where: place.id, weight: 0.8, text: lens.text.coldShoulder(ctx) });
+  }
+  awardXp(st, lens, a, b, 'reconcile', ok);
+  return out;
 }
 
 function hasPartner(st, a, except) {
@@ -571,8 +716,10 @@ function climbLadder(st, lens, b) {
 function endOfDay(st, lens) {
   for (const b of st.beings) {
     if (b.gone) continue;
-    const w = lens.wage(st, b);
+    const w = Math.round(lens.wage(st, b) * (1 + mod(b, 'wage')));
     if (w > 0) b.cash += w;
+    const dx = lens.dailyXp?.(st, b);
+    if (dx) for (const k in dx) gainXp(st, lens, b, k, dx[k]);
     if (b.cash < 0) b.cash = 0;
     climbLadder(st, lens, b);
     for (const k in b.beliefs) { b.beliefs[k].strength *= 0.985; if (b.beliefs[k].strength < 0.05) delete b.beliefs[k]; }
@@ -598,10 +745,10 @@ function endOfDay(st, lens) {
   for (const p of st.places) {
     if (!p.props?.includes('work')) continue;
     const staff = st.beings.filter((b) => !b.gone && b.work === p.id);
-    const top = topBy(staff, (b) => standing(st, b) + b.traits.ambition);
+    const top = topBy(staff, (b) => standing(st, b) + b.traits.ambition + mod(b, 'boss'));
     const cur = beingById(st, p.boss);
-    const margin = cur && !cur.gone && cur.work === p.id ? standing(st, cur) + cur.traits.ambition + 0.6 : -Infinity;
-    if (top && p.boss !== top.id && staff.length > 1 && standing(st, top) + top.traits.ambition > margin) {
+    const margin = cur && !cur.gone && cur.work === p.id ? standing(st, cur) + cur.traits.ambition + mod(cur, 'boss') + 0.6 : -Infinity;
+    if (top && p.boss !== top.id && staff.length > 1 && standing(st, top) + top.traits.ambition + mod(top, 'boss') > margin) {
       const old = beingById(st, p.boss);
       p.boss = top.id;
       if (old) logEvent(st, { type: 'boss', who: [top.id, old.id], where: p.id, weight: 2, text: lens.text.newBoss(p, top, old) });
@@ -613,6 +760,7 @@ function endOfDay(st, lens) {
   const isElection = (d) => d >= E.firstElectionDay && (d - E.firstElectionDay) % E.electionEveryDays === 0;
   if (isElection(day + 1)) announceRace(st, lens, day + 1);
   if (isElection(day)) election(st, lens);
+  checkMilestones(st, lens, api);
 }
 
 export function standing(st, b) {
@@ -622,7 +770,7 @@ export function standing(st, b) {
     if (x !== b.id && y !== b.id) continue;
     s += st.bonds[k].trust - st.bonds[k].grudge * 0.5;
   }
-  return s + Math.log10(1 + b.cash) * 0.5;
+  return s + Math.log10(1 + b.cash) * 0.5 + mod(b, 'standing') + totalLevel(b) * 0.05;
 }
 function standingInside(st, b, ids) {
   let s = b.traits.ambition;
@@ -653,7 +801,7 @@ function election(st, lens) {
   if (cands.length < 2) return;
   const votes = new Map(cands.map((c) => [c.id, 0]));
   for (const v of alive) {
-    const choice = topBy(cands, (c) => (c === v ? 2 : 0) + (peekBond(st, v.id, c.id)?.trust ?? 0) - (peekBond(st, v.id, c.id)?.grudge ?? 0) + (v.beliefs[`about:${c.id}`]?.claim === 'crook' ? -1 : 0) + (v.movement && c.movement === v.movement ? 0.8 : 0) + rand(st) * 0.3);
+    const choice = topBy(cands, (c) => (c === v ? 2 : 0) + (peekBond(st, v.id, c.id)?.trust ?? 0) - (peekBond(st, v.id, c.id)?.grudge ?? 0) + (v.beliefs[`about:${c.id}`]?.claim === 'crook' ? -1 : 0) + (v.movement && c.movement === v.movement ? 0.8 : 0) + mod(c, 'campaign') * 0.25 + rand(st) * 0.3);
     votes.set(choice.id, votes.get(choice.id) + 1);
   }
   const winner = topBy(cands, (c) => votes.get(c.id) + c.id * 1e-6);
@@ -696,7 +844,7 @@ export function applyNudge(st, lens, n) {
     case 'move': {
       const b = beingById(st, n.being), p = placeById(st, n.place);
       if (!b || b.gone || !p) return logEvent(st, { type: 'nudge_miss', weight: 0, nudge: n.id, text: 'The hand closed on nothing.' });
-      if (b.awareness >= 4 && chance(st, 0.7)) {
+      if ((b.awareness >= 4 && chance(st, 0.7)) || (b.id !== st.possessed && mod(b, 'resistHand') && chance(st, mod(b, 'resistHand')))) {
         // resisting: they feel it coming and refuse to stay put
         b.lockUntil = 0; b.goal = b.home;
         b.oddities++;
@@ -745,6 +893,63 @@ export function applyNudge(st, lens, n) {
       }
       return;
     }
+    case 'possess': {
+      const b = beingById(st, n.being);
+      if (!b || b.gone) return;
+      const prev = beingById(st, st.possessed);
+      if (prev && prev !== b) release(st, lens, prev);
+      st.possessed = b.id;
+      b.possessedTimes = (b.possessedTimes ?? 0) + 1;
+      b.goal = b.at ?? b.goal; b.lockUntil = 0;
+      if (b.awareness >= 3) { b.oddities += 0.5; remember(st, b, { kind: 'possessed', valence: 0.2, text: lens.hand.possessedMemory() }); }
+      logEvent(st, { type: 'possess', who: [b.id], where: b.at, weight: 1, hand: true, nudge: n.id, text: lens.hand.possess(b) });
+      return;
+    }
+    case 'release': {
+      const b = beingById(st, st.possessed);
+      if (b) release(st, lens, b, n.id);
+      return;
+    }
+    case 'walk': {
+      const b = beingById(st, st.possessed), p = placeById(st, n.place);
+      if (!b || !p || b.jailedUntil > st.tick) return;
+      b.goal = p.id;
+      return;
+    }
+    case 'act': {
+      const a = beingById(st, st.possessed), b = beingById(st, n.target);
+      if (!a || !b || b.gone || a.at == null || a.at !== b.at || a.jailedUntil > st.tick) return;
+      const key = n.kind + ':' + b.id;
+      const fresh = st.tick - (a.cool[key] ?? -1e9) >= st.tuning.skills.actCooldown;
+      a.cool[key] = st.tick;
+      // repeating the same move on the same person right away teaches little; digging twice into one person too
+      const combo = comboStep(st);
+      st.xpScale = (fresh ? 1 : 0.1) * (n.kind === 'investigate' && a.known?.[b.id] ? 0.25 : 1) * combo;
+      const out = encounter(st, lens, a, b, placeById(st, a.at), n.kind);
+      delete st.xpScale;
+      if (!out.ok) st.meta.combo = 0;
+      st.meta.lastAct = { t: st.tick, kind: out.kind, ok: out.ok, text: out.text, target: b.id, nudge: n.id };
+      return;
+    }
+    case 'solo': {
+      const a = beingById(st, st.possessed), p = placeById(st, a?.at);
+      const def = lens.soloActs?.find((x) => x.id === n.act);
+      if (!a || !p || !def || !def.where(p) || a.jailedUntil > st.tick) return;
+      const fresh = st.tick - (a.cool['solo:' + def.id] ?? -1e9) >= st.tuning.skills.soloCooldown;
+      a.cool['solo:' + def.id] = st.tick;
+      const combo = comboStep(st);
+      const res = def.run(st, api, a, p) ?? {};
+      for (const [k, v] of Object.entries(def.xp)) gainXp(st, lens, a, k, (fresh ? v : v * 0.1) * combo);
+      if (res.ok === false) st.meta.combo = 0;
+      logEvent(st, { type: 'solo', who: [a.id], where: p.id, weight: res.weight ?? 0.5, act: def.id, text: res.text ?? def.text(a, p) });
+      st.meta.lastAct = { t: st.tick, kind: def.id, ok: res.ok ?? true, text: res.short ?? '', nudge: n.id };
+      return;
+    }
+    case 'perk': {
+      const b = beingById(st, n.being ?? st.possessed);
+      if (b) choosePendingPerk(st, lens, b, n.skill, n.level, n.option);
+      return;
+    }
     case 'ripple': {
       // a rewind: the world was replayed without one of the hand's touches. Some feel it.
       st.meta.ripples++;
@@ -762,8 +967,26 @@ export function applyNudge(st, lens, n) {
   }
 }
 
+// acting again soon after the last act builds a streak; each step adds XP, a miss or a lull breaks it
+function comboStep(st) {
+  const C = st.tuning.skills;
+  const m = st.meta;
+  m.combo = st.tick - (m.lastActTick ?? -1e9) <= C.comboWindow ? Math.min(C.comboMax, (m.combo ?? 0) + 1) : 1;
+  m.lastActTick = st.tick;
+  m.bestCombo = Math.max(m.bestCombo ?? 0, m.combo);
+  return 1 + (m.combo - 1) * C.comboStep;
+}
+
+function release(st, lens, b, nudgeId) {
+  resolvePending(st, lens, b);
+  st.possessed = null;
+  b.lockUntil = 0;
+  logEvent(st, { type: 'release', who: [b.id], where: b.at, weight: 1, hand: true, nudge: nudgeId, text: lens.hand.release(b) });
+  remember(st, b, { kind: 'release', valence: 0.1, text: lens.hand.releaseMemory() });
+}
+
 function oddity(st, lens, b, p, kind, n) {
-  b.oddities++;
+  b.oddities += 1 + mod(b, 'perceive');
   b.drama += 1;
   // misreading: what they think it means depends on who they are and how awake they are
   const reading = lens.interpret(st, b, kind, api);
@@ -811,4 +1034,4 @@ function deepMerge(a, b) {
 }
 
 // handed to lenses so they never reach into engine internals
-export const api = { rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, burn, placeById, beingById, present, standing, TICKS_PER_DAY, hourOf, dayOf };
+export const api = { rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, peekBond, bondsOf, burn, placeById, beingById, present, standing, gainXp, mod, skillLevel, totalLevel, TICKS_PER_DAY, hourOf, dayOf };

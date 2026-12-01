@@ -24,6 +24,13 @@ Eight primitives in three groups. Everything else is a combination of them.
 - **Waking up.** Looping, remembering (memories bend routines), reflecting (memories reshape traits), noticing (they suspect a watcher, feel rewinds as déjà vu), resisting (they walk out of your drops).
 - **Emergent roles.** Bosses at each workplace and the mayor come from standing (trust minus grudges, plus money), not from a script.
 
+## Skills and taking over
+
+- **Eight skills:** Charisma, Kindness, Curiosity, Grit, Cunning, Hustle, Faith, Craft. Everyone starts at 1 to 4 by temperament and gains XP from what they do: talking, lending, grifting, fighting, praying, working.
+- **Perk trees:** at levels 3, 6 and 9 each skill branches into two perks. Perks are numeric modifiers on generic keys (trust gain, catch, fight, stoic, wage, campaign...) that the mold reads where outcomes are rolled. The city picks by temperament.
+- **Take over:** possess anyone. They stop wandering; you walk them, pick acts (with odds and XP shown) and choose their perks. 1.5× XP under your hand, a streak multiplier for quick acts, goals generated from their situation, and trophies for you. Let go and they keep everything.
+- **Pacing contract** (`tests/skills.test.mjs`, `scripts/pacing.mjs`): a bot player at 1× must hit a first level-up within 60 s, about a reward a minute, no drought over 4 minutes, and no maxed skill in 10 minutes. The city on autopilot must produce standouts by day 20 without maxing anyone.
+
 ## Run
 ```
 npm ci

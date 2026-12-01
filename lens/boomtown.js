@@ -3,6 +3,7 @@
 // It never decides outcomes: the mold does that from traits, bonds and chance.
 
 import { TICKS_PER_DAY } from '../engine/mold.js';
+import { SKILLS, XP_TABLE, placeXp, dailyXp, SOLO, QUESTS, MILESTONES, SKILL_TEXT, SKILL_HAND, RANKS, rankOf, PERK_INDEX } from './boomtown_skills.js';
 
 const FIRST = ['Agnes','Albert','Alma','Amos','Anna','Arthur','Bea','Benny','Bessie','Calvin','Carmela','Clara','Clyde','Cora','Dolores','Dominic','Edna','Elijah','Esther','Ezra','Fannie','Floyd','Frances','Frank','Gus','Hattie','Hazel','Henry','Hiram','Ida','Ira','Irene','Jack','Josephine','Leon','Lillian','Lou','Mabel','Mae','Marvin','Maude','Milton','Minnie','Myrtle','Nell','Nora','Opal','Otis','Pearl','Ray','Rosa','Ruby','Sadie','Saul','Silas','Stella','Teddy','Thelma','Vera','Viola','Walter','Willa','Wilbur','Zelda'];
 const LAST = ['Abernathy','Baker','Bianchi','Brennan','Castellano','Coleman','Dawson','DeLuca','Doyle','Esposito','Fitzgerald','Greenberg','Hale','Hartley','Jablonski','Kaminski','Keller','Kowalski','Lindqvist','Marchetti','McCarthy','Morrow','Novak','O\'Hara','Pruitt','Quinlan','Reyes','Rosen','Schultz','Sorensen','Sullivan','Tate','Thibodeaux','Vance','Washington','Weiss','Whitfield','Young'];
@@ -179,7 +180,7 @@ export const boomtown = {
     for (const th of st.things) {
       if (th.kind !== 'crate' || th.sold) continue;
       if (th.holder == null && th.place != null) {
-        const takers = api.present(st, th.place).filter((b) => b.traits.honesty < 0.45 && b.traits.nerve > 0.4);
+        const takers = api.present(st, th.place).filter((b) => b.id !== st.possessed && ((b.traits.honesty < 0.45 && b.traits.nerve > 0.4) || api.mod(b, 'smuggle')));
         if (takers.length && api.chance(st, 0.1)) {
           const b = takers[Math.floor(api.rand(st) * takers.length)];
           th.holder = b.id; th.place = null;
@@ -192,7 +193,8 @@ export const boomtown = {
         if (!b || b.gone) { th.holder = null; th.place = back.id; continue; }
         if (b.at === back.id) {
           th.sold = true; th.holder = null;
-          const pay = 12 + Math.floor(api.rand(st) * 10);
+          const pay = Math.round((12 + Math.floor(api.rand(st) * 10)) * (1 + api.mod(b, 'sell')));
+          api.gainXp(st, boomtown, b, 'cunning', 8);
           b.cash += pay; back.till += 8;
           api.logEvent(st, { type: 'sold', who: [b.id], where: back.id, weight: 1.2, text: `A crate changes hands behind the barber's chair. ${t2(b.name)} walks out $${pay} heavier.` });
           api.remember(st, b, { kind: 'paid', where: back.id, valence: 0.6, text: `$${pay} for one crate`, shapes: { ambition: +1 } });
@@ -211,7 +213,7 @@ export const boomtown = {
     const cop = api.present(st, place.id).find((b) => b.job === 'patrolman' && b !== w && b !== l) ??
       (api.chance(st, 0.25) ? st.beings.find((b) => b.job === 'patrolman' && !b.gone && b.at === b.work) : null);
     if (!cop) return;
-    if (w.traits.honesty < 0.3 && w.cash > 20 && cop.traits.honesty < 0.45) {
+    if ((w.traits.honesty < 0.3 || api.mod(w, 'bribe')) && w.cash > 20 && (cop.traits.honesty < 0.45 || api.mod(w, 'bribe'))) {
       w.cash -= 10; cop.cash += 10;
       api.logEvent(st, { type: 'bribe', who: [w.id, cop.id], where: place.id, weight: 2.5, text: `Officer ${cop.name} looks the other way. ${t2(w.name)}'s ten dollars help.` });
       api.remember(st, cop, { kind: 'bribe', who: w.id, valence: 0.3, text: `Took $10 from ${w.name}`, shapes: { honesty: -1 } });
@@ -361,3 +363,10 @@ boomtown.tick = function (st, api) {
   baseTick.call(this, st, api);
   for (const p of st.places) if (p.closed && p.reopen === st.tick) { p.closed = false; api.logEvent(st, { type: 'reopen', where: p.id, weight: 0.8, text: `The ${p.name} is pouring again, quieter this time.` }); }
 };
+
+// ---------------------------------------------------------------- skills, take-over, quests
+Object.assign(boomtown, {
+  skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX,
+});
+Object.assign(boomtown.text, SKILL_TEXT);
+Object.assign(boomtown.hand, SKILL_HAND);

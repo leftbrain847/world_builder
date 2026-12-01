@@ -1,4 +1,5 @@
-import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing } from '../engine/mold.js';
+import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
+import { makeYou } from './you.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 
 {
@@ -123,6 +124,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
       case 'rumor': return `Started a ${n.claim === 'good' ? 'good' : 'bad'} rumor about ${who}`;
       case 'luck': return n.kind === 'fire' ? `Set the ${where} on fire` : `Sent a boom to the ${where}`;
       case 'ripple': return `Took back touch #${n.undo}; the city felt it`;
+      case 'possess': return `Took over ${who}`;
+      case 'release': return 'Let go';
+      case 'walk': return `Walked to the ${where}`;
+      case 'act': return `${n.kind} with ${B(n.target)?.name ?? 'someone'}`;
+      case 'solo': return `${n.act}`;
+      case 'perk': return `Chose ${lens.perkIndex[n.option]?.name ?? n.option}`;
       default: return n.type;
     }
   }
@@ -149,8 +156,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const L = world.land, pad = 8;
     let s = Math.min((r.width - pad * 2) / L.w, (r.height - pad * 2) / L.h);
     let ox = (r.width - L.w * s) / 2, oy = (r.height - L.h * s) / 2;
-    if (ride && sel?.kind === 'being') {
-      const b = B(sel.id), z = 2.4;
+    const rideId = world.possessed ?? (ride && sel?.kind === 'being' ? sel.id : null);
+    if (rideId != null && B(rideId)) {
+      const b = B(rideId), z = world.possessed != null ? 2.1 : 2.4;
       s *= z;
       ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s;
     }
@@ -259,9 +267,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
 
   function draw(alpha, time) {
-    if (ride) layout();
+    if (ride || world.possessed != null) layout();
     ctx.fillStyle = '#0e3a34'; ctx.fillRect(0, 0, view.w, view.h);
     drawLand(); drawPlaces(time); drawPeople(alpha, time);
+    you.drawOverlay(ctx, sx, sy, time);
     // night falls over the city
     const h = hourOf(world.tick) + (world.tick % 6) / 6;
     const dark = h >= 20 || h < 5 ? 0.32 : h >= 18 ? (h - 18) * 0.16 : h < 7 ? (7 - h) * 0.16 : 0;
@@ -307,7 +316,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
     } else {
       const b = hitBeing(d.x, d.y);
       if (b) select('being', b.id);
-      else { const p = hitPlace(d.x, d.y); if (p) select('place', p.id); else { sel = null; ride = false; layout(); render(); } }
+      else {
+        const p = hitPlace(d.x, d.y);
+        if (p && world.possessed != null) { nudge({ type: 'walk', place: p.id }); toast(`Walking to the ${p.name}`, true); setTab('you'); }
+        else if (p) select('place', p.id);
+        else if (world.possessed == null) { sel = null; ride = false; layout(); render(); }
+      }
     }
     dirty = true;
   });
@@ -346,11 +360,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function people() {
     const q = peopleQuery.toLowerCase();
     let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? '').includes(q)));
-    const key = { watch: (b) => -recentDrama(b), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
+    const key = { watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
     list.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.id - b.id; });
     return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
-      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
-      ${list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join('')}`;
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
+      ${list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join('')}`;
   }
   const rungDots = (b) => [1, 2, 3, 4].map((r) => `<i class="${b.awareness >= r ? 'f' : ''}"></i>`).join('');
   function jobName(b) {
@@ -407,6 +421,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <p class="muted" style="margin:0">${esc(jobName(b))}, ${b.age} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
       <p style="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
       ${m ? `<p style="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ', and leads it' : ''}.</p>` : ''}
+      ${you.lookBlock(b)}
       <div class="tools">
         <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>
         <button class="btn ${ride ? 'on' : ''}" data-act="ride">${ride ? 'Back to city' : 'Ride along'}</button>
@@ -447,10 +462,15 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <ul class="plain">${world.events.filter((e) => e.where === p.id && e.weight >= 0.8).slice(-10).reverse().map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${linkNames(e.text, e.who)}</li>`).join('') || '<li class="muted">Quiet.</li>'}</ul>`;
   }
   function hand() {
-    const list = [...nudges].reverse();
+    const list = [...nudges].filter((n) => !['act', 'solo', 'walk', 'perk'].includes(n.type)).reverse();
+    const acts = nudges.filter((n) => ['act', 'solo', 'walk', 'perk'].includes(n.type)).length;
     return `<h2 class="disp">Your hand</h2>
       <p class="muted" style="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
       ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}"><span><span class="muted">#${n.id} · ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join('') : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
+      ${acts ? `<p class="muted">Plus ${acts} moves made while you ran someone (kept in the history; they replay with it).</p>` : ''}
+      <h3>Trophies (${Object.keys(world.meta.milestones ?? {}).length} / ${lens.milestones.length})</h3>
+      <div class="trophies">${lens.milestones.map((m) => { const got = world.meta.milestones?.[m.id]; return `<div class="trophy ${got ? 'got' : ''}"><b>${got ? '★' : '☆'} ${esc(m.name)}</b><span>${esc(m.desc)}</span></div>`; }).join('')}</div>
+      <p class="muted">${world.meta.handLevelUps ?? 0} level-ups under your hand · ${world.meta.questsDone ?? 0} goals done · best streak ×${(1 + ((world.meta.bestCombo ?? 1) - 1) * world.tuning.skills.comboStep).toFixed(1)}</p>
       <h3>This city</h3>
       <p class="muted" style="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.</p>
       <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
@@ -462,12 +482,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const pane = $('#pane');
     const top = pane.scrollTop;
     const focusQ = document.activeElement?.id === 'q';
-    pane.innerHTML = tab === 'paper' ? paper() : tab === 'people' ? people() : tab === 'look' ? look() : hand();
+    pane.innerHTML = tab === 'paper' ? paper() : tab === 'people' ? people() : tab === 'look' ? look() : tab === 'you' ? you.render() : hand();
     if (tab === 'people') { $('#sort').value = peopleSort; if (focusQ) { const q = $('#q'); q.focus(); q.setSelectionRange(q.value.length, q.value.length); } }
     pane.scrollTop = top;
     lastRender = performance.now();
   }
   $('#pane').addEventListener('click', (e) => {
+    const yt = e.target.closest('[data-you]');
+    if (yt) { if (you.handleClick(yt)) { render(); dirty = true; } return; }
     const t = e.target.closest('[data-act],[data-id],[data-undo]');
     if (!t) return;
     if (t.dataset.undo) return removeNudge(Number(t.dataset.undo)), render();
@@ -513,13 +535,24 @@ import { boomtown as lens } from '../lens/boomtown.js';
       const n = Math.floor(acc);
       if (n > 0) { acc -= n; advance(n); }
     }
+    you.tick(now);
+    if (tab === 'you' && world.possessed != null) dirty = true;
     $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
     draw(speed > 0 ? Math.min(1, acc) : 1, now);
     const interacting = document.activeElement?.id === 'q' || document.activeElement?.id === 'sort';
-    if (dirty && !interacting && now - lastRender > (tab === 'look' ? 700 : 1200)) { dirty = false; render(); }
+    if (dirty && !interacting && !you.isModal() && now - lastRender > (tab === 'look' || tab === 'you' ? 700 : 1200)) { dirty = false; render(); }
     if (now - saveAt > 10000) { saveAt = now; save(); }
     requestAnimationFrame(frame);
   }
+
+  // ------------------------------------------------------------ you (taking someone over)
+  let pausedBy = null;
+  const you = makeYou({
+    get world() { return world; }, lens, nudge, esc, B, P, stamp, toast, setTab, select, linkNames, jobName, whereNow, SHORT,
+    onPossess(id) { if (id != null) { sel = { kind: 'being', id }; setTab('you'); if (speed === 0) setSpeed(1); } else { setTab('look'); } layout(); },
+    pause(on) { if (on) { pausedBy = speed; setSpeed(0); } else if (pausedBy != null) { setSpeed(pausedBy || 1); pausedBy = null; } },
+  });
+  $('#modal').addEventListener('click', (e) => { const t = e.target.closest('[data-you]'); if (t && you.handleClick(t)) { render(); dirty = true; } });
 
   // ------------------------------------------------------------ boot
   const returning = load();
