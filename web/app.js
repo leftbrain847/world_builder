@@ -3,6 +3,7 @@ import { makeYou } from './you.js';
 import { awayTicks } from './away.js';
 import { coachState } from './coach.js';
 import * as art from './art.js';
+import { ic } from './icons.js';
 import { encodeCity, decodeCity } from './share.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
@@ -18,6 +19,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
     sheetStart: 0, // the panel starts tucked away so the view is full screen (0 tucked, 1 small, 2 middle, 3 tall)
+    phoneQuery: '(max-width: 820px)', // where the panel is a bottom sheet (matches styles.css)
+    lookOpen: [], // person-card sections open by default: skills, mind, traits, needs, beliefs, bonds, mem
     rebuildBudgetMs: 14, // per frame while replaying a city, so the page never freezes
     rebuildChunk: 12,
     keepCheckpoints: 40,
@@ -48,7 +51,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   let savedAt = null, awayOpen = false;
   let seed, world, nudges, nextNudge, follows, speed = 1, acc = 0, checkpoints = new Map();
   let sel = null; // {kind:'being'|'place', id}
-  let tab = 'paper', ride = false, peopleSort = 'watch', peopleQuery = '', paperMine = false;
+  let tab = 'paper', moreOpen = false, ride = false, peopleSort = 'watch', peopleQuery = '', paperMine = false;
   let prevPos = new Map();
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -122,7 +125,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
   function setSpeed(s) {
     speed = s;
-    document.querySelectorAll('.speeds button').forEach((b) => b.classList.toggle('on', Number(b.dataset.s) === s));
+    document.querySelectorAll('.speeds button').forEach((b) => { const on = Number(b.dataset.s) === s; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
   }
 
   // ------------------------------------------------------------ the hand
@@ -180,6 +183,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
     return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'am' : 'pm'}`;
   }
   const stamp = (t) => `Day ${dayOf(t) + 1} · ${timeOf(t)}`;
+  let clockShown = '';
+  function setClock() {
+    const t = timeOf(world.tick), d = `${dateOf(world.tick)} · 1924`;
+    if (t + d === clockShown) return;
+    clockShown = t + d; $('#clk-t').textContent = t; $('#clk-d').textContent = d;
+  }
 
   // ------------------------------------------------------------ map drawing
   const cv = $('#map'), ctx = cv.getContext('2d');
@@ -331,7 +340,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       if (drag?.over === p.id) { ctx.strokeStyle = '#e4573d'; ctx.lineWidth = 3; ctx.strokeRect(x - 2, y - 2, w + 4, h + 4); }
       const label = SHORT[p.key] ?? p.name;
       const fs = Math.max(11, Math.min(14, s * 1.1));
-      ctx.font = `700 ${fs}px "Futura","Avenir Next",system-ui,sans-serif`;
+      ctx.font = `700 ${fs}px -apple-system,system-ui,"Segoe UI",sans-serif`;
       if (ctx.measureText(label).width < w + 18) {
         const ly = y + h - fs * 0.75;
         ctx.lineWidth = 3; ctx.strokeStyle = home ? '#cbbd98' : PLACE_FILL[p.key] ?? '#555';
@@ -344,7 +353,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
 
   function drawLabels() {
     const fs = Math.max(11, Math.min(13, view.s * 0.9));
-    ctx.font = `700 ${fs}px "Futura","Avenir Next",system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `700 ${fs}px -apple-system,system-ui,"Segoe UI",sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     for (const p of world.places) {
       const label = SHORT[p.key] ?? p.name, x = sx(p.x + p.w / 2), y = sy(p.y + p.h) + fs * 0.9;
       if (ctx.measureText(label).width > p.w * view.s + 30) continue;
@@ -400,10 +409,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
   function nameTag(text, x, y) {
     ctx.font = '600 13px system-ui,sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    const w = ctx.measureText(text).width + 12;
+    const w = ctx.measureText(text).width + 20;
     const cx = Math.max(w / 2 + 4, Math.min(view.w - w / 2 - 4, x));
-    ctx.fillStyle = '#1d1b17e8'; ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 11, w, 22, 5); ctx.fill();
-    ctx.fillStyle = '#f4efe3'; ctx.fillText(text, cx, y);
+    ctx.fillStyle = 'rgba(22,24,29,.86)'; ctx.beginPath(); ctx.roundRect(cx - w / 2, y - 12, w, 24, 12); ctx.fill();
+    ctx.fillStyle = '#f5f5f7'; ctx.fillText(text, cx, y);
   }
 
   function draw(alpha, time) {
@@ -501,6 +510,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   $('#zout').addEventListener('click', () => zoom3d(cam3.z / CFG.zoom3d.step));
 
   function select(kind, id) {
+    if (sel?.kind !== kind || sel?.id !== id) moreOpen = false;
     sel = { kind, id };
     if (kind === 'being' && !coach.looked) { coach.looked = true; saveCoach(); }
     if (kind !== 'being') ride = false;
@@ -511,8 +521,18 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
 
   // ------------------------------------------------------------ panels
-  function setTab(t) { tab = t; document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('on', b.dataset.tab === t)); render(); }
-  document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+  function setTab(t) {
+    if (t !== tab) { moreOpen = false; $('#pane').scrollTop = 0; }
+    tab = t;
+    document.querySelectorAll('nav button').forEach((b) => { const on = b.dataset.tab === t; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+    render();
+  }
+  // a tab opens the panel when it is tucked away; on a phone, tapping the open tab again tucks it
+  document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => {
+    if (sheet === 0) { setSheet(sheetOpen); setTab(b.dataset.tab); return; }
+    if (b.dataset.tab === tab && matchMedia(CFG.phoneQuery).matches) { setSheet(0); return; }
+    setTab(b.dataset.tab);
+  }));
   document.querySelectorAll('.speeds button').forEach((b) => b.addEventListener('click', () => setSpeed(Number(b.dataset.s))));
 
   function linkNames(text, ids) {
@@ -524,12 +544,25 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     return out;
   }
+  // ------------------------------------------------------------ small UI pieces
+  const cap = (s) => s[0].toUpperCase() + s.slice(1);
+  const initials = (n) => String(n ?? '').split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+  const avatar = (b, cls = '') => `<span class="av ${cls}" data-css="--c:${GROUP[b.job] ?? '#888'}" aria-hidden="true">${esc(initials(b.name))}</span>`;
+  const openSecs = new Set(CFG.lookOpen);
+  // a collapsible row: the header always shows, the body only when open (kept across re-renders and people)
+  function sec(id, icon, label, count, body) {
+    const open = openSecs.has(id);
+    return `<button class="sec" data-act="sec" data-sec="${id}" aria-expanded="${open}">${ic(icon)}<span>${label}</span>${count != null && count !== '' ? `<em>${count}</em>` : ''}${ic('down', 'chev')}</button>${open ? `<div class="secbody">${body()}</div>` : ''}`;
+  }
+  const NUDGE_ICON = { move: 'hand', fortune: 'give', rumor: 'good', luck: 'boom', ripple: 'undo', possess: 'you', release: 'out', wish: 'hand' };
+
   function paper() {
     const evs = world.events.filter((e) => e.weight >= CFG.paperMinWeight || e.nudge || (paperMine && e.who?.some((id) => follows.has(id))))
       .filter((e) => !paperMine || e.who?.some((id) => follows.has(id)) || e.nudge).slice(-80).reverse();
-    return `<div class="mast"><b class="disp">The Daily Clarion</b><span>${esc(dateOf(world.tick))}, 1924 · ${world.beings.filter((b) => !b.gone).length} souls · ${world.roles.mayor ? 'Mayor ' + esc(B(world.roles.mayor)?.name) : 'No mayor yet'}</span></div>
-      <div class="tools"><button class="btn ${paperMine ? '' : 'on'}" data-act="paperAll">Whole city</button><button class="btn ${paperMine ? 'on' : ''}" data-act="paperMine">★ My people (${follows.size})</button></div>
-      ${evs.length ? evs.map((e) => `<div class="story ${e.weight >= 3.5 ? 'big' : ''} ${e.nudge ? 'hand' : ''}"><time>${stamp(e.t)}${e.nudge ? ' · your hand' : ''}</time><p>${linkNames(e.text, e.who)}</p></div>`).join('') : `<p class="empty">${paperMine ? 'Star someone in the Look tab and their story collects here.' : 'Nothing yet. The city is waking up.'}</p>`}`;
+    const souls = world.beings.filter((b) => !b.gone).length;
+    return `<div class="mast"><b>The Daily Clarion</b><span>${esc(dateOf(world.tick))}, 1924 · ${souls} souls · ${world.roles.mayor ? 'Mayor ' + esc(B(world.roles.mayor)?.name) : 'No mayor yet'}</span></div>
+      <div class="segline" role="group" aria-label="Stories"><button class="${paperMine ? '' : 'on'}" data-act="paperAll" aria-pressed="${!paperMine}">Whole city</button><button class="${paperMine ? 'on' : ''}" data-act="paperMine" aria-pressed="${paperMine}">${ic('starf')}My people · ${follows.size}</button></div>
+      ${evs.length ? evs.map((e) => `<div class="story ${e.weight >= 3.5 ? 'big' : ''} ${e.nudge ? 'hand' : ''}"><time>${stamp(e.t)}${e.nudge ? ' · your hand' : ''}</time><p>${linkNames(e.text, e.who)}</p></div>`).join('') : `<p class="empty">${paperMine ? 'Star someone and their story collects here.' : 'Nothing yet. The city is waking up.'}</p>`}`;
   }
 
   function recentDrama(b) { return b.memories.filter((m) => world.tick - m.t < 2 * TICKS_PER_DAY).reduce((s, m) => s + Math.abs(m.valence ?? 0) * (m.weight ?? 1), 0) + b.oddities * 0.5; }
@@ -538,11 +571,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? '').includes(q)));
     const key = { champs: () => 0, yours: (b) => -(b.possessedTimes ? 1000 + totalLevel(b) : 0), watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
     list.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.id - b.id; });
-    return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
-      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">People you've run</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
-      ${peopleSort === 'champs' ? champions() : ''}
-      ${peopleSort === 'champs' ? '' : list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" data-css="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join('')}`;
+    return `<div class="tools" data-css="margin-top:0"><input id="q" type="search" placeholder="Search" value="${esc(peopleQuery)}" aria-label="Search people">
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">You've run</option><option value="level">Highest level</option><option value="rising">Rising</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A–Z</option></select></div>
+      ${peopleSort === 'champs' ? champions() : list.map(personRow).join('') || '<p class="empty">No one by that name.</p>'}`;
   }
+  const personRow = (b) => `<div class="row" data-id="${b.id}" role="button" tabindex="0">${avatar(b)}<span><span class="nm">${esc(b.name)}${follows.has(b.id) ? ic('starf') : ''}</span><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b>${totalLevel(b)}</b><span class="dots">${rungDots(b)}</span></span></div>`;
   function champions() {
     const alive = world.beings.filter((b) => !b.gone);
     return `<div class="champs">${lens.skills.map((s) => { const top = [...alive].sort((x, y) => y.skills[s.id].xp - x.skills[s.id].xp || x.id - y.id).slice(0, 3); return `<div class="champ"><b>${esc(s.icon)} ${esc(s.name)}</b>${top.map((b, i) => `<a class="who" data-id="${b.id}">${i + 1}. ${esc(b.name)}${b.possessedTimes ? ' ◆' : ''} <span class="muted">${b.skills[s.id].level}</span></a>`).join('')}</div>`; }).join('')}</div><p class="muted">◆ someone you've run</p>`;
@@ -587,18 +620,20 @@ import { boomtown as lens } from '../lens/boomtown.js';
     return 'acquaintance';
   }
   function look() {
-    if (!sel) return `<p class="empty">Tap someone on the map, or pick a name from People. Tap a building to see who's inside.</p>`;
+    if (!sel) return `<div class="empty">${ic('look')}<p data-css="margin-top:8px">Tap someone on the map, or pick a name in People.</p></div>`;
     if (sel.kind === 'place') return lookPlace(P(sel.id));
     const b = B(sel.id);
     if (!b) return '<p class="empty">Gone.</p>';
-    const fam = () => {
+    const kin = () => {
       const kids = (b.children ?? []).map(B).filter(Boolean), par = (b.parents ?? []).map(B).filter(Boolean);
       const link = (x) => `<a class="who" data-id="${x.id}">${esc(x.name)}</a>${x.gone ? ' †' : ''}`;
-      return par.length || kids.length ? `<p data-css="margin:6px 0 0">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
+      return par.length || kids.length ? `<p class="muted" data-css="margin:0 0 8px">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
     };
-    if (b.gone) return `<h2 class="disp">${esc(b.name)} †</h2><p class="muted" data-css="margin:0">Died at ${b.age}, ${esc(stamp(b.died ?? world.tick))}. ${b.possessedTimes ? 'You ran them once.' : ''}</p>${fam()}
-      ${lens.lifeStory ? '<div class="tools"><button class="btn on" data-act="story">Read their life story</button></div>' : ''}
-      <h3>What they remembered</h3><ul class="plain">${[...b.memories].reverse().slice(0, 10).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('')}</ul>`;
+    const memList = (n) => `<ul class="plain">${[...b.memories].reverse().slice(0, n).map((mm) => `<li><span class="tline">${stamp(mm.t)}</span>${esc(mm.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul>`;
+    if (b.gone) return `<div class="phead">${avatar(b, 'lg')}<div class="pid"><h2>${esc(b.name)} †</h2><p class="sub">Died at ${b.age} · ${esc(stamp(b.died ?? world.tick))}${b.possessedTimes ? ' · you ran them' : ''}</p></div></div>
+      ${lens.lifeStory ? `<div class="prim"><button class="btn pri" data-act="story">${ic('book')}Life story</button></div>` : ''}
+      <h3>Family</h3>${kin() || '<p class="muted">None left behind.</p>'}
+      <h3>What they remembered</h3>${memList(10)}`;
     const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => (Math.abs(y.trust) + y.grudge + y.romance + y.kin) - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
     const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
     const belText = ([k, v]) => {
@@ -606,75 +641,66 @@ import { boomtown as lens } from '../lens/boomtown.js';
       return esc(v.claim);
     };
     const m = world.movements.find((x) => x.id === b.movement);
-    return `<h2 class="disp">${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</h2>
-      <p class="muted" data-css="margin:0">${esc(jobName(b))}, ${b.age}${b.age < world.tuning.life.adultAge ? ' (a child)' : ''} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
-      <p data-css="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
-      ${m ? `<p data-css="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ', and leads it' : ''}.</p>` : ''}
-      ${fam()}
-      ${you.lookBlock(b)}
-      <div class="tools">
-        <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>
-        <button class="btn ${ride ? 'on' : ''}" data-act="ride">${ride ? 'Back to city' : 'Ride along'}</button>
-        ${STREET_OK ? '<button class="btn" data-act="street">Walk with them</button>' : ''}
-        ${lens.lifeStory ? '<button class="btn" data-act="story">Life story</button>' : ''}
-      </div>
-      <h3>Your hand</h3>
-      <div class="tools">
-        <button class="btn hand" data-act="give">Give $${CFG.fortune}</button>
-        <button class="btn hand" data-act="take">Take $${-CFG.misfortune}</button>
-        <button class="btn hand" data-act="good">Good rumor</button>
-        <button class="btn hand" data-act="bad">Bad rumor</button>
-      </div>
-      <p class="muted" data-css="margin:-4px 0 0">To move them, hold and drag their dot on the map.</p>
-      <h3>Waking up</h3>
-      <div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? 'f' : ''} ${b.awareness === i ? 'now' : ''}">${r}</div>`).join('')}</div>
-      <p class="muted" data-css="margin:6px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>
-      <h3>Who they are now ${b.formative ? `<span class="muted">(changed by ${b.formative} moments)</span>` : ''}</h3>
-      <div class="bars">${TRAITS.map((t) => `<span>${t[0].toUpperCase() + t.slice(1)}</span><div class="bar"><b data-css="width:${Math.round(b.traits[t] * 100)}%"></b></div>`).join('')}</div>
-      <h3>What they need</h3>
-      <div class="bars">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}</span><div class="bar need"><b data-css="width:${Math.round(v * 100)}%"></b></div>`).join('')}</div>
-      <h3>What they believe</h3>
-      ${beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join('')}</ul>` : '<p class="empty" data-css="padding:4px 0">Nothing they would swear to.</p>'}
-      <h3>People</h3>
-      ${bonds.length ? `<ul class="plain">${bonds.map((x) => `<li><a class="who" data-id="${x.other}">${esc(B(x.other)?.name)}</a> <span class="muted">${bondLabel(x)}${b.owes[x.other] ? ` · owes $${b.owes[x.other]}` : ''}${B(x.other)?.owes?.[b.id] ? ` · is owed $${B(x.other).owes[b.id]}` : ''}</span></li>`).join('')}</ul>` : '<p class="empty" data-css="padding:4px 0">Keeps to themselves.</p>'}
-      <h3>What they remember</h3>
-      <ul class="plain">${[...b.memories].reverse().slice(0, 14).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul>`;
+    const f = follows.has(b.id), home = P(b.home);
+    const meter = (label, v, cls = '') => `<span>${label}</span><span class="meter ${cls}"><b data-css="width:${Math.round(v * 100)}%"></b></span>`;
+    const more = moreOpen ? `<div class="moresheet" role="group" aria-label="More">
+        <button class="${ride ? 'on' : ''}" data-act="ride" aria-pressed="${ride}">${ic('ride')}${ride ? 'Stop riding' : 'Ride along'}</button>
+        ${lens.lifeStory ? `<button data-act="story">${ic('book')}Life story</button>` : ''}
+        <button class="hand" data-act="give">${ic('give')}Give $${CFG.fortune}</button>
+        <button class="hand" data-act="take">${ic('take')}Take $${-CFG.misfortune}</button>
+        <button class="hand" data-act="good">${ic('good')}Good rumor</button>
+        <button class="hand" data-act="bad">${ic('bad')}Bad rumor</button>
+        <p class="note">${ic('hand', 'sm')}Hold and drag them on the map to move them</p>
+      </div>` : '';
+    return `<div class="phead">${avatar(b, 'lg')}<div class="pid"><h2>${esc(b.name)}</h2><p class="sub">${esc(jobName(b))} · ${b.age}${b.age < world.tuning.life.adultAge ? ' (child)' : ''}</p></div>
+        <button class="ibtn ${f ? 'on' : ''}" data-act="follow" aria-pressed="${f}" aria-label="${f ? 'Following' : 'Follow'}">${ic(f ? 'starf' : 'star')}</button></div>
+      <p class="status"><b>${esc(cap(whereNow(b)))}.</b> ${esc(thought(b))}</p>
+      <div class="chips"><span class="chip"><b>$${b.cash}</b></span><span class="chip">Lv <b>${totalLevel(b)}</b></span>${home ? `<span class="chip">${ic('home')}${esc(SHORT[home.key] ?? home.name)}</span>` : ''}${m ? `<span class="chip acc">${esc(m.name)}${m.leader === b.id ? ' · leads' : ''}</span>` : ''}</div>
+      <div class="prim">${you.takeBtn(b)}${STREET_OK ? `<button class="btn" data-act="street">${ic('behind')}Walk with</button>` : ''}<button class="ibtn ${moreOpen ? 'on' : ''}" data-act="more" aria-expanded="${moreOpen}" aria-label="More actions">${ic('more')}</button></div>
+      ${more}
+      ${you.actsBlock(b)}
+      <div class="secs">
+      ${sec('skills', 'bolt', 'Skills', `${esc(you.rank(b))} · ${totalLevel(b)}`, () => you.skillsBlock(b))}
+      ${sec('mind', 'eye', 'Waking up', RUNGS[b.awareness], () => `<div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? 'f' : ''} ${b.awareness === i ? 'now' : ''}">${r}</div>`).join('')}</div><p class="muted" data-css="margin:12px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>`)}
+      ${sec('traits', 'you', 'Character', b.formative ? `${b.formative} turning points` : '', () => `<div class="kv">${TRAITS.map((t) => meter(cap(t), b.traits[t])).join('')}</div>`)}
+      ${sec('needs', 'heart', 'Needs', '', () => `<div class="kv">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => meter(k, v, 'need')).join('')}</div>`)}
+      ${sec('beliefs', 'flag', 'Beliefs', beliefs.length, () => (beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join('')}</ul>` : '<p class="muted">Nothing they would swear to.</p>'))}
+      ${sec('bonds', 'people', 'People', bonds.length, () => kin() + (bonds.length ? `<ul class="plain">${bonds.map((x) => `<li><a class="who" data-id="${x.other}">${esc(B(x.other)?.name)}</a> <span class="muted">${bondLabel(x)}${b.owes[x.other] ? ` · owes $${b.owes[x.other]}` : ''}${B(x.other)?.owes?.[b.id] ? ` · is owed $${B(x.other).owes[b.id]}` : ''}</span></li>`).join('')}</ul>` : '<p class="muted">Keeps to themselves.</p>'))}
+      ${sec('mem', 'book', 'Memories', b.memories.length, () => memList(14))}
+      </div>`;
   }
   function lookPlace(p) {
     const here = world.beings.filter((b) => !b.gone && b.at === p.id);
     const staff = world.beings.filter((b) => !b.gone && b.work === p.id);
     const status = p.burning > 0 ? 'Burned out, rebuilding' : p.flooded ? 'Under water' : p.closed ? 'Shut by the police' : 'Open';
     const work = p.props.includes('work');
-    return `<h2 class="disp">${esc(p.name)}</h2>
-      <p class="muted" data-css="margin:0">${status}${p.boss ? ` · ${esc(B(p.boss)?.name)} calls the shots` : ''}${staff.length ? ` · ${staff.length} on the payroll` : ''}</p>
-      ${work ? `<h3>Your hand</h3><div class="tools"><button class="btn hand" data-act="boom">Send a boom</button><button class="btn hand" data-act="fire">Start a fire</button></div>` : ''}
-      <h3>Here now (${here.length})</h3>
-      ${here.length ? here.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" data-css="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${esc(b.name)}</b><br><small>${esc(jobName(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join('') : '<p class="empty">Empty.</p>'}
-      <h3>Lately</h3>
-      <ul class="plain">${world.events.filter((e) => e.where === p.id && e.weight >= 0.8).slice(-10).reverse().map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${linkNames(e.text, e.who)}</li>`).join('') || '<li class="muted">Quiet.</li>'}</ul>`;
+    const lately = world.events.filter((e) => e.where === p.id && e.weight >= 0.8).slice(-10).reverse();
+    return `<div class="phead"><span class="av lg" aria-hidden="true">${ic(p.props.includes('home') ? 'home' : 'building')}</span><div class="pid"><h2>${esc(p.name)}</h2><p class="sub">${status}${p.boss ? ` · ${esc(B(p.boss)?.name)} runs it` : ''}</p></div></div>
+      <div class="chips"><span class="chip">${ic('people')}<b>${here.length}</b> here</span>${staff.length ? `<span class="chip"><b>${staff.length}</b> on the payroll</span>` : ''}</div>
+      ${work ? `<div class="prim"><button class="btn hand" data-act="boom">${ic('boom')}Send a boom</button><button class="btn hand" data-act="fire">${ic('fire')}Start a fire</button></div>` : ''}
+      <h3>Here now</h3>
+      ${here.length ? here.map(personRow).join('') : '<p class="muted">Empty.</p>'}
+      <div class="secs">${sec('lately', 'paper', 'Lately', lately.length, () => `<ul class="plain">${lately.map((e) => `<li><span class="tline">${stamp(e.t)}</span>${linkNames(e.text, e.who)}</li>`).join('') || '<li class="muted">Quiet.</li>'}</ul>`)}</div>`;
   }
   function hand() {
     const list = [...nudges].filter((n) => !['act', 'solo', 'walk', 'perk'].includes(n.type)).reverse();
     const acts = nudges.filter((n) => ['act', 'solo', 'walk', 'perk'].includes(n.type)).length;
-    return `<h2 class="disp">Make a wish</h2>
-      <p class="muted" data-css="margin:2px 0 6px">Say what you want to happen. The city turns it into touches it understands, and the people in it make of them what they will.</p>
-      <form id="wishform" class="tools"><input id="wish" maxlength="140" placeholder="Throw a party at the park" aria-label="Your wish" value="${esc(wishDraft)}"><button class="btn hand" type="submit">Wish</button></form>
+    const got = Object.keys(world.meta.milestones ?? {}).length;
+    return `<h2>Make a wish</h2>
+      <p class="muted" data-css="margin:4px 0 0">The city reads it as touches; people make of them what they will.</p>
+      <form id="wishform" class="wish"><input id="wish" maxlength="140" placeholder="Throw a party at the park" aria-label="Your wish" value="${esc(wishDraft)}" enterkeyhint="send"><button class="btn pri sm" type="submit">${ic('hand')}Wish</button></form>
       ${wishNote ? `<p class="wishnote ${wishNote.ok ? 'ok' : 'no'}">${esc(wishNote.text)}</p>` : ''}
-      <div class="tools">${(lens.wishExamples?.(world) ?? []).slice(0, 6).map((w) => `<button class="btn" data-wishex="${esc(w)}">${esc(w)}</button>`).join('')}</div>
-      <h2 class="disp">Your hand</h2>
-      <p class="muted" data-css="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
-      ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}"><span><span class="muted">#${n.id} · ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join('') : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
-      ${acts ? `<p class="muted">Plus ${acts} moves made while you ran someone (kept in the history; they replay with it).</p>` : ''}
+      <div class="hscroll">${(lens.wishExamples?.(world) ?? []).slice(0, 6).map((w) => `<button class="btn sm" data-wishex="${esc(w)}">${esc(w)}</button>`).join('')}</div>
+      <h3>Your touches</h3><p class="muted" data-css="margin:-4px 0 4px">Undo one and the city replays without it.</p>
+      ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}">${ic(NUDGE_ICON[n.type] ?? 'hand')}<span><span class="txt">${esc(describe(n))}</span><span class="tline">#${n.id} · ${stamp(n.t)}</span></span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn sm" data-undo="${n.id}" aria-label="Take back touch ${n.id}">${ic('undo')}Undo</button>`}</div>`).join('') : '<p class="muted" data-css="padding:8px 0">None yet. Hold and drag someone on the map.</p>'}
+      ${acts ? `<p class="muted" data-css="margin-top:8px">+ ${acts} moves made while you ran someone</p>` : ''}
       ${eraPanel()}
-      <h3>Trophies (${Object.keys(world.meta.milestones ?? {}).length} / ${lens.milestones.length})</h3>
-      <div class="trophies">${lens.milestones.map((m) => { const got = world.meta.milestones?.[m.id]; return `<div class="trophy ${got ? 'got' : ''}"><b>${got ? '★' : '☆'} ${esc(m.name)}</b><span>${esc(m.desc)}</span></div>`; }).join('')}</div>
-      <p class="muted">${world.meta.handLevelUps ?? 0} level-ups under your hand · ${world.meta.questsDone ?? 0} goals done · best streak ×${(1 + ((world.meta.bestCombo ?? 1) - 1) * world.tuning.skills.comboStep).toFixed(1)}</p>
+      <div class="secs">${sec('trophies', 'trophy', 'Trophies', `${got}/${lens.milestones.length}`, () => `<div class="trophies">${lens.milestones.map((m) => { const g = world.meta.milestones?.[m.id]; return `<div class="trophy ${g ? 'got' : ''}"><b>${g ? '★' : '☆'} ${esc(m.name)}</b><span>${esc(m.desc)}</span></div>`; }).join('')}</div><p class="muted" data-css="margin-top:12px">${world.meta.handLevelUps ?? 0} level-ups under your hand · ${world.meta.questsDone ?? 0} goals · best streak ×${(1 + ((world.meta.bestCombo ?? 1) - 1) * world.tuning.skills.comboStep).toFixed(1)}</p>`)}</div>
       <h3>This city</h3>
-      <p class="muted" data-css="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.${hasMine() ? ' <b>This is a city someone shared with you.</b>' : ''}</p>
-      <div class="tools"><button class="btn on" data-act="share">Share this city</button>${hasMine() ? '<button class="btn" data-act="mine">Back to my city</button>' : ''}</div>
-      <p class="muted" data-css="margin:4px 0 0">A link holds this city's whole history, including the wishes you typed. Whoever opens it gets their own copy; your city stays yours.</p>
-      ${shareLink ? `<div class="sharebox"><input id="sharelink" readonly aria-label="Link to this city" value="${esc(shareLink)}"><button class="btn" data-act="copylink">${esc(shareNote || 'Copy link')}</button></div>` : ''}
-      <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
+      <div class="citybox">Seed <code>${esc(seed)}</code> · same seed and touches, same history.${hasMine() ? ' <b>Shared with you.</b>' : ''}
+        <div class="tools"><button class="btn" data-act="share">${ic('share')}Share</button>${hasMine() ? `<button class="btn" data-act="mine">${ic('home')}My city</button>` : ''}<button class="btn ghost" data-act="newcity">${ic('reset')}${confirmNew ? 'Tap again' : 'New city'}</button></div>
+        ${shareLink ? `<p data-css="margin:12px 0 0">The link holds the whole history, wishes included. Whoever opens it gets their own copy.</p><div class="sharebox"><input id="sharelink" readonly aria-label="Link to this city" value="${esc(shareLink)}"><button class="btn" data-act="copylink">${ic('copy')}${esc(shareNote || 'Copy')}</button></div>` : ''}
+      </div>`;
   }
   let confirmNew = false;
   let shareLink = '', shareNote = '';
@@ -692,12 +718,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function openEpilogue(c) {
     const el = $('#modal');
     const lineup = (xs) => xs.map((x) => `${esc(x.name)}${x.gone ? ' †' : ''} <span class="muted">(${x.total})</span>`).join(', ');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">Era ${c.n} · ${esc(eraYears(c))}</p><h2 class="disp">${esc(c.title)}</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">Era ${c.n} · ${esc(eraYears(c))}</p><h2>${esc(c.title)}</h2>
       <p class="mtext">${c.births} born, ${c.deaths} buried.${c.mayor ? ` ${esc(c.mayor)} holds City Hall.` : ''} Era goals: ${'★'.repeat(c.stars)}${'☆'.repeat(c.goals.length - c.stars)}</p>
       ${c.top.length ? `<p><b>Biggest names:</b> ${lineup(c.top)}</p>` : ''}
       ${c.yours.length ? `<p><b>People you ran:</b> ${lineup(c.yours)}</p>` : ''}
       <h3>What the paper remembers</h3><ul class="plain">${c.headlines.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
-      <div class="tools"><button class="btn on" id="eraok">The next decade</button></div>`;
+      <div class="tools"><button class="btn pri" id="eraok">The next decade</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
     $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
@@ -707,10 +733,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (!b || !lens.lifeStory) return;
     const s = lens.lifeStory(world, b, { job: b.gone ? null : jobName(b) });
     const el = $('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A life in ${esc(lens.title.split(',')[0])}</p><h2 class="disp">${esc(s.title)}</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted">A life in ${esc(lens.title.split(',')[0])}</p><h2>${esc(s.title)}</h2>
       ${s.lede ? `<p class="mtext">${esc(s.lede)}</p>` : ''}
       ${s.chapters.length ? `<ol class="life">${s.chapters.map((c, i) => `<li><span class="yr">${i && s.chapters[i - 1].year === c.year ? '' : c.year}</span><span>${esc(c.text)}${c.count > 1 ? ` <span class="muted">×${c.count}</span>` : ''}<br><small class="muted">age ${c.age}</small></span></li>`).join('')}</ol>` : '<p class="empty">A quiet life so far. Give it time.</p>'}
-      <div class="tools"><button class="btn on" id="storyok">Close</button><button class="btn" id="storycopy">Copy as text</button></div>`;
+      <div class="tools"><button class="btn pri" id="storyok">Close</button><button class="btn" id="storycopy">${ic('copy')}Copy text</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
     $('#storyok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
@@ -747,6 +773,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (t.dataset.undo) return removeNudge(Number(t.dataset.undo)), render();
     if (t.dataset.id && !t.dataset.act) return select('being', Number(t.dataset.id));
     const a = t.dataset.act;
+    if (a === 'sec') { const k = t.dataset.sec; openSecs.has(k) ? openSecs.delete(k) : openSecs.add(k); render(); return; }
+    if (a === 'more') {
+      moreOpen = !moreOpen;
+      if (moreOpen && sheet === 1 && matchMedia(CFG.phoneQuery).matches) setSheet(2); // room for the sheet of actions
+      render(); if (moreOpen) $('.moresheet')?.scrollIntoView({ block: 'nearest', behavior: reduceMotion ? 'auto' : 'smooth' });
+      return;
+    }
     if (a === 'paperAll') paperMine = false;
     if (a === 'paperMine') paperMine = true;
     if (a === 'share') { encodeCity({ seed, tick: world.tick, nudges, hv: HISTORY_VERSION }).then((code) => { shareLink = `${location.origin}${location.pathname}${location.search}#${code}`; shareNote = ''; render(); }, () => toast("This browser can't make a link.")); return; }
@@ -770,6 +803,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     render();
   });
+  // list rows are buttons for the keyboard too
+  $('#pane').addEventListener('keydown', (e) => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.row[data-id]')) { e.preventDefault(); e.target.click(); } });
   $('#pane').addEventListener('submit', (e) => {
     if (e.target.id !== 'wishform') return;
     e.preventDefault();
@@ -785,7 +820,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   let toastTimer;
   function toast(text, hand) {
     const el = $('#toast');
-    el.textContent = text; el.style.borderColor = hand ? '#e4573d' : '#d9b45b';
+    el.textContent = text; el.classList.toggle('hand', !!hand);
     el.classList.add('on');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), 4200);
   }
@@ -797,7 +832,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     requestAnimationFrame(frame);
   }
   function frameBody(now) {
-    if (rebuild) { rebuildStep(); last = now; if (rebuild) { world = rebuild.r.st; draw(1, now); $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`; } return; } // the city replays behind the card
+    if (rebuild) { rebuildStep(); last = now; if (rebuild) { world = rebuild.r.st; draw(1, now); setClock(); } return; } // the city replays behind the card
     const dt = Math.min(0.25, (now - last) / 1000); last = now;
     if (speed > 0 && !drag?.lifted) {
       acc += dt * CFG.ticksPerSecond * speed;
@@ -808,7 +843,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     updateCoach(now);
     if (world.possessed != null) $('#hint').hidden = true;
     if (tab === 'you' && world.possessed != null) dirty = true;
-    $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
+    setClock();
     if (viewMode === 'city') draw(speed > 0 ? Math.min(1, acc) : 1, now); // on the street the city isn't visible: don't paint both
     const interacting = ['q', 'sort', 'wish'].includes(document.activeElement?.id);
     if (dirty && !interacting && !you.isModal() && now - lastRender > (tab === 'look' || tab === 'you' ? 700 : 1200)) { dirty = false; render(); }
@@ -818,8 +853,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ you (taking someone over)
   let pausedBy = null;
   const you = makeYou({
-    get world() { return world; }, lens, nudge, esc, B, P, stamp, toast, setTab, select, linkNames, jobName, whereNow, SHORT,
-    onPossess(id) { if (id != null) { sel = { kind: 'being', id }; setTab('you'); if (speed === 0) setSpeed(1); } else { setTab('look'); } layout(); },
+    get world() { return world; }, lens, nudge, esc, B, P, stamp, toast, setTab, select, linkNames, jobName, whereNow, SHORT, avatar,
+    onPossess(id) { if (id != null) { sel = { kind: 'being', id }; if (sheet === 0) setSheet(1); setTab('you'); if (speed === 0) setSpeed(1); } else { setTab('look'); } layout(); },
     busy: () => awayOpen,
     pause(on) { if (on) { pausedBy = speed; setSpeed(0); } else if (pausedBy != null) { setSpeed(pausedBy || 1); pausedBy = null; } },
   });
@@ -843,7 +878,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     $('#hint').hidden = true;
     bar.hidden = !$('#intro').hidden;
-    $('#coachtxt').innerHTML = `<b>First evening ${s.done + 1}/${s.total}</b> · ${esc(s.next.text)}`;
+    $('#coachstep').textContent = `${s.done + 1}/${s.total}`; $('#coachtxt').textContent = s.next.text;
   }
   $('#coachx').addEventListener('click', () => { coach.hidden = true; saveCoach(); $('#coach').hidden = true; });
 
@@ -853,7 +888,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     rebuild = { r: replayer(lens, s, ns, tick), then, prev: speed };
     setSpeed(0);
     const el = $('#modal');
-    el.querySelector('.card').innerHTML = `<h2 class="disp">${esc(title)}</h2><p class="mtext">The city is living its history again, touch by touch.</p><div class="bar need"><b id="rbbar" data-css="width:0%"></b></div><p class="muted" id="rbday">Day 1</p>${cancel ? '<div class="tools"><button class="btn" id="rbcancel">Cancel</button></div>' : ''}`;
+    el.querySelector('.card').innerHTML = `<h2>${esc(title)}</h2><p class="mtext">The city is living its history again, touch by touch.</p><div class="prog"><b id="rbbar" data-css="width:0%"></b></div><p class="muted" id="rbday">Day 1</p>${cancel ? '<div class="tools"><button class="btn" id="rbcancel">Cancel</button></div>' : ''}`;
     el.hidden = false; awayOpen = true;
     if (cancel) $('#rbcancel').addEventListener('click', () => { rebuild.stopped = true; cancel(); }, { once: true }); // rebuild stays set, so nothing half-built is saved on the way out
   }
@@ -877,10 +912,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     try { history.replaceState(null, '', location.pathname + location.search); } catch {}
     if (!d.ok) { toast(d.why); return false; }
     const el = $('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A city was shared with you</p><h2 class="disp">Day ${dayOf(d.tick) + 1}, ${d.nudges.length} touches</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A city was shared with you</p><h2>Day ${dayOf(d.tick) + 1}, ${d.nudges.length} touches</h2>
       ${d.hv !== HISTORY_VERSION ? '<p class="wishnote no">It was shared from a different version of the game, so it may play out a little differently from what they saw.</p>' : ''}
       <p class="mtext">Open it to see what happened there and carry on from where they left off. Your own city is kept, and you can go back from the Hand tab.</p>
-      <div class="tools"><button class="btn on" id="shareopen">Open it</button><button class="btn" id="shareno">Not now</button></div>`;
+      <div class="tools"><button class="btn pri" id="shareopen">Open it</button><button class="btn" id="shareno">Not now</button></div>`;
     el.hidden = false; awayOpen = true; const prev = speed; setSpeed(0);
     $('#shareno').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); }, { once: true });
     $('#shareopen').addEventListener('click', () => {
@@ -968,11 +1003,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const births = evs.filter((e) => e.type === 'birth').length, deaths = evs.filter((e) => e.type === 'death').length;
     const days = (world.tick - t0) / TICKS_PER_DAY;
     const el = $('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2 class="disp">While you were gone</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2>While you were gone</h2>
       <p class="muted" data-css="margin:0 0 8px">${days >= 1 ? days.toFixed(1) + ' days' : Math.round(days * 24) + ' hours'} passed in the city${births ? ` · ${births} born` : ''}${deaths ? ` · ${deaths} died` : ''}${grew.length ? ` · ${grew.join(', ')} levels` : ''}.</p>
       ${pendingEra ? `<p><b>A decade closed while you were gone: ${esc(pendingEra.title)}.</b> Its epilogue is next.</p>` : ''}
       ${picks.length ? `<ul class="plain">${picks.map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${esc(e.text)}</li>`).join('')}</ul>` : '<p>A quiet stretch. Nothing made the paper.</p>'}
-      <div class="tools"><button class="btn on" id="awayok">Back to the city</button></div>`;
+      <div class="tools"><button class="btn pri" id="awayok">Back to the city</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
     $('#awayok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); if (pendingEra) { const c = pendingEra; pendingEra = null; openEpilogue(c); } }, { once: true });

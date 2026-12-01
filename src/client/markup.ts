@@ -1,49 +1,53 @@
 // The page's static markup, mounted into #app before the game script runs.
+import { ic } from '../../web/icons.js';
+
+const tab = (id: string, icon: string, label: string, on = false): string =>
+  `<button data-tab="${id}"${on ? ' class="on" aria-current="page"' : ''}>${ic(icon)}<span>${label}</span></button>`;
+
 export const MARKUP = `
 <div id="game">
   <header>
-    <h1 class="disp">WORLD BUILDER</h1>
-    <span id="clock">Mon, Mar 3, 1924 · 6:00 am</span>
-    <div class="speeds" role="group" aria-label="Speed">
-      <button data-s="0" aria-label="Pause">❚❚</button>
-      <button data-s="1" class="on">1×</button>
-      <button data-s="4">4×</button>
-      <button data-s="16">16×</button>
+    <h1 class="sr">World Builder</h1>
+    <div id="clock" class="glass" role="timer" aria-live="off"><b id="clk-t">6:00 am</b><span id="clk-d">Mon, Mar 3 · 1924</span></div>
+    <div class="speeds glass seg" role="group" aria-label="Speed">
+      <button data-s="0" aria-label="Pause" aria-pressed="false">${ic('pause')}</button>
+      <button data-s="1" class="on" aria-label="Normal speed" aria-pressed="true">1×</button>
+      <button data-s="4" aria-label="Four times speed" aria-pressed="false">4×</button>
+      <button data-s="16" aria-label="Sixteen times speed" aria-pressed="false">16×</button>
     </div>
-    <button id="panelbtn" class="on" aria-label="Show or hide the panel">Panel</button>
+    <button id="panelbtn" class="glass on" aria-label="Show or hide the panel" aria-expanded="true">${ic('panel')}</button>
   </header>
   <main>
     <div id="mapwrap">
-      <div id="street" class="streetlive" hidden><p class="streetwait" id="streetwait" hidden>Walking out to the street…</p></div>
-      <div id="views" role="group" aria-label="Camera"><button data-v="city" class="on">City</button><button data-v="behind">Behind</button><button data-v="pov">Eyes</button><b id="streetname" hidden></b></div>
-      <div id="zoom" hidden><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button></div>
+      <div id="street" class="streetlive" hidden><p class="streetwait" id="streetwait" hidden><i class="spin" aria-hidden="true"></i>Heading down to the street</p></div>
+      <div id="views" role="group" aria-label="Camera"><div class="glass seg"><button data-v="city" class="on" aria-pressed="true">${ic('city')}<span>City</span></button><button data-v="behind" aria-pressed="false">${ic('behind')}<span>Behind</span></button><button data-v="pov" aria-pressed="false">${ic('eye')}<span>Eyes</span></button></div><b id="streetname" class="glass" hidden></b></div>
+      <div id="zoom" class="glass" hidden><button id="zin" aria-label="Zoom in">${ic('plus')}</button><button id="zout" aria-label="Zoom out">${ic('minus')}</button></div>
       <canvas id="map" aria-label="City map"></canvas>
-      <div id="hint">Tap anyone to look inside. Hold and drag a person to drop them somewhere new.</div>
-      <div id="toast" role="status"></div>
+      <div id="hint" class="glass">Tap anyone · hold and drag to move them</div>
+      <div id="coach" class="glass" role="status" hidden><span id="coachstep" class="step"></span><span id="coachtxt"></span><button id="coachx" aria-label="Hide the guide">${ic('x')}</button></div>
+      <div id="toast" class="glass" role="status"></div>
     </div>
-    <aside>
+    <aside class="glass">
       <button id="grip" aria-label="Show, hide or resize the panel" aria-expanded="false"><i></i></button>
-      <nav>
-        <button data-tab="paper" class="on">Paper</button>
-        <button data-tab="people">People</button>
-        <button data-tab="look">Look</button>
-        <button data-tab="you">You</button>
-        <button data-tab="hand">Hand</button>
-      </nav>
-      <div id="coach" hidden><span id="coachtxt"></span><button id="coachx" aria-label="Hide the guide">×</button></div>
       <div class="pane" id="pane"></div>
+      <nav aria-label="Panel">
+        ${tab('paper', 'paper', 'Paper', true)}${tab('people', 'people', 'People')}${tab('look', 'look', 'Look')}${tab('you', 'you', 'You')}${tab('hand', 'hand', 'Hand')}
+      </nav>
     </aside>
   </main>
 </div>
-<div id="modal" hidden><div class="card"></div></div>
-<div id="intro" hidden>
-  <div class="card">
-    <h2 class="disp">Boomtown, 1924</h2>
-    <p>A river city on the make. About sixty people live here, work, gossip, fall in love, grow old and raise children. None of them is the hero until you pick one.</p>
-    <p>Tap anyone to see what they want, who they trust and what they remember. Hold and drag a person to drop them somewhere they shouldn't be, then watch what happens. They won't know it was you. They'll make up their own reasons.</p>
-    <p>Or <b>take someone over</b>. Pick any nobody and play as them: walk them around, talk, lend, flirt, dig, make peace. Every skill (charisma, kindness, curiosity, grit, wits, hustle, faith, craft) levels up with use and branches into perks you choose. Let go and they carry on with everything you built.</p>
-    <p class="muted">Everyone else levels up on their own. Every touch is kept in the Hand tab; take one back and the city replays without it.</p>
-    <div class="tools"><button class="btn hand big w-auto" id="become">Become someone</button><button class="btn h46" id="go">Just watch</button></div>
+<div id="modal" hidden role="dialog" aria-modal="true"><div class="card glass"></div></div>
+<div id="intro" hidden role="dialog" aria-modal="true" aria-labelledby="introh">
+  <div class="card glass">
+    <p class="eyebrow">A river city · 1924</p>
+    <h2 id="introh" class="mast-t">Boomtown</h2>
+    <p class="lede">Sixty people live, work, gossip and fall in love. None of them is the hero until you pick one.</p>
+    <ul class="feats">
+      <li>${ic('look')}<span><b>Look inside</b>Tap anyone to see what they want and remember.</span></li>
+      <li>${ic('hand')}<span><b>Nudge</b>Hold and drag someone somewhere new. They'll find their own reasons.</span></li>
+      <li>${ic('you')}<span><b>Take over</b>Play as anyone. Skills grow with use; they keep it all when you let go.</span></li>
+    </ul>
+    <div class="tools col"><button class="btn pri big" id="become">${ic('play')}Become someone</button><button class="btn ghost big" id="go">Just watch</button></div>
   </div>
 </div>
 `;
