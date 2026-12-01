@@ -1,0 +1,5 @@
+{
+  "appId": "com.example.apps.world_builder",
+  "appName": "World Builder",
+  "webDir": "dist/play"
+}

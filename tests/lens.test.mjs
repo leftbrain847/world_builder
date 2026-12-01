@@ -15,7 +15,7 @@ test('no Math.random or wall-clock time in engine or lens', () => {
 });
 
 test('no external fonts', () => {
-  const src = readFileSync(new URL('../web/shell.html', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/client/styles.css', import.meta.url), 'utf8') + readFileSync(new URL('../src/client/markup.ts', import.meta.url), 'utf8');
   assert.ok(!/fonts\.googleapis|@font-face|fonts\.gstatic/.test(src));
 });
 

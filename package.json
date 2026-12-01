@@ -1,13 +1,33 @@
 {
-  "name": "world_builder",
+  "name": "world-builder",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/*.test.mjs",
-    "build": "node scripts/build.mjs",
-    "probe": "node scripts/probe.mjs"
+    "dev": "vite",
+    "build": "vite build",
+    "build:play": "VITE_TARGET=play vite build && node scripts/check-play-bundle.mjs",
+    "build:demo": "vite build -c demo/vite.config.ts && node demo/inline.mjs && node demo/check-clip.mjs",
+    "snapshot": "npm run build:demo && node demo/snapshot.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run && node --test tests/*.test.mjs",
+    "worker:dev": "npm run build && wrangler dev",
+    "deploy": "npm run build && wrangler deploy",
+    "smoke": "node scripts/smoke.mjs",
+    "depth": "node scripts/depth-check.mjs",
+    "probe": "node tools/probe.mjs",
+    "pacing": "node tools/pacing.mjs",
+    "shape": "node tools/save_shape.mjs --write"
+  },
+  "dependencies": {
+    "@app-builder/client-sdk": "file:platform/client-sdk",
+    "@app-builder/host": "file:platform/host"
   },
   "devDependencies": {
-    "esbuild": "^0.24.0"
+    "@cloudflare/workers-types": "5.20261115.1",
+    "typescript": "5.9.3",
+    "vite": "7.3.7",
+    "vitest": "5.1.1",
+    "wrangler": "4.162.0"
   }
 }

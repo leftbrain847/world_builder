@@ -1,7 +1,7 @@
 // Pacing lab: how often does the game pay out?
 // A bot "player" takes someone over and plays greedily at 1x speed (1 tick = 1 real second), acting at most
 // once per tick like a person tapping. We measure the reward rhythm a real player would feel.
-//   node scripts/pacing.mjs [seed] [minutes]
+//   node tools/pacing.mjs [seed] [minutes]
 import { createWorld, step, applyNudge, TICKS_PER_DAY, hourOf, ACTS, actAvailable, actOdds, totalLevel, peekBond, momentOdds } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 

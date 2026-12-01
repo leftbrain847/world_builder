@@ -1,7 +1,7 @@
 // The shape of a saved world: every key path in a fresh world, a mid-game being and the tuning.
 // If this changes, old saved worlds must not be loaded as-is: bump web/save_shape.json's saveVersion.
-//   node scripts/save_shape.mjs          prints the current signature
-//   node scripts/save_shape.mjs --write  bumps saveVersion and records the new signature
+//   node tools/save_shape.mjs          prints the current signature
+//   node tools/save_shape.mjs --write  bumps saveVersion and records the new signature
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createWorld, step, applyNudge, hashString } from '../engine/mold.js';
 import { boomtown } from '../lens/boomtown.js';
