@@ -28,8 +28,10 @@ test('every file the street loads exists', () => {
     for (const ext of ['EXT_meshopt_compression', 'KHR_draco_mesh_compression']) assert.ok(!(gltf.extensionsUsed ?? []).includes(ext), `${c} uses ${ext}`);
     for (const im of gltf.images ?? []) { assert.ok(im.uri && !im.uri.startsWith('data:'), `${c} has an embedded image`); assert.ok(existsSync(join(DIR, 'people', c, im.uri)), `${c}: ${im.uri}`); }
     const meta = JSON.parse(readFileSync(join(DIR, 'people', `${c}.json`), 'utf8'));
-    for (const clip of ['walk', 'walk2', 'idle', 'talk']) assert.ok(meta.clips[clip], `${c} has ${clip}`);
+    for (const clip of ['walk', 'walk2', 'idle', 'talk', 'run']) assert.ok(meta.clips[clip], `${c} has ${clip}`);
     assert.ok(meta.clips.walk2.speed > 0.3 && meta.clips.walk2.speed < 2, `${c} walks at a human pace`);
+    assert.ok(meta.clips.run.speed > 2 && meta.clips.run.speed < 4.5, `${c} runs at a jog-to-run pace`);
+    assert.ok((gltf.animations ?? []).some((a) => a.name === 'run'), `${c} has a 'run' animation`);
   }
 });
 

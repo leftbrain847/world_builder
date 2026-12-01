@@ -15,7 +15,7 @@ Everything in this folder is free to ship in a public repo. Rebuild it with `too
 ## Motion capture
 Carnegie Mellon University Graphics Lab Motion Capture Database, http://mocap.cs.cmu.edu (free to use; CMU asks for this credit:
 "The data used in this project was obtained from mocap.cs.cmu.edu. The database was created with funding from NSF EIA-0196217.")
-BVH conversion by B. Hahne (cgspeed). Clips: 018/18_08, 035/35_01, 035/35_03, 077/77_02, 111/111_28
+BVH conversion by B. Hahne (cgspeed). Clips: 009/09_02 (run), 018/18_08, 035/35_01, 035/35_03, 077/77_02, 111/111_28
 
 ## Made here
 Buildings, the 1920s truck, signs, posters, decals and street layout are procedural (web/street3d.js, web/street_truck.js).
