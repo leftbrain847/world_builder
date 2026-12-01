@@ -251,7 +251,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
         onMoved: (s) => showGait(s),
         onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; },
         onLost: () => { if (tok !== streetSeq) return; streetSeq++; street?.dispose(); street = null; setView('city'); toast('The street view ran out of memory on this device.'); },
-        onPick: (id) => {
+        onInside: (pl) => { closeMenu(); if (pl) toast(`Inside the ${SHORT[P(pl.id)?.key] ?? pl.name}`, true); },
+        onPick: (id, how) => {
+          if (how?.inside) { openPerson(id); return; } // in a room: a small menu (chat, look, walk with)
           // tap once to look inside someone; tap them again to walk with them
           if (sel?.kind === 'being' && sel.id === id) { street?.follow(id); showViewButtons(); }
           else { select('being', id); if (sheet === 0) setSheet(1); }
@@ -265,11 +267,26 @@ import { boomtown as lens } from '../lens/boomtown.js';
   /** A door in the town was tapped (d.x, d.z: the pavement in front of it): what you can do there. */
   function openDoor(d) {
     const p = P(d.place.id); if (!p) return;
+    if (d.inside) { openMenu(SHORT[p.key] ?? p.name, [{ label: 'Go out', run: () => { closeMenu(); street?.leave(); } }]); return; }
     const me = world.possessed != null ? B(world.possessed) : null, following = street?.following;
     const acts = [];
-    if (me && following === me.id) acts.push({ label: `Go in`, run: () => { nudge({ type: 'walk', place: p.id }); street?.walkTo(d.x, d.z, 'walk'); closeMenu(); toast(`${me.name.split(' ')[0]} heads into the ${SHORT[p.key] ?? p.name}`, true); } });
+    acts.push({ label: 'Go in', run: () => {
+      closeMenu();
+      if (me && following === me.id && street?.mode !== 'explore') { nudge({ type: 'walk', place: p.id }); toast(`${me.name.split(' ')[0]} heads into the ${SHORT[p.key] ?? p.name}`, true); } // your person: the sim sends them too
+      street?.goIn(p.id);
+    } });
     acts.push({ label: 'Look inside', run: () => { closeMenu(); select('place', p.id); if (sheet === 0) setSheet(1); } });
     openMenu(SHORT[p.key] ?? p.name, acts);
+  }
+  /** Someone tapped in a room: chat with them (as the person you are), look them over, or walk with them. */
+  function openPerson(id) {
+    const b = B(id); if (!b) return;
+    const me = world.possessed != null ? B(world.possessed) : null, acts = [];
+    if (me && me.id !== id && me.at != null && me.at === b.at) acts.push({ label: 'Chat', run: () => { closeMenu(); nudge({ type: 'act', kind: 'chat', target: id }); toast(`${me.name.split(' ')[0]} chats with ${b.name.split(' ')[0]}`, true); } });
+    acts.push({ label: 'Look', run: () => { closeMenu(); select('being', id); street?.select(id); if (sheet === 0) setSheet(1); } });
+    if (b.age >= world.tuning.life.adultAge) acts.push({ label: 'Walk with', run: () => { closeMenu(); select('being', id); street?.follow(id); showViewButtons(); } });
+    street?.select(id);
+    openMenu(b.name, acts);
   }
   function openMenu(title, acts) {
     const m = $('#streetmenu'); m.replaceChildren();
