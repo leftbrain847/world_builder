@@ -461,26 +461,44 @@ body{margin:0}
     b.ambition = id;
     return true;
   }
-  function tickAmbition(st, lens, api2) {
-    const b = beingById(st, st.possessed);
-    if (!b || !b.ambition || !lens.ambitions) return;
+  function tickAmbition(st, lens, api2, who) {
+    const b = who ?? beingById(st, st.possessed);
+    if (!b || b.gone || !b.ambition || !lens.ambitions) return;
+    const hand = b.id === st.possessed;
     const arc = lens.ambitions.find((a) => a.id === b.ambition);
     let step2 = b.arcs[arc.id] ?? 0;
     while (step2 < arc.steps.length && arc.steps[step2].test(st, api2, b)) {
       const s = arc.steps[step2];
       step2++;
       b.arcs[arc.id] = step2;
-      for (const [k, v] of Object.entries(s.reward?.xp ?? {})) gainXp(st, lens, b, k, v / st.tuning.skills.possessedMult);
-      if (s.reward?.cash) b.cash += s.reward.cash;
-      st.meta.arcSteps = (st.meta.arcSteps ?? 0) + 1;
+      const share = hand ? 1 / st.tuning.skills.possessedMult : st.tuning.roads.npcReward;
+      for (const [k, v] of Object.entries(s.reward?.xp ?? {})) gainXp(st, lens, b, k, v * share);
+      if (s.reward?.cash) b.cash += Math.round(s.reward.cash * (hand ? 1 : st.tuning.roads.npcReward));
       const done = step2 >= arc.steps.length;
-      if (done) {
-        (st.meta.arcsDone ??= {})[arc.id] = st.tick;
-        b.ambition = null;
+      if (hand) {
+        st.meta.arcSteps = (st.meta.arcSteps ?? 0) + 1;
+        if (done) (st.meta.arcsDone ??= {})[arc.id] = st.tick;
       }
-      logEvent(st, { type: done ? "arc_done" : "arc_step", who: [b.id], where: b.at, weight: done ? 4.5 : 2.5, hand: true, arc: arc.id, step: step2, text: lens.text.arcStep(b, arc, step2, done) });
+      if (done) {
+        b.ambition = null;
+        (b.roadsDone ??= []).push(arc.id);
+      }
+      const weight = hand ? done ? 4.5 : 2.5 : done ? 3.5 : step2 >= 3 ? 1.6 : 0.4;
+      logEvent(st, { type: done ? "arc_done" : "arc_step", who: [b.id], where: b.at, weight, hand, arc: arc.id, step: step2, text: lens.text.arcStep(b, arc, step2, done) });
       remember(st, b, { kind: "arc", valence: done ? 1 : 0.7, text: s.text, weight: done ? 3 : 1.5 });
       if (done) break;
+    }
+  }
+  function cityRoads(st, lens, api2) {
+    if (!lens.ambitions) return;
+    for (const b of st.beings) {
+      if (b.gone || b.id === st.possessed) continue;
+      if (!b.ambition && !b.roadChecked) {
+        b.roadChecked = true;
+        const pick2 = lens.ambitionFor?.(st, api2, b);
+        if (pick2) setAmbition(st, lens, b, pick2);
+      }
+      tickAmbition(st, lens, api2, b);
     }
   }
 
@@ -565,6 +583,8 @@ body{margin:0}
       // up to double XP
     },
     hand: { base: 600, growth: 1.8, maxLevel: 10 },
+    roads: { npcShare: 0.45, npcReward: 0.5 },
+    // how many of the city walk a road, and how much a step pays them
     moments: { firstAfter: 12, gapMin: 45, gapMax: 100, ttl: 24, perLevel: 0.07, floor: 0.05, ceil: 0.95 }
     // choice cards while you run someone // the player's own level, fed by XP earned under the hand
   };
@@ -1266,6 +1286,7 @@ body{margin:0}
     if (isElection(day + 1)) announceRace(st, lens, day + 1);
     if (isElection(day)) election(st, lens);
     checkMilestones(st, lens, api);
+    cityRoads(st, lens, api);
     if (day % 7 === 6 && lens.text.week) {
       const m = st.meta, prev = m.weeks?.at(-1) ?? { handXp: 0, levelUps: 0, handLevelUps: 0, questsDone: 0, momentsDone: 0 };
       const now = { day, handXp: m.handXp ?? 0, levelUps: m.levelUps ?? 0, handLevelUps: m.handLevelUps ?? 0, questsDone: m.questsDone ?? 0, momentsDone: m.momentsDone ?? 0 };
@@ -1585,6 +1606,8 @@ body{margin:0}
     let floaters = [];
     let lastXp = null, lastLevels = null, lastPossessed = null, lastActNudge = null;
     let modalOpen = false;
+    let lastArcEvent = null;
+    let bursts = [];
     const me = () => h.B(h.world.possessed);
     const nextXp = (b, id) => xpForLevel(h.world, b.skills[id].level + 1);
     const pct = (b, id) => {
@@ -1656,7 +1679,9 @@ body{margin:0}
         <div class="roads">${arcs.map((a2) => `<button class="road" data-you="road" data-arc="${esc(a2.id)}"><b>${esc(a2.name)}${done[a2.id] ? " \u2713" : ""}</b><span>${esc(a2.blurb)}</span><i>${b.arcs?.[a2.id] ?? 0}/5</i></button>`).join("")}</div>`;
       }
       const a = arcs.find((x) => x.id === b.ambition), step2 = b.arcs?.[a.id] ?? 0;
+      const racers = h.world.beings.filter((o) => !o.gone && o !== b && o.ambition === a.id).sort((x, y) => (y.arcs?.[a.id] ?? 0) - (x.arcs?.[a.id] ?? 0) || x.id - y.id).slice(0, 4);
       return `<h3>${esc(a.name)} <span class="muted">\xB7 ${step2}/5</span> <button class="linkbtn" data-you="road" data-arc="">change</button></h3>
+      ${racers.length ? `<p class="muted" style="margin:0 0 4px">Also on this road: ${racers.map((o) => `<a class="who" data-id="${o.id}">${esc(o.name)}</a> ${o.arcs[a.id] ?? 0}/5`).join(" \xB7 ")}</p>` : ""}
       <ol class="ladder2">${a.steps.map((st, i) => `<li class="${i < step2 ? "done" : i === step2 ? "now" : ""}"><b>${esc(st.text)}</b><span>${Object.entries(st.reward?.xp ?? {}).map(([k, v]) => `${esc(SK[k].icon)}${v}`).join(" ")}${st.reward?.cash ? ` $${st.reward.cash}` : ""}</span></li>`).join("")}</ol>`;
     }
     function quests(b) {
@@ -1822,6 +1847,16 @@ body{margin:0}
       }
       lastXp = xs;
       lastLevels = ls;
+      const ev = h.world.events;
+      for (let i = ev.length - 1; i >= 0 && i > ev.length - 8; i--) {
+        const e = ev[i];
+        if ((e.type === "arc_step" || e.type === "arc_done") && e.hand && e.id !== lastArcEvent && h.world.tick - e.t <= 1) {
+          lastArcEvent = e.id;
+          floaters.push({ text: e.type === "arc_done" ? "ROAD COMPLETE!" : `Step ${e.step}/5!`, t0: now, color: "#e4573d", big: true, dy: -110 });
+          h.toast(e.text, true);
+          h.burst?.();
+        }
+      }
       if (b.pending?.length && !modalOpen) openModal(b);
       else if (h.world.moment && !modalOpen && h.world.moment.being === b.id) openMoment(b, h.world.moment);
       if (floaters.length > 40) floaters.splice(0, floaters.length - 40);
@@ -1881,6 +1916,15 @@ body{margin:0}
       ctx.strokeRect(-5, -5, 10, 10);
       ctx.restore();
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      bursts = bursts.filter((t0) => now - t0 < 900);
+      for (const t0 of bursts) {
+        const k = (now - t0) / 900;
+        ctx.beginPath();
+        ctx.arc(x, y, 8 + k * (reduce ? 20 : 60), 0, 7);
+        ctx.strokeStyle = `rgba(217,180,91,${1 - k})`;
+        ctx.lineWidth = 4 * (1 - k) + 1;
+        ctx.stroke();
+      }
       floaters = floaters.filter((f) => now - f.t0 < 1600);
       const small = floaters.filter((f) => !f.big).sort((p, q) => q.t0 - p.t0).slice(0, 5);
       small.forEach((f, i) => {
@@ -1900,8 +1944,15 @@ body{margin:0}
       }
       ctx.globalAlpha = 1;
     }
+    h.burst = () => bursts.push(performance.now());
     return { render, lookBlock, handleClick, tick, drawOverlay, possess, me, isModal: () => modalOpen };
   }
+
+  // web/save_shape.json
+  var save_shape_default = {
+    saveVersion: 4,
+    signature: "3c9d5d34"
+  };
 
   // lens/boomtown_skills.js
   var SKILLS = [
@@ -2792,6 +2843,12 @@ body{margin:0}
       { text: "Hold $300", test: (st, api2, b) => b.cash >= 300, reward: { xp: { hustle: 200, craft: 80 } } }
     ] }
   ];
+  function ambitionFor(st, api2, b) {
+    if (api2.rand(st) > st.tuning.roads.npcShare) return null;
+    const t3 = b.traits;
+    const score = { mayor: t3.ambition + t3.warmth * 0.5, kingpin: 1 - t3.honesty + t3.ambition * 0.5, saint: t3.warmth + t3.honesty * 0.5, prophet: t3.piety + t3.curiosity * 0.5, selfmade: t3.ambition + t3.nerve * 0.5 };
+    return Object.entries(score).sort((x, y) => y[1] - x[1])[0][0];
+  }
   var AMBITION_TEXT = {
     arcStep: (b, arc, step2, done) => done ? `${b.name.toUpperCase()} WALKS ${arc.name.toUpperCase()} TO THE END.` : `${b.name}, ${arc.name}: ${arc.steps[step2 - 1].text.toLowerCase()} (${step2}/5).`
   };
@@ -3198,7 +3255,8 @@ body{margin:0}
     perkIndex: PERK_INDEX,
     handLevels: HAND_LEVELS,
     moments: MOMENTS,
-    ambitions: AMBITIONS
+    ambitions: AMBITIONS,
+    ambitionFor
   });
   Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT);
   Object.assign(boomtown.hand, SKILL_HAND);
@@ -3773,8 +3831,8 @@ body{margin:0}
       // big events drop fast-forward back to 1x
       paperMinWeight: 1.5,
       storageKey: "world_builder.v1",
-      saveVersion: 3,
-      // bump whenever the world's shape changes; older saved worlds are replayed instead of loaded
+      saveVersion: save_shape_default.saveVersion,
+      // from web/save_shape.json; a test fails if the world's shape changes without a bump
       fortune: 40,
       misfortune: -25
     };

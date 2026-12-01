@@ -16,6 +16,8 @@ export function makeYou(h) {
   let floaters = [];
   let lastXp = null, lastLevels = null, lastPossessed = null, lastActNudge = null;
   let modalOpen = false;
+  let lastArcEvent = null;
+  let bursts = [];
 
   const me = () => h.B(h.world.possessed);
   const nextXp = (b, id) => xpForLevel(h.world, b.skills[id].level + 1);
@@ -94,7 +96,9 @@ export function makeYou(h) {
         <div class="roads">${arcs.map((a) => `<button class="road" data-you="road" data-arc="${esc(a.id)}"><b>${esc(a.name)}${done[a.id] ? ' ✓' : ''}</b><span>${esc(a.blurb)}</span><i>${b.arcs?.[a.id] ?? 0}/5</i></button>`).join('')}</div>`;
     }
     const a = arcs.find((x) => x.id === b.ambition), step = b.arcs?.[a.id] ?? 0;
+    const racers = h.world.beings.filter((o) => !o.gone && o !== b && o.ambition === a.id).sort((x, y) => (y.arcs?.[a.id] ?? 0) - (x.arcs?.[a.id] ?? 0) || x.id - y.id).slice(0, 4);
     return `<h3>${esc(a.name)} <span class="muted">· ${step}/5</span> <button class="linkbtn" data-you="road" data-arc="">change</button></h3>
+      ${racers.length ? `<p class="muted" style="margin:0 0 4px">Also on this road: ${racers.map((o) => `<a class="who" data-id="${o.id}">${esc(o.name)}</a> ${o.arcs[a.id] ?? 0}/5`).join(' · ')}</p>` : ''}
       <ol class="ladder2">${a.steps.map((st, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}"><b>${esc(st.text)}</b><span>${Object.entries(st.reward?.xp ?? {}).map(([k, v]) => `${esc(SK[k].icon)}${v}`).join(' ')}${st.reward?.cash ? ` $${st.reward.cash}` : ''}</span></li>`).join('')}</ol>`;
   }
 
@@ -221,6 +225,16 @@ export function makeYou(h) {
       }
     }
     lastXp = xs; lastLevels = ls;
+    // road steps get their own moment of glory
+    const ev = h.world.events;
+    for (let i = ev.length - 1; i >= 0 && i > ev.length - 8; i--) {
+      const e = ev[i];
+      if ((e.type === 'arc_step' || e.type === 'arc_done') && e.hand && e.id !== lastArcEvent && h.world.tick - e.t <= 1) {
+        lastArcEvent = e.id;
+        floaters.push({ text: e.type === 'arc_done' ? 'ROAD COMPLETE!' : `Step ${e.step}/5!`, t0: now, color: '#e4573d', big: true, dy: -110 });
+        h.toast(e.text, true); h.burst?.();
+      }
+    }
     if (b.pending?.length && !modalOpen) openModal(b);
     else if (h.world.moment && !modalOpen && h.world.moment.being === b.id) openMoment(b, h.world.moment);
     if (floaters.length > 40) floaters.splice(0, floaters.length - 40);
@@ -277,6 +291,13 @@ export function makeYou(h) {
     ctx.fillRect(-5, -5, 10, 10); ctx.strokeRect(-5, -5, 10, 10);
     ctx.restore();
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // gold rings out from whoever you are when something big lands
+    bursts = bursts.filter((t0) => now - t0 < 900);
+    for (const t0 of bursts) {
+      const k = (now - t0) / 900;
+      ctx.beginPath(); ctx.arc(x, y, 8 + k * (reduce ? 20 : 60), 0, 7);
+      ctx.strokeStyle = `rgba(217,180,91,${1 - k})`; ctx.lineWidth = 4 * (1 - k) + 1; ctx.stroke();
+    }
     floaters = floaters.filter((f) => now - f.t0 < 1600);
     // newest small floater sits lowest; older ones are pushed up a line each, at most five shown
     const small = floaters.filter((f) => !f.big).sort((p, q) => q.t0 - p.t0).slice(0, 5);
@@ -293,5 +314,6 @@ export function makeYou(h) {
     ctx.globalAlpha = 1;
   }
 
+  h.burst = () => bursts.push(performance.now());
   return { render, lookBlock, handleClick, tick, drawOverlay, possess, me, isModal: () => modalOpen };
 }

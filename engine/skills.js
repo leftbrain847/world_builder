@@ -269,22 +269,43 @@ export function setAmbition(st, lens, b, id) {
   return true;
 }
 
-export function tickAmbition(st, lens, api) {
-  const b = beingById(st, st.possessed);
-  if (!b || !b.ambition || !lens.ambitions) return;
+export function tickAmbition(st, lens, api, who) {
+  const b = who ?? beingById(st, st.possessed);
+  if (!b || b.gone || !b.ambition || !lens.ambitions) return;
+  const hand = b.id === st.possessed;
   const arc = lens.ambitions.find((a) => a.id === b.ambition);
   let step = b.arcs[arc.id] ?? 0;
   while (step < arc.steps.length && arc.steps[step].test(st, api, b)) {
     const s = arc.steps[step];
     step++;
     b.arcs[arc.id] = step;
-    for (const [k, v] of Object.entries(s.reward?.xp ?? {})) gainXp(st, lens, b, k, v / st.tuning.skills.possessedMult);
-    if (s.reward?.cash) b.cash += s.reward.cash;
-    st.meta.arcSteps = (st.meta.arcSteps ?? 0) + 1;
+    // the city walks roads too, at a fraction of the reward
+    const share = hand ? 1 / st.tuning.skills.possessedMult : st.tuning.roads.npcReward;
+    for (const [k, v] of Object.entries(s.reward?.xp ?? {})) gainXp(st, lens, b, k, v * share);
+    if (s.reward?.cash) b.cash += Math.round(s.reward.cash * (hand ? 1 : st.tuning.roads.npcReward));
     const done = step >= arc.steps.length;
-    if (done) { (st.meta.arcsDone ??= {})[arc.id] = st.tick; b.ambition = null; }
-    logEvent(st, { type: done ? 'arc_done' : 'arc_step', who: [b.id], where: b.at, weight: done ? 4.5 : 2.5, hand: true, arc: arc.id, step, text: lens.text.arcStep(b, arc, step, done) });
+    if (hand) {
+      st.meta.arcSteps = (st.meta.arcSteps ?? 0) + 1;
+      if (done) (st.meta.arcsDone ??= {})[arc.id] = st.tick;
+    }
+    if (done) { b.ambition = null; (b.roadsDone ??= []).push(arc.id); }
+    const weight = hand ? (done ? 4.5 : 2.5) : done ? 3.5 : step >= 3 ? 1.6 : 0.4;
+    logEvent(st, { type: done ? 'arc_done' : 'arc_step', who: [b.id], where: b.at, weight, hand, arc: arc.id, step, text: lens.text.arcStep(b, arc, step, done) });
     remember(st, b, { kind: 'arc', valence: done ? 1 : 0.7, text: s.text, weight: done ? 3 : 1.5 });
     if (done) break;
+  }
+}
+
+// everyone not under the hand gets checked once a day; some pick a road by temperament
+export function cityRoads(st, lens, api) {
+  if (!lens.ambitions) return;
+  for (const b of st.beings) {
+    if (b.gone || b.id === st.possessed) continue;
+    if (!b.ambition && !b.roadChecked) {
+      b.roadChecked = true;
+      const pick = lens.ambitionFor?.(st, api, b);
+      if (pick) setAmbition(st, lens, b, pick);
+    }
+    tickAmbition(st, lens, api, b);
   }
 }
