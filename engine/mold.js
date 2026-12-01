@@ -127,6 +127,7 @@ export function createWorld(lens, seed, tuning = {}) {
 }
 
 // ---------------------------------------------------------------- bonds
+// RULE: create bonds only through bond(), and drop the index (ADJ.delete) before deleting any; the index is derived
 const bondKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
 // who each being has a bond with: derived from st.bonds, never saved, rebuilt in the same key order after a load
 const ADJ = new WeakMap();
@@ -199,7 +200,7 @@ export function addBeing(st, spec) {
   initSkills(st, b);
   return b;
 }
-// beings are only ever appended, so an id index stays valid while its size matches; derived, never saved
+// RULE: never replace or remove beings (mark them gone). Beings are only ever appended, so an id index stays valid while its size matches; derived, never saved
 const BYID = new WeakMap();
 export const beingById = (st, id) => {
   let m = BYID.get(st);

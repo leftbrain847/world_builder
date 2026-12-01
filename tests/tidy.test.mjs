@@ -46,11 +46,20 @@ test('tidying is part of history: same seed, same city', () => {
   assert.equal(JSON.stringify(a.bonds), JSON.stringify(b.bonds));
 });
 
-test('the bond index never changes history: a save and reload mid-run lands on the same city', () => {
-  const a = createWorld(lens, 'idx');
-  run(a, 25);
+test('the bond index never changes history: a save and reload mid-run lands on the same city', async () => {
+  const { die } = await import('../engine/mold.js');
+  const a = createWorld(lens, 'idx', { tidy: { settleDays: 1 } });
+  run(a, 3);
+  for (const x of a.beings.filter((b) => !b.gone).slice(0, 4)) die(a, lens, x); // early deaths, so tidy drops bonds
+  run(a, 3);
+  const dead = a.beings.find((b) => b.gone && b.settled), live = a.beings.find((b) => !b.gone);
+  bond(a, dead.id, live.id).met = 1; // a re-added key goes to the end of st.bonds
+  run(a, 2);
   const b = JSON.parse(JSON.stringify(a)); // a fresh object: its index is rebuilt from the saved bonds
-  run(a, 25); run(b, 25);
+  const c = structuredClone(a);
+  for (const x of a.beings.filter((q) => !q.gone).slice(0, 2)) { die(a, lens, x); die(b, lens, b.beings.find((q) => q.id === x.id)); die(c, lens, c.beings.find((q) => q.id === x.id)); }
+  run(a, 25); run(b, 25); run(c, 25);
+  assert.equal(fingerprint(a), fingerprint(c));
   assert.equal(fingerprint(a), fingerprint(b));
   assert.equal(JSON.stringify(a.bonds), JSON.stringify(b.bonds));
 });
