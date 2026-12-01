@@ -87,6 +87,7 @@ export const DEFAULT_TUNING = {
     comboMax: 11, // up to double XP
   },
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
+  tidy: { eventMax: 2500, eventTrim: 500, settleDays: 7, deadMemories: 5 }, // keeps long saves small: the dead keep their life story and a few vivid memories
   story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal', 'argue', 'race'], retold: ['birth', 'come_of_age', 'couple', 'friends', 'feud', 'reconcile', 'forgiven', 'boss', 'election', 'levelup', 'perk', 'death', 'possess'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
   eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
@@ -249,7 +250,8 @@ export function logEvent(st, e) {
   st.events.push(ev);
   st.director.tension += ev.weight;
   lifeNote(st, ev);
-  if (st.events.length > 4000) st.events.splice(0, 1000); // keep the log bounded
+  const TD = st.tuning.tidy;
+  if (st.events.length > TD.eventMax) st.events.splice(0, TD.eventTrim); // keep the log bounded
   return ev;
 }
 
@@ -754,7 +756,25 @@ function climbLadder(st, lens, b) {
 }
 
 // ---------------------------------------------------------------- end of day: wages, roles, elections
+// a week after someone dies, let the city settle: keep their story, kin and strongest memories; drop the rest
+function tidy(st) {
+  const TD = st.tuning.tidy;
+  const settled = new Set();
+  for (const b of st.beings) {
+    if (!b.gone || b.settled || st.tick - (b.died ?? st.tick) < TD.settleDays * TICKS_PER_DAY) continue;
+    b.memories = b.memories.map((m, i) => [m, i]).sort((x, y) => Math.abs(y[0].valence ?? 0) - Math.abs(x[0].valence ?? 0) || x[1] - y[1]).slice(0, TD.deadMemories).sort((x, y) => x[1] - y[1]).map((x) => x[0]);
+    b.beliefs = {}; b.likes = {}; b.avoid = {}; b.needs = { hunger: 0, rest: 0, social: 0 };
+    b.settled = true; settled.add(b.id);
+  }
+  if (!settled.size) return;
+  for (const k in st.bonds) {
+    const [a, c] = k.split('|').map(Number);
+    if ((settled.has(a) || settled.has(c)) && !st.bonds[k].kin) delete st.bonds[k];
+  }
+}
+
 function endOfDay(st, lens) {
+  tidy(st);
   for (const b of st.beings) {
     if (b.gone) continue;
     const w = Math.round(lens.wage(st, b) * (1 + mod(b, 'wage')));
