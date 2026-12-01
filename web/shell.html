@@ -29,9 +29,66 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);pointer-events:none;background:#0e3a34e8;color:#f4efe3;border:1px solid var(--brass);border-radius:6px;padding:6px 10px;font-size:13px}
 #toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:min(92%,520px);background:#1d1b17ee;color:#f4efe3;border:1px solid var(--brass);border-radius:8px;padding:10px 14px;font-size:14px;line-height:1.35;pointer-events:none;transition:opacity .3s;opacity:0}
 #toast.on{opacity:1}
+
+.skills{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0 4px}
+.sk{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 6px;align-items:center;text-align:left;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:13px system-ui;cursor:pointer}
+.sk[disabled]{cursor:default}
+.sk .ic{font-size:15px;color:var(--brass)}
+.sk .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk .lv{font:800 17px "Futura","Avenir Next",system-ui;font-variant-numeric:tabular-nums}
+.sk .xpbar{grid-column:1/-1}
+.sk.open{outline:2px solid var(--brass)}
+.sk.pend{border-color:var(--coral);box-shadow:0 0 0 2px var(--coral) inset}
+.xpbar{display:block;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+.xpbar.big{height:9px;margin:4px 0 2px}
+.xpbar i{display:block;height:100%;background:var(--brass);transition:width .4s}
+.tree{border:1px solid var(--line);border-radius:10px;padding:10px;margin:6px 0;background:var(--card)}
+.tier{display:grid;grid-template-columns:28px minmax(0,1fr);gap:8px;align-items:start;margin:6px 0;opacity:.6}
+.tier.reached{opacity:1}
+.tl{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--jade2);color:#f4efe3;font:800 13px system-ui}
+.opts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.perk{display:grid;gap:2px;text-align:left;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:13px/1.3 system-ui}
+.perk b{font-size:14px}
+.perk.on{background:var(--brass);color:#1d1b17;border-color:var(--brass)}
+.perk.pick{border:2px solid var(--coral);cursor:pointer}
+.perk.pick:hover{background:var(--card)}
+.acts{display:grid;grid-template-columns:repeat(auto-fill,minmax(104px,1fr));gap:6px;margin:6px 0 10px}
+.act{display:grid;gap:1px;text-align:left;padding:7px 9px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:12.5px/1.25 system-ui;cursor:pointer;min-height:44px}
+.act b{font-size:14px}
+.act span{color:var(--soft);font-variant-numeric:tabular-nums}
+.act.good{border-left:4px solid var(--jade2)}
+.act.mid{border-left:4px solid var(--brass)}
+.act.bad{border-left:4px solid var(--coral)}
+.act.stale{opacity:.5}
+.act.walk.on{background:var(--brass);color:#1d1b17}
+.act:active{transform:translateY(1px)}
+.who-here{padding:6px 0;border-top:1px solid var(--line)}
+.youhead{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.combo{display:inline-block;background:var(--coral);color:#fff;border-radius:999px;padding:1px 9px;font-weight:700;font-size:13px}
+.needs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:8px 0 0;font-size:12.5px;color:var(--soft)}
+.needs span{display:grid;gap:3px}
+.needs i{display:block;height:5px;border-radius:3px;background:var(--jade2)}
+.needs i.hot{background:var(--coral)}
+.quest{padding:8px 0;border-bottom:1px solid var(--line)}
+.qh{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.perks{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.perks span{font-size:13px;padding:2px 8px;border-radius:999px;background:var(--card);border:1px solid var(--line)}
+.btn.big{height:46px;font-size:15px;width:100%}
+.btn.hand.big{background:var(--coral);color:#fff;border-color:var(--coral)}
+.tl{font-variant-numeric:tabular-nums}
+.rung b.tl{display:inline;background:none;color:var(--ink);width:auto;height:auto;font:700 13px system-ui;margin-right:4px}
+.trophies{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
+.trophy{display:grid;gap:2px;padding:8px;border-radius:8px;border:1px dashed var(--line);font-size:13px;color:var(--soft)}
+.trophy.got{border:1px solid var(--brass);background:var(--card);color:var(--ink)}
+#modal{position:fixed;inset:0;display:grid;place-items:center;background:#0e3a34d9;z-index:6;padding:16px}
+#modal .card{max-width:520px;width:100%;background:var(--bg);color:var(--ink);border:2px solid var(--brass);border-radius:12px;padding:18px;box-shadow:0 0 0 6px var(--jade),0 0 0 7px var(--brass)}
+#modal h2{font-size:28px;margin:4px 0 12px}
+#modal .perk{padding:12px;font-size:14px}
+#modal .perk b{font-size:17px}
+@media(max-width:420px){.skills{grid-template-columns:repeat(2,minmax(0,1fr))}.opts{grid-template-columns:1fr}}
 @media(max-width:820px){#toast{font-size:13px;padding:8px 12px}}
 aside{display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg);border-left:2px solid var(--brass);min-height:0}
-nav{display:grid;grid-template-columns:repeat(4,1fr);border-bottom:1px solid var(--line)}
+nav{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
 nav button{height:46px;border:0;background:none;color:var(--soft);font:600 14px system-ui;cursor:pointer;border-bottom:3px solid transparent}
 nav button.on{color:var(--ink);border-bottom-color:var(--coral)}
 .pane{overflow-y:auto;padding:14px 16px 28px;min-height:0}
@@ -110,18 +167,21 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
         <button data-tab="paper" class="on">Paper</button>
         <button data-tab="people">People</button>
         <button data-tab="look">Look</button>
+        <button data-tab="you">You</button>
         <button data-tab="hand">Hand</button>
       </nav>
       <div class="pane" id="pane"></div>
     </aside>
   </main>
 </div>
+<div id="modal" hidden><div class="card"></div></div>
 <div id="intro" hidden>
   <div class="card">
     <h2 class="disp">Boomtown, 1924</h2>
     <p>A river city on the make. About sixty people live here, work here, lie to each other and fall in love. None of them is the hero until you pick one.</p>
     <p>Tap anyone to see what they want, who they trust and what they remember. Hold and drag a person to drop them somewhere they shouldn't be, then watch what happens. They won't know it was you. They'll make up their own reasons.</p>
-    <p class="muted">Every touch is kept in the Hand tab. Take one back and the city replays without it.</p>
+    <p>Or <b>take someone over</b>. Pick any nobody and play as them: walk them around, talk, lend, grift, flirt, fight. Every skill (charisma, kindness, curiosity, grit, cunning, hustle, faith, craft) levels up with use and branches into perks you choose. Let go and they carry on with everything you built.</p>
+    <p class="muted">Everyone else levels up on their own. Every touch is kept in the Hand tab; take one back and the city replays without it.</p>
     <div class="tools"><button class="btn on" id="go">Open the city</button></div>
   </div>
 </div>

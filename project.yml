@@ -1,8 +1,8 @@
 # Read nightly by leftbrain847/index. /new-project fills this in; edit any time.
 theme: games          # one of the index's config.themes
 tags: [generative, mobile, simulation] # from the index's config.tags; new tags lowercase_with_underscores
-what: "Living-world mold (8 primitives, seeded state, removable nudges, director, waking ladder) + first lens Boomtown 1924, ~60 people you tap into and pick up" # one line on what this is
-next: "Play 5 min cold: did something surprise you, and did you start caring about one stranger? Then pick the next lens or the AI dialogue layer" # the next step
+what: "Living-world mold + Boomtown 1924: ~60 people with 8 skill trees (XP, perks at 3/6/9) who level up on their own; take anyone over to play them, quests, streaks, trophies"
+next: "Play 10 min as one nobody: did a level-up or goal land every minute or so? Then tune pacing (scripts/pacing.mjs) and add the next lens"
 active: true          # true pulls this repo's tasks into J's queue
 public: true          # informational; each sprint day's snapshot decides publishing
 settings_done: false  # J sets the repo settings listed in CLAUDE.md, then this flips to true
