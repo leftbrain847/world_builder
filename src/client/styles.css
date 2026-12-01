@@ -181,6 +181,7 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
 #intro h2{font-size:34px;margin:0 0 8px}
 #intro p{margin:0 0 10px}
 #grip{display:none}
+#grip,aside>nav,#coach{flex:none} /* in the flex column these must keep their height (the grip was squashing to 5px) */
 .skills.mini{grid-template-columns:repeat(8,minmax(0,1fr));gap:4px}
 .skills.mini .sk{grid-template-columns:1fr;grid-template-rows:auto auto auto;justify-items:center;padding:5px 2px 4px;gap:0}
 .skills.mini .sk .nm{display:none}
