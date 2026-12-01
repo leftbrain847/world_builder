@@ -208,6 +208,7 @@ import { TOWN } from './town_plan.js';
   // ------------------------------------------------------------ camera views: the city from above, or down on the street
   // 'city' is the tilt-shift city (city3d.js); 'behind' (raised chase camera) and 'pov' (their eyes) are the live street.
   let street = null, streetSeq = 0, viewMode = 'city', wantMode = null;
+  let padOn = false, padIn = { t: 0, s: 0 }; // the driving pad (Controls), and which of its buttons are held
   let sheet = CFG.sheetStart, sheetOpen = 1; // the panel height (0 = tucked away); set up with setSheet below
   const streetCast = () => world.beings.filter((x) => !x.gone && x.age >= world.tuning.life.adultAge).map((x) => ({ id: x.id, being: x }));
   function followTarget() {
@@ -223,7 +224,7 @@ import { TOWN } from './town_plan.js';
   }
   function setView(v, who) {
     if (!STREET_OK && v !== 'city') return;
-    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city' || v === 'explore'; $('#lift').hidden = v !== 'explore'; $('#ctrlbtn').hidden = v === 'city'; // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
+    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city' || v === 'explore'; $('#lift').hidden = v !== 'explore'; $('#ctrlbtn').hidden = v === 'city'; showPad(street?.state); // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
     if (city2d) {
@@ -250,6 +251,7 @@ import { TOWN } from './town_plan.js';
         hour: () => hourOf(world.tick) + (world.tick % 6) / 6,
         onDoor: (d) => openDoor(d),
         onMoved: (s) => showGait(s),
+        onThing: (t) => openThing(t),
         onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; },
         onLost: () => { if (tok !== streetSeq) return; streetSeq++; street?.dispose(); street = null; setView('city'); toast('The street view ran out of memory on this device.'); },
         onInside: (pl) => { closeMenu(); if (pl) toast(`Inside the ${SHORT[P(pl.id)?.key] ?? pl.name}`, true); },
@@ -279,6 +281,10 @@ import { TOWN } from './town_plan.js';
     acts.push({ label: 'Look inside', run: () => { closeMenu(); select('place', p.id); if (sheet === 0) setSheet(1); } });
     openMenu(SHORT[p.key] ?? p.name, acts);
   }
+  /** A vehicle or a ladder was tapped: its verbs (Drive, Ride along, Get out, Climb). */
+  function openThing(t) {
+    openMenu(t.title, t.verbs.map((v) => ({ label: v.label, run: () => { closeMenu(); street?.act(t.kind, t.id, v.id); } })));
+  }
   /** Someone tapped in a room: chat with them (as the person you are), look them over, or walk with them. */
   function openPerson(id) {
     const b = B(id); if (!b) return;
@@ -298,7 +304,7 @@ import { TOWN } from './town_plan.js';
   }
   function closeMenu() { $('#streetmenu').hidden = true; }
   /** Walk / Run / Stop for whoever you're moving on the street. */
-  function showGait(s) { document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
+  function showGait(s) { showPad(s); document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
   document.querySelectorAll('#gait button').forEach((b) => b.addEventListener('click', () => { street?.setGait(b.dataset.g); showGait(street?.state); }));
   // Control settings: flip the drag left/right and up/down (kept on this device)
   let flip = { x: false, y: false };
@@ -309,8 +315,19 @@ import { TOWN } from './town_plan.js';
     openMenu('Controls', [
       { label: lbl('x', 'Left / right'), run: () => { setFlip({ ...flip, x: !flip.x }); openControls(); } },
       { label: lbl('y', 'Up / down'), run: () => { setFlip({ ...flip, y: !flip.y }); openControls(); } },
+      { label: `Driving pad: ${padOn ? 'on' : 'off'}`, run: () => { setPadOn(!padOn); openControls(); } },
     ]);
   }
+  // Driving: tap a spot on the road to drive there; the pad (pedals and steering, held down) is optional, kept on this device
+  try { padOn = localStorage.getItem(CFG.storageKey + '.pad') === '1'; } catch {}
+  function setPadOn(v) { padOn = !!v; try { localStorage.setItem(CFG.storageKey + '.pad', padOn ? '1' : '0'); } catch {} showPad(street?.state); }
+  function showPad(s) { $('#pad').hidden = !(padOn && s?.aboard === 'driver' && viewMode !== 'city'); }
+  document.querySelectorAll('#pad button').forEach((b) => {
+    const k = b.dataset.t != null ? 't' : 's', val = Number(b.dataset.t ?? b.dataset.s);
+    const down = (e) => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); padIn[k] = val; b.classList.add('on'); street?.pad(padIn.t, padIn.s); };
+    const up = () => { if (padIn[k] === val) padIn[k] = 0; b.classList.remove('on'); street?.pad(padIn.t, padIn.s); };
+    b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+  });
   $('#ctrlbtn').addEventListener('click', () => ($('#streetmenu').hidden ? openControls() : closeMenu()));
   // Clear display: hide every control and card so nothing sits in the player's line of sight; the same button brings them back
   $('#cleanbtn').addEventListener('click', () => { const on = !$('#game').classList.contains('clean'); $('#game').classList.toggle('clean', on); $('#cleanbtn').setAttribute('aria-pressed', String(on)); $('#cleanbtn').setAttribute('aria-label', on ? 'Show the controls' : 'Clear the display'); });
