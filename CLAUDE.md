@@ -65,6 +65,8 @@ An app built on app_builder. The platform rules live in `platform/SPEC.md`: read
 
 (Add this app's own decisions here as they're made.)
 
+- **One town for every view** (Dec 2026): City, Behind, Eyes and Explore all draw the same town. `web/town_plan.js` (pure: roads, sidewalks, footprints, facing, doors, walk grid, routes, camera clamp), `web/town.js` (three.js builder and crowd), `web/town_walkers.js` (pure: townsfolk on foot, driven by the sim). Scale is `TOWN.metresPerCell` (2.5). Street lines live once in `STREETS` in `web/app.js`.
+
 ## This app
 
 

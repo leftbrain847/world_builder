@@ -1,0 +1,115 @@
+// The townsfolk on foot at street level: one walker per being, driven by the sim. Pure (no three.js, no DOM): it runs
+// in node tests. Positions are metres on the town plan (town_plan.js); movement and crowd avoidance are the shared
+// 3D engine's nav (vendor/3d_engine/nav.js).
+// - Indoors in the sim = indoors here (hidden), unless the camera is following them (they wait at the door).
+// - When the sim sends someone somewhere, they come out of their door and walk a route along the streets to the next
+//   door (or their spot in an open place like the park), then go in.
+// - Walkers whose sim self already arrived hurry; far from the camera they are simply there.
+// - The person you move (tap to go, Walk/Run/Stop) follows you until they stand idle and the sim sends them on.
+import { makeAgent, goTo, setGait, step } from '../vendor/3d_engine/nav.js';
+import { placeOf, findPath, nearestWalkable, clampOut, streetSpot, destOf } from './town_plan.js';
+
+export const WALK = {
+  hurry: 1.5, // pace of a walker whose sim self is already at the destination
+  popDist: 45, // m: such a walker this far from the camera is simply there
+  routesPerStep: 3, // A* routes worked out per step at most, so a busy hour never stalls the page
+};
+
+/** Walkers for everyone in world(). o: { config }. */
+export function createWalkers(plan, world, o = {}) {
+  const C = { ...WALK, ...(o.config ?? {}) };
+  const all = new Map(), queue = [];
+  let target = null;
+  const B = (id) => world().beings.find((x) => x.id === id);
+  function need(w, b) { w.wantRoute = true; w.dest = destOf(plan, world(), b, b.goal); if (!queue.includes(w)) queue.push(w); }
+  function settle(w, at) { // at their place: indoors (hidden) unless it's open air or the camera is with them
+    w.route = null; w.wantRoute = false; w.agent.dest = null; w.agent.cruise = false; w.agent.fixed = true;
+    const p = placeOf(plan, at);
+    w.inside = p?.door && w !== target ? p.id : null;
+  }
+  function comeOut(w) { // through the door they're behind, onto the pavement
+    const p = w.inside != null ? placeOf(plan, w.inside) : null;
+    if (p?.door) { w.agent.x = p.door.sx; w.agent.z = p.door.sz; w.agent.heading = Math.atan2(p.door.nx, p.door.nz); }
+    w.inside = null;
+  }
+  function add(b) {
+    const s = streetSpot(plan, b);
+    const w = { id: b.id, agent: makeAgent({ x: s.x, z: s.z, heading: ((b.id % 7) - 3) * 0.9, gait: 'walk', id: b.id }), inside: s.inside, goal: b.goal, route: null, dest: null, ctl: false, wantRoute: false };
+    all.set(b.id, w);
+    if (b.at !== b.goal) need(w, b); else settle(w, b.at);
+    return w;
+  }
+  function follow(w, route, gait) {
+    w.route = route.length ? route : null; w.agent.fixed = false; w.agent.cruise = false;
+    if (w.route) goTo(w.agent, w.route[0].x, w.route[0].z, gait);
+  }
+  function routeNow(w) { w.wantRoute = false; if (w.dest) follow(w, findPath(plan, w.agent, w.dest).slice(1), 'walk'); }
+  /** Someone reached their next waypoint. Returns true when it was the end of a route you gave. */
+  function arrived(w) {
+    if (w.route && w.route.length > 1) { w.route.shift(); goTo(w.agent, w.route[0].x, w.route[0].z); return false; }
+    w.route = null;
+    if (w.ctl) { w.agent.fixed = true; return true; }
+    settle(w, w.goal); return false;
+  }
+  const api = {
+    get all() { return all; },
+    get target() { return target; },
+    get(id) { return all.get(id) ?? null; },
+    /** Read the sim: newcomers, the departed, new destinations, people who already arrived. eye: the camera {x, z}. */
+    sync(eye) {
+      for (const b of world().beings) {
+        const w = all.get(b.id);
+        if (b.gone) { if (w && w !== target) all.delete(b.id); continue; }
+        if (!w) { add(b); continue; }
+        if (w.ctl) { // you're moving them; once they stand idle, the sim's next errand takes them back
+          if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise) continue;
+          w.ctl = false;
+        }
+        if (b.goal !== w.goal) { w.goal = b.goal; comeOut(w); need(w, b); continue; }
+        if ((w.route || w.wantRoute) && b.at === b.goal) {
+          w.agent.pace = C.hurry;
+          if (w !== target && eye && Math.hypot(w.agent.x - eye.x, w.agent.z - eye.z) > C.popDist) { if (w.dest) { w.agent.x = w.dest.x; w.agent.z = w.dest.z; } settle(w, b.goal); }
+        } else w.agent.pace = 1;
+      }
+    },
+    /**
+     * Move everyone out of doors by dt seconds (extra: other agents in the crowd, like the explorer). Nobody ends
+     * inside a building. Returns { done: agents that arrived, mine: true when the person you sent got there }.
+     */
+    step(dt, extra = []) {
+      for (let i = 0; i < C.routesPerStep && queue.length; i++) { const w = queue.shift(); if (w.wantRoute && all.has(w.id)) routeNow(w); }
+      const out = [...all.values()].filter((w) => w.inside == null);
+      const done = new Set(step([...out.map((w) => w.agent), ...extra], dt, plan.bounds));
+      let mine = false;
+      for (const w of out) { const a = w.agent; if (!a.fixed) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
+      for (const a of extra) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; }
+      return { done, mine };
+    },
+    /** The camera is with this being now: out of their door, never hidden while followed. */
+    setTarget(id) {
+      const b = B(id); if (!b || b.gone) return null;
+      const w = all.get(id) ?? add(b);
+      if (target && target !== w) { const t = target; target = w; t.ctl = false; if (!t.route) settle(t, B(t.id)?.at ?? t.goal); }
+      target = w; comeOut(w); if (!w.route) w.agent.fixed = false;
+      return w;
+    },
+    /** Send the followed person to (x, z) round the buildings, along the streets. Returns the spot, or null. */
+    walkTo(x, z, gait) {
+      const w = target; if (!w) return null;
+      const q = clampOut(plan, x, z), s = nearestWalkable(plan, q.x, q.z), a = w.agent;
+      w.ctl = true; w.inside = null;
+      follow(w, findPath(plan, a, s).slice(1), gait || (a.gait === 'stop' ? 'walk' : a.gait));
+      return w.route ? s : null;
+    },
+    /** Walk, Run or Stop for the followed person. Walk/Run with nowhere to go keeps going ahead. */
+    gait(g) {
+      const w = target; if (!w) return;
+      const a = w.agent; w.ctl = true; w.inside = null; a.fixed = false;
+      setGait(a, g);
+      if (g !== 'stop' && !a.dest) a.cruise = true;
+      if (g === 'stop') { a.cruise = false; w.route = null; }
+    },
+  };
+  for (const b of world().beings) if (!b.gone) add(b);
+  return api;
+}
