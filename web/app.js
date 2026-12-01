@@ -13,6 +13,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
+    street: true, // "Walk with them": the drop-in street view (web/street3d.js)
     zoom3d: { start: 2.0, min: 1, max: 4.5, step: 1.35 }, // street view zoom: 1 shows the whole city
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
@@ -188,6 +189,23 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const cam3 = { cx: null, cy: null, z: CFG.zoom3d.start }; // where the street view looks, in map cells
   // the offline Play client stays 2D (the guard checks it has no URL text); web, friends and the sprint demo get 3D
   const ALLOW_3D = !(import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET === 'play');
+  // the drop-in street needs its asset folder (public/street), which only the hosted build serves
+  const STREET_OK = CFG.street && ALLOW_3D && import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET !== 'play';
+  let street = null, streetSeq = 0;
+  function openStreet(b) {
+    if (!b || !$('#street').hidden) return;
+    const tok = ++streetSeq;
+    const el = $('#street'); el.hidden = false; $('#streetname').textContent = b.name; $('#streetwait').hidden = false;
+    const wasSpeed = speed; setSpeed(0);
+    const close = () => { streetSeq++; street?.dispose(); street = null; el.hidden = true; setSpeed(wasSpeed); };
+    $('#streetclose').onclick = close;
+    // the import sits behind build-time constants so the Play and demo bundles never contain the street code
+    if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
+      import('./street3d.js').then(({ mountStreet }) => mountStreet(el, { base: `${import.meta.env.BASE_URL}street/`, being: b, onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; } }))
+        .then((s) => { if (tok !== streetSeq || el.hidden) s.dispose(); else street = s; })
+        .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; close(); toast("This device can't open the street view."); });
+    }
+  }
   function layout() {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
@@ -557,6 +575,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools">
         <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>
         <button class="btn ${ride ? 'on' : ''}" data-act="ride">${ride ? 'Back to city' : 'Ride along'}</button>
+        ${STREET_OK ? '<button class="btn" data-act="street">Walk with them</button>' : ''}
         ${lens.lifeStory ? '<button class="btn" data-act="story">Life story</button>' : ''}
       </div>
       <h3>Your hand</h3>
@@ -699,6 +718,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       if (a === 'story') return openStory(B(id));
       if (a === 'follow') { follows.has(id) ? follows.delete(id) : follows.add(id); save(); }
       if (a === 'ride') { ride = !ride; layout(); }
+      if (a === 'street') { openStreet(B(id)); return; }
       if (a === 'give') nudge({ type: 'fortune', being: id, amount: CFG.fortune });
       if (a === 'take') nudge({ type: 'fortune', being: id, amount: CFG.misfortune });
       if (a === 'good') nudge({ type: 'rumor', being: id, claim: 'good' });
@@ -749,7 +769,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (world.possessed != null) $('#hint').hidden = true;
     if (tab === 'you' && world.possessed != null) dirty = true;
     $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
-    draw(speed > 0 ? Math.min(1, acc) : 1, now);
+    if ($('#street').hidden) draw(speed > 0 ? Math.min(1, acc) : 1, now); // the full-screen street covers the city: don't paint both
     const interacting = ['q', 'sort', 'wish'].includes(document.activeElement?.id);
     if (dirty && !interacting && !you.isModal() && now - lastRender > (tab === 'look' || tab === 'you' ? 700 : 1200)) { dirty = false; render(); }
     if (now - saveAt > 10000) { saveAt = now; save(); }

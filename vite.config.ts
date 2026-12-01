@@ -8,6 +8,8 @@ export default defineConfig({
   // vitest runs the TypeScript app tests; the sim's own tests run under node --test (tests/*.test.mjs)
   test: { include: ['test/**/*.test.ts'] },
   base: play ? './' : `/${config.id}/`,
+  // public/ holds the street view's assets, which only the hosted build serves; the Play bundle stays small and offline
+  publicDir: play ? false : 'public',
   build: {
     outDir: play ? 'dist/play' : 'dist/friends',
     emptyOutDir: true,

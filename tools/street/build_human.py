@@ -1,0 +1,390 @@
+"""Build a rigged, mocap-animated 1920s townsperson as .glb in headless Blender (bpy).
+Run: blv/bin/python -I tools/build_human.py -- <spec.json>
+spec: {mpfb_data, assets, mocap, out, targets:[[rel,w]...], skin, eyes, proxies:[...], clips:{name:{file,kind,...}}, tex_max}
+Inputs are CC0 MakeHuman data (parsed as files) and CMU mocap BVH (free to use, credit CMU).
+"""
+import sys, os, json, math
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import numpy as np
+import bpy
+from mathutils import Matrix, Vector, Quaternion
+from mhlib import Human, Proxy, mhmat
+from bvh import BVH, _rot
+
+spec = json.load(open(sys.argv[sys.argv.index('--') + 1]))
+OUT = spec['out']; os.makedirs(os.path.dirname(OUT), exist_ok=True)
+TEXDIR = os.path.join(os.path.dirname(OUT), 'tex_' + os.path.splitext(os.path.basename(OUT))[0]); os.makedirs(TEXDIR, exist_ok=True)
+
+bpy.ops.wm.read_factory_settings(use_empty=True)
+C = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)  # Y-up -> Blender Z-up
+def tb(v): return v @ C.T
+
+# ---------------- human + rig
+H = Human(spec['mpfb_data'], spec['targets'])
+bones, weights = H.rig('cmu_mb')
+proxies = [Proxy(os.path.join(spec['assets'], p['file']), H) for p in spec['proxies']]
+deleted = set().union(*[p.delete for p in proxies]) if proxies else set()
+
+def image(path):
+    if not path: return None
+    return bpy.data.images.load(path, check_existing=True)
+
+def bump_to_normal(path, strength=3.0):
+    from PIL import Image
+    out = os.path.join(TEXDIR, os.path.basename(path).rsplit('.', 1)[0] + '_n.png')
+    if os.path.exists(out): return out
+    h = np.asarray(Image.open(path).convert('L'), dtype=np.float32) / 255.0
+    gx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * strength; gy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * strength
+    n = np.dstack([-gx, gy, np.ones_like(h)]); n /= np.linalg.norm(n, axis=2, keepdims=True)
+    Image.fromarray(((n * 0.5 + 0.5) * 255).astype(np.uint8)).save(out); return out
+
+def material(name, mat, alpha=False):
+    m = bpy.data.materials.new(name); m.use_nodes = True
+    nt = m.node_tree; bsdf = nt.nodes['Principled BSDF']
+    bsdf.inputs['Roughness'].default_value = mat.get('_rough', 0.7)
+    bsdf.inputs['Specular IOR Level'].default_value = mat.get('_spec', 0.35)
+    d = image(mat.get('diffuseTexture'))
+    if d:
+        tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = d
+        nt.links.new(tn.outputs['Color'], bsdf.inputs['Base Color'])
+        if alpha:
+            nt.links.new(tn.outputs['Alpha'], bsdf.inputs['Alpha'])
+            m.blend_method = 'HASHED' if hasattr(m, 'blend_method') else None
+    else:
+        col = [float(x) for x in mat.get('diffuseColor', '0.8 0.8 0.8').split()]
+        bsdf.inputs['Base Color'].default_value = (*col, 1)
+    if not mat.get('normalmapTexture') and mat.get('bumpmapTexture') is None and mat.get('bumpTexture'):
+        mat['bumpmapTexture'] = mat['bumpTexture']
+    if not mat.get('normalmapTexture') and mat.get('bumpmapTexture'):
+        mat['normalmapTexture'] = bump_to_normal(mat['bumpmapTexture'])
+    n = image(mat.get('normalmapTexture'))
+    if n:
+        n.colorspace_settings.name = 'Non-Color'
+        tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = n
+        nm = nt.nodes.new('ShaderNodeNormalMap'); nm.inputs['Strength'].default_value = float(mat.get('normalmapIntensity', 1.0))
+        nt.links.new(tn.outputs['Color'], nm.inputs['Color']); nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
+    return m
+
+def make_mesh(name, V, faces, fuv, uvs, mat, vgroups, alpha=False):
+    used = sorted({i for f in faces for i in f}); remap = {o: n for n, o in enumerate(used)}
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(tb(V[used]).tolist(), [], [[remap[i] for i in f] for f in faces])
+    uvl = me.uv_layers.new(name='UVMap')
+    li = 0
+    for f, ft in zip(faces, fuv):
+        for t in ft:
+            uvl.data[li].uv = uvs[t] if t >= 0 else (0, 0); li += 1
+    for p in me.polygons: p.use_smooth = True
+    ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob)
+    me.materials.append(material(name + '_mat', mat, alpha))
+    for b, w in vgroups.items():
+        vg = ob.vertex_groups.new(name=b)
+        for o, n in remap.items():
+            if w[o] > 1e-4: vg.add([n], float(w[o]), 'REPLACE')
+    return ob
+
+# body
+bw = {}
+for b, vw in weights.items():
+    a = np.zeros(len(H.v)); a[vw[:, 0].astype(int)] = vw[:, 1]; bw[b] = a
+faces = [H.base.f[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
+fuv = [H.base.ft[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
+skin = mhmat(os.path.join(spec['assets'], spec['skin'])); skin['_rough'] = 0.5; skin['_spec'] = 0.5
+if skin.get('diffuseTexture') and not skin.get('normalmapTexture'): skin['normalmapTexture'] = bump_to_normal(skin['diffuseTexture'], 1.6)
+objs = [make_mesh('body', H.v, faces, fuv, H.base.vt, skin, bw)]
+hat = next((p for p, ps in zip(proxies, spec['proxies']) if ps.get('hat')), None)
+for p, ps in zip(proxies, spec['proxies']):
+    if hat is not None and ps.get('under_hat'):
+        y0 = hat.v[:, 1].min() + spec.get('hat_clip', 0.025)
+        keep = [k for k, f in enumerate(p.obj.f) if p.v[f, 1].max() < y0]
+        p.obj.f = [p.obj.f[k] for k in keep]; p.obj.ft = [p.obj.ft[k] for k in keep]
+    mf = ps.get('material') or p.material or next((f for f in sorted(os.listdir(p.dir)) if f.endswith('.mhmat')), None)
+    m = mhmat(os.path.join(p.dir, mf)) if mf else {'diffuseColor': '0.4 0.35 0.3'}
+    m['_rough'] = max(0.85, ps.get('rough', 0.8)) if ps.get('name') in ('suit', 'shirt') else ps.get('rough', 0.8); m['_spec'] = ps.get('spec', 0.15 if ps.get('name') in ('suit', 'shirt') else 0.3)
+    objs.append(make_mesh(ps.get('name', p.name), p.v, p.obj.f, p.obj.ft, p.obj.vt, m, p.skin(weights), ps.get('alpha', False)))
+
+# armature
+arm = bpy.data.armatures.new('rig'); rig = bpy.data.objects.new('rig', arm)
+bpy.context.scene.collection.objects.link(rig); bpy.context.view_layer.objects.active = rig
+bpy.ops.object.mode_set(mode='EDIT')
+order = []
+def visit(n):
+    order.append(n)
+    for c, b in bones.items():
+        if b['parent'] == n: visit(c)
+visit('Hips')
+for n in order:
+    b = bones[n]; eb = arm.edit_bones.new(n)
+    eb.head = Vector(tb(b['head'])); eb.tail = Vector(tb(b['tail']))
+    if (eb.tail - eb.head).length < 1e-4: eb.tail = eb.head + Vector((0, 0, 0.02))
+    eb.roll = b['roll']
+    if b['parent']: eb.parent = arm.edit_bones[b['parent']]
+bpy.ops.object.mode_set(mode='OBJECT')
+for ob in objs:
+    ob.parent = rig; md = ob.modifiers.new('arm', 'ARMATURE'); md.object = rig
+
+REST = {n: Matrix(arm.bones[n].matrix_local) for n in order}
+
+# ---------------- retarget mocap
+CURL = {k: tuple(v) for k, v in spec.get('curl', {}).items()}
+FOLLOW = spec.get('follow', {})
+KNEE = spec.get('knee_relax', 0.0)
+GROUND = spec.get('ground_each_frame', False)
+def _rz(deg):
+    a = math.radians(deg); c, s_ = math.cos(a), math.sin(a); return np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1.]])
+# legs pivot outward at the hip by a few degrees (Blender space: rotation about the forward axis -Y)
+_sp = spec.get('splay', 0.0)
+def _ry_b(deg):
+    a = math.radians(deg); c, s_ = math.cos(a), math.sin(a); return np.array([[c, 0, s_], [0, 1., 0], [-s_, 0, c]])
+SPLAY = {}
+for side, sg in (('Left', 1), ('Right', -1)):
+    for b in ('UpLeg', 'Leg', 'Foot', 'ToeBase'): SPLAY[side + b] = _ry_b(-sg * _sp)
+BMAP = {'LeftHandFinger1': 'LeftHandIndex1', 'RightHandFinger1': 'RightHandIndex1'}
+def minarc(a, b):
+    a = a / np.linalg.norm(a); b = b / np.linalg.norm(b); v = np.cross(a, b); c = float(a @ b)
+    if c < -0.9999: return -np.eye(3)
+    K = np.array([[0, -v[2], v[1]], [v[2], 0, -v[0]], [-v[1], v[0], 0]])
+    return np.eye(3) + K + K @ K / (1 + c)
+
+def frame(d):
+    # bone frame: x along the bone, y toward the character's front (or up for bones that point forward)
+    x = d / np.linalg.norm(d); r = np.array([0, 0, 1.]) if abs(x[2]) < 0.8 else np.array([0, 1., 0])
+    y = r - (r @ x) * x; y /= np.linalg.norm(y); return np.stack([x, y, np.cross(x, y)], 1)
+
+DAMP = spec.get('damp', {})
+def slerp3(A, B, k):
+    from scipy.spatial.transform import Rotation as Rr, Slerp
+    return Slerp([0, 1], Rr.from_matrix(np.stack([A, B])))([k]).as_matrix()[0]
+
+def child_of(n):
+    for c, b in bones.items():
+        if b['parent'] == n and b['head_key'] == bones[n]['tail_key']: return c
+    return None
+
+def local_rots(bv):
+    """Per-frame local rotation matrices from channels (F,J,3,3) and root position (F,3)."""
+    D = bv.data; F = len(D); J = len(bv.names); L = np.zeros((F, J, 3, 3)); root = np.zeros((F, 3)); c = 0
+    for j in range(J):
+        R = np.broadcast_to(np.eye(3), (F, 3, 3)).copy()
+        for ch in bv.channels[j]:
+            v = D[:, c]; c += 1
+            if ch.endswith('position'): root[:, 'XYZ'.index(ch[0])] = v
+            else: R = R @ _rot(ch[0], v)
+        L[:, j] = R
+    return L, root
+
+def fk(bv, L, root):
+    F, J = L.shape[:2]; G = np.zeros_like(L); P = np.zeros((F, J, 3))
+    for j in range(J):
+        p = bv.parent[j]
+        if p < 0: G[:, j] = L[:, j]; P[:, j] = root
+        else: G[:, j] = G[:, p] @ L[:, j]; P[:, j] = P[:, p] + np.einsum('fij,j->fi', G[:, p], bv.offset[j])
+    return G, P
+
+def quat(Ms):
+    from scipy.spatial.transform import Rotation as Rr
+    return Rr.from_matrix(Ms).as_quat()
+
+def slerp_mats(A, B, w):
+    from scipy.spatial.transform import Rotation as Rr, Slerp
+    out = np.zeros_like(A)
+    for k in range(len(A)):
+        r = Rr.from_matrix(np.stack([A[k], B[k]])); out[k] = Slerp([0, 1], r)([w]).as_matrix()[0]
+    return out
+
+def yaw_of(R):
+    f = R @ np.array([0, 0, 1.]); return math.atan2(f[0], f[2])
+
+def prepare(clip):
+    bv = BVH(os.path.join(spec['mocap'], clip['file']))
+    L, root = local_rots(bv)
+    fps_in = 1 / bv.dt; step = max(1, round(fps_in / 30)); fps = fps_in / step
+    s0, s1 = clip.get('range', [0, len(L)])
+    L = L[s0:s1:step]; root = root[s0:s1:step]
+    F = len(L)
+    feat = np.concatenate([L[:, 1:].reshape(F, -1), np.gradient(L[:, 1:].reshape(F, -1), axis=0) * 0.5], 1)
+    lo, hi = [int(x * fps) for x in clip.get('period', [0.9, 1.4])]
+    K = int(clip.get('blend', 0.25) * fps)
+    best = None
+    legL = abs((bv.offset[bv.idx['LeftUpLeg']] + bv.offset[bv.idx['LeftLeg']] + bv.offset[bv.idx['LeftFoot']])[1])
+    walking = clip.get('kind') == 'walk'
+    for a in range(K, F - lo):
+        for b in range(a + lo, min(F, a + hi + 1)):
+            if walking:
+                dv = root[b, [0, 2]] - root[a, [0, 2]]; dist = np.linalg.norm(dv)
+                if dist < clip.get('min_pace', 0.45) * legL * (b - a) / fps: continue           # must actually be walking
+                mid = root[(a + b) // 2, [0, 2]] - root[a, [0, 2]]
+                if abs((dv[0] * mid[1] - dv[1] * mid[0]) / dist) > 0.06 * legL: continue  # and walking straight
+            d = np.linalg.norm(feat[a] - feat[b]) + 0.02 * abs(root[a, 1] - root[b, 1])
+            if best is None or d < best[0]: best = (d, a, b)
+    _, a, b = best
+    seg = slice(a, b + 1); Ls = L[seg].copy(); rs = root[seg].copy(); n = len(Ls)
+    # crossfade the last K frames toward the frames just before the loop start so frame n-1 == frame 0
+    for i in range(K):
+        w = (i + 1) / K; t = n - K + i; src = a - K + i + 1
+        Ls[t] = slerp_mats(Ls[t], L[src], w)
+        rs[t, 1] = rs[t, 1] * (1 - w) + root[src, 1] * w
+    trend = rs[-1] - rs[0]; trend[1] = 0
+    dist = np.linalg.norm(trend)
+    moving = clip.get('kind') == 'walk'
+    yaw = math.atan2(trend[0], trend[2]) if moving and dist > 1 else yaw_of(Ls[0, 0])
+    Ry = _rot('Y', np.array([-math.degrees(yaw)]))[0]
+    Ls[:, 0] = Ry @ Ls[:, 0]
+    rs = rs @ Ry.T
+    lin = np.linspace(0, 1, n)[:, None] * (rs[-1] - rs[0]) if moving else (rs[-1] - rs[0]) * 0
+    rs_in = rs - rs[0] - lin; rs_in[:, 1] = rs[:, 1]
+    if not moving: rs_in[:, [0, 2]] -= rs_in[:, [0, 2]].mean(0)
+    return bv, Ls[:-1], rs_in[:-1], fps, (dist if moving else 0.0) / ((n - 1) / fps), (a, b)
+
+def apply_action(name, bv, Ls, rs, lock_speed=0.0):
+    G, P = fk(bv, Ls, rs)
+    hip_bvh = bv.offset[bv.idx['LeftUpLeg']] + bv.offset[bv.idx['LeftLeg']] + bv.offset[bv.idx['LeftFoot']]
+    hip_tgt = bones['LeftUpLeg']['head'][1] - bones['LeftFoot']['head'][1]
+    # BVH units -> metres by matching leg length to the target
+    scale = hip_tgt / abs(hip_bvh[1])
+    # each target bone's rest->T-pose alignment (Y-up space)
+    A = {}
+    for n in order:
+        src = FOLLOW.get(n, n)
+        j = bv.idx.get(BMAP.get(src, src))
+        if j is None: continue
+        c = child_of(src); dt = bones[n]['tail'] - bones[n]['head']
+        ds = bv.rest_dir(j, BMAP.get(c, c) if c else None)
+        A[n] = frame(ds) @ frame(dt).T if ds is not None and np.linalg.norm(dt) > 1e-6 else np.eye(3)
+    rig.animation_data_create()
+    act = bpy.data.actions.new(name); rig.animation_data.action = act
+    pbs = rig.pose.bones
+    for pb in pbs: pb.rotation_mode = 'QUATERNION'
+    F = len(Ls)
+    frames = []
+    for f in range(F):
+        pose = {}
+        for n in order:
+            src = FOLLOW.get(n, n); j = bv.idx.get(BMAP.get(src, src)); par = bones[n]['parent']
+            Dl = (G[f, j] @ A[n]) if j is not None else None
+            if Dl is None: Db = pose[par][1] if par else np.eye(3)
+            else: Db = C @ Dl @ C.T
+            if n in DAMP and par: Db = slerp3(pose[par][1], Db, DAMP[n])
+            if n in SPLAY: Db = SPLAY[n] @ Db
+            if n in ('LeftLeg', 'RightLeg') and KNEE:
+                Pd = pose[par][1]; Rrel = Pd.T @ Db
+                th = math.degrees(math.acos(max(-1, min(1, (np.trace(Rrel) - 1) / 2))))
+                if th > 1e-3:
+                    new = max(0.0, th - KNEE * min(1.0, th / 20.0)); Db = slerp3(Pd, Db, new / th)
+            if not par: head = tb(P[f, bv.idx['Hips']] * scale)
+            else:
+                ph, pD = pose[par]
+                head = ph + pD @ (np.array(REST[n].translation) - np.array(REST[par].translation))
+            pose[n] = (head, Db)
+        frames.append(pose)
+    # put the feet on the ground: lowest toe over the clip sits at its rest height
+    toe = lambda n: np.array(REST[n].translation)[2]
+    if GROUND:
+        # each frame: the lowest foot point (ankle or toe, against its rest height) touches the ground
+        rest = {k: toe(k) for k in ('LeftToeBase', 'RightToeBase', 'LeftFoot', 'RightFoot')}
+        lifts = np.array([max(rest[k] - fr[k][0][2] for k in rest) for fr in frames])
+        lifts = np.convolve(np.concatenate([lifts[-2:], lifts, lifts[:2]]), np.ones(5) / 5, 'valid')  # loop-aware smoothing
+        for fr, l in zip(frames, lifts):
+            for n in fr: fr[n] = (fr[n][0] + np.array([0, 0, l]), fr[n][1])
+    else:
+        lows = min(min(fr['LeftToeBase'][0][2], fr['RightToeBase'][0][2]) for fr in frames)
+        lift = min(toe('LeftToeBase'), toe('RightToeBase')) - lows
+        for fr in frames:
+            for n in fr: fr[n] = (fr[n][0] + np.array([0, 0, lift]), fr[n][1])
+    # foot locking: while a foot is planted it moves back at exactly the walking speed; two-bone IK on the leg
+    if lock_speed and lock_speed > 0:
+        back = np.array([0, 1.0, 0])  # character faces Blender -Y, so planted feet travel toward +Y
+        restR = {k: np.array(REST[k].translation) for k in REST}
+        for side in ('Left', 'Right'):
+            U, K, Fo, T = side + 'UpLeg', side + 'Leg', side + 'Foot', side + 'ToeBase'
+            l1 = np.linalg.norm(restR[K] - restR[U]); l2 = np.linalg.norm(restR[Fo] - restR[K])
+            A = np.array([fr[Fo][0] for fr in frames]); h = A[:, 2]
+            floor = h.min(); contact = h < floor + min(0.06, max(0.025, 0.25 * (h.max() - floor)))
+            n = len(frames); w = np.zeros(n); target = A.copy()
+            # contact runs (loop aware: unroll twice)
+            idx = list(range(n)) * 2; runs = []; i = 0
+            while i < 2 * n:
+                if contact[idx[i]]:
+                    j = i
+                    while j < 2 * n and contact[idx[j]]: j += 1
+                    runs.append((i, j)); i = j
+                else: i += 1
+            done = set()
+            for a, b in runs:
+                if (b - a) >= 2 * n - 1: continue
+                anchor = A[idx[a]].copy(); mid = (a + b) / 2
+                for t in range(a, b):
+                    f = idx[t]
+                    if f in done: continue
+                    tgt = anchor + back * (t - a) / 30.0 * lock_speed
+                    # anchor the run around its middle so the lock doesn't drift toward one end
+                    tgt = tgt + back * ((A[idx[int(mid)]] - anchor) @ back - (int(mid) - a) / 30.0 * lock_speed)
+                    tgt[2] = A[f][2]
+                    ramp = min(1.0, (t - a + 1) / 3.0, (b - t) / 3.0)
+                    target[f] = A[f] + (tgt - A[f]) * ramp; done.add(f)
+            for f, fr in enumerate(frames):
+                if np.allclose(target[f], A[f]): continue
+                H = fr[U][0]; Kp = fr[K][0]; Tg = target[f]
+                d = np.linalg.norm(Tg - H); d = min(d, l1 + l2 - 1e-4)
+                axis = (Tg - H) / max(1e-6, np.linalg.norm(Tg - H))
+                pole = Kp - H; pole = pole - (pole @ axis) * axis; pole /= max(1e-6, np.linalg.norm(pole))
+                x = (l1 * l1 - l2 * l2 + d * d) / (2 * d); y = math.sqrt(max(0.0, l1 * l1 - x * x))
+                Kn = H + axis * x + pole * y
+                Tn = H + axis * d
+                def rot_between(a_, b_):
+                    a_ = a_ / np.linalg.norm(a_); b_ = b_ / np.linalg.norm(b_); return minarc(a_, b_)
+                r1 = rot_between(Kp - H, Kn - H); r2 = rot_between(fr[Fo][0] - Kp, Tn - Kn)
+                fr[U] = (H, r1 @ fr[U][1]); fr[K] = (Kn, r2 @ fr[K][1])
+                toe_off = fr[T][0] - fr[Fo][0]
+                fr[Fo] = (Tn, fr[Fo][1]); fr[T] = (Tn + toe_off, fr[T][1])
+    # ground speed from the planted foot (Blender -Y is forward after glTF export? measure along the walk axis by magnitude)
+    fh = {k: np.array([fr[k][0] for fr in frames]) for k in ('LeftFoot', 'RightFoot')}
+    sp = []
+    for k, arr in fh.items():
+        h = arr[:, 2]; v = np.linalg.norm(np.diff(arr[:, :2], axis=0, append=arr[:1, :2]), axis=1) * 30
+        low = h < np.percentile(h, 30); sp += list(v[low])
+    meas = float(np.median(sp)) if sp else 0.0
+    if lock_speed and lock_speed > 0: meas = float(lock_speed)
+    def mat4(R, t): return Matrix(np.block([[R, t[:, None]], [np.zeros((1, 3)), np.ones((1, 1))]]).tolist())
+    for f, pose in enumerate(frames):
+        for n in order:
+            head, Db = pose[n]
+            M = mat4(Db @ np.array(REST[n].to_3x3()), head)
+            par = bones[n]['parent']
+            if par:
+                ph, pD = pose[par]
+                basis = (mat4(pD @ np.array(REST[par].to_3x3()), ph) @ REST[par].inverted() @ REST[n]).inverted() @ M
+            else:
+                basis = REST[n].inverted() @ M
+            pb = pbs[n]
+            loc, rot, _ = basis.decompose()
+            if n in CURL: rot = rot @ Quaternion(Vector(CURL[n][0]), math.radians(CURL[n][1]))
+            pb.rotation_quaternion = rot
+            pb.keyframe_insert('rotation_quaternion', frame=f)
+            if not par:
+                pb.location = loc; pb.keyframe_insert('location', frame=f)
+    return act, scale, meas
+
+meta = {'clips': {}}
+acts = []
+for cname, clip in spec['clips'].items():
+    bv, Ls, rs, fps, speed, ab = prepare(clip)
+    hip_bvh = bv.offset[bv.idx['LeftUpLeg']] + bv.offset[bv.idx['LeftLeg']] + bv.offset[bv.idx['LeftFoot']]
+    sc0 = (bones['LeftUpLeg']['head'][1] - bones['LeftFoot']['head'][1]) / abs(hip_bvh[1])
+    act, scale, meas = apply_action(cname, bv, Ls, rs, speed * sc0 if clip.get('kind') == 'walk' else 0.0)
+    act.use_fake_user = True
+    tr = rig.animation_data.nla_tracks.new(); tr.name = cname; tr.strips.new(cname, 0, act)
+    rig.animation_data.action = None
+    meta['clips'][cname] = dict(frames=len(Ls), fps=fps, speed=meas if clip.get('kind') == 'walk' else 0.0, root_speed=speed * scale, src=clip['file'], loop=list(map(int, ab)))
+    print('clip', cname, len(Ls), 'frames', round(speed * scale, 3), 'root m/s', round(meas, 3), 'foot m/s')
+
+bpy.context.scene.render.fps = 30
+TEXMAX = spec.get('tex_max', 1024)
+for img in bpy.data.images:
+    if img.size[0] > TEXMAX or img.size[1] > TEXMAX:
+        k = TEXMAX / max(img.size[0], img.size[1]); img.scale(max(1, int(img.size[0] * k)), max(1, int(img.size[1] * k)))
+bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_animation_mode='NLA_TRACKS', export_force_sampling=True,
+                          export_image_format='WEBP', export_image_quality=82, export_skins=True, export_yup=True,
+                          export_apply=False, export_morph=False)
+json.dump(meta, open(OUT.replace('.glb', '.json'), 'w'), indent=1)
+print('wrote', OUT, os.path.getsize(OUT) // 1024, 'KB')

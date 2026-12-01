@@ -12,6 +12,7 @@ export const MARKUP = `
     </div>
   </header>
   <main>
+    <div id="street" class="streetview" hidden><div class="streetbar"><b id="streetname"></b><button class="btn" id="streetclose">Back to the city</button></div><p class="streetwait" id="streetwait">Walking out to the street…</p></div>
     <div id="mapwrap">
       <div id="zoom" hidden><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button></div>
       <canvas id="map" aria-label="City map"></canvas>
