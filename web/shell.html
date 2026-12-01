@@ -81,6 +81,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 .handbar b{font:800 15px system-ui;color:var(--coral)}
 .nextup{margin:6px 0 0;font-size:13.5px}
 .rung b.tl{display:inline;background:none;color:var(--ink);width:auto;height:auto;font:700 13px system-ui;margin-right:4px}
+.champs{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin:4px 0 8px}
+.champ{display:grid;gap:3px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13.5px}
+.champ a{text-decoration:none}
 .trophies{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
 .trophy{display:grid;gap:2px;padding:8px;border-radius:8px;border:1px dashed var(--line);font-size:13px;color:var(--soft)}
 .trophy.got{border:1px solid var(--brass);background:var(--card);color:var(--ink)}
@@ -192,6 +195,6 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
     <p>Tap anyone to see what they want, who they trust and what they remember. Hold and drag a person to drop them somewhere they shouldn't be, then watch what happens. They won't know it was you. They'll make up their own reasons.</p>
     <p>Or <b>take someone over</b>. Pick any nobody and play as them: walk them around, talk, lend, grift, flirt, fight. Every skill (charisma, kindness, curiosity, grit, cunning, hustle, faith, craft) levels up with use and branches into perks you choose. Let go and they carry on with everything you built.</p>
     <p class="muted">Everyone else levels up on their own. Every touch is kept in the Hand tab; take one back and the city replays without it.</p>
-    <div class="tools"><button class="btn on" id="go">Open the city</button></div>
+    <div class="tools"><button class="btn hand big" id="become" style="width:auto">Become someone</button><button class="btn" id="go" style="height:46px">Just watch</button></div>
   </div>
 </div>
