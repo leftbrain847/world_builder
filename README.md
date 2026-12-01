@@ -31,6 +31,13 @@ Eight primitives in three groups. Everything else is a combination of them.
 - **Take over:** possess anyone. They stop wandering; you walk them, pick acts (with odds and XP shown) and choose their perks. 1.5× XP under your hand, a streak multiplier for quick acts, goals generated from their situation, and trophies for you. Let go and they keep everything.
 - **Pacing contract** (`tests/skills.test.mjs`, `scripts/pacing.mjs`): a bot player at 1× must hit a first level-up within 60 s, about a reward a minute, no drought over 4 minutes, and no maxed skill in 10 minutes. The city on autopilot must produce standouts by day 20 without maxing anyone.
 
+## Moments, roads and generations
+
+- **Moments:** while you run someone, a situation lands every minute or so (18 kinds: crate jobs, card games, a rival's shove, the pulpit, a mentor, a secret you hold, your own hand moving by itself...). Options roll against a skill with the odds shown; the right perk adds a sure-thing option.
+- **Roads:** five-step ambitions (Mayor, Kingpin, Saint, Prophet, Self-Made) with rewards at each step. About 45% of the city walks one on its own, so you can see who you're racing.
+- **Generations:** a game week is a year of age. Couples have children who inherit temperament and a head start in their parents' best skills; people die past a span drawn at birth and leave estates. When the person you run dies, carry on as someone in their family.
+- **Saves:** the whole world is saved next to the touch log for instant reloads; `web/save_shape.json` versions it and a test fails if the world's shape changes without a bump (`node scripts/save_shape.mjs --write`).
+
 ## Run
 ```
 npm ci

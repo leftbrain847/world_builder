@@ -1873,6 +1873,11 @@ body{margin:0}
         closeModal();
         return true;
       }
+      if (a === "succeed") {
+        closeModal();
+        possess(Number(t3.dataset.id));
+        return true;
+      }
       if (a === "road") {
         h.nudge({ type: "ambition", arc: t3.dataset.arc || null });
         return true;
@@ -1933,6 +1938,11 @@ body{margin:0}
     function tick(now) {
       const b = me();
       if (!b) {
+        const gone = lastPossessed != null ? h.B(lastPossessed) : null;
+        if (gone?.gone) {
+          if (modalOpen && modalOpen !== "succession") closeModal();
+          if (!modalOpen) openSuccession(gone);
+        }
         lastXp = null;
         lastPossessed = null;
         return;
@@ -1983,6 +1993,29 @@ body{margin:0}
       <p class="muted" style="margin:10px 0 0">This is permanent. ${b.pending.length > 1 ? `${b.pending.length - 1} more after this.` : ""}</p>`;
       el.hidden = false;
       modalOpen = true;
+      h.pause(true);
+    }
+    function heirsOf(b) {
+      const w = h.world;
+      const ids = /* @__PURE__ */ new Set([...b.children ?? [], ...b.parents ?? []]);
+      for (const k in w.bonds) {
+        const bd = w.bonds[k];
+        if (!bd.couple && !bd.kin) continue;
+        const [x, y] = k.split("|").map(Number);
+        if (x === b.id) ids.add(y);
+        if (y === b.id) ids.add(x);
+      }
+      return [...ids].map(h.B).filter((o) => o && !o.gone).sort((x, y) => (b.children?.includes(y.id) ? 1 : 0) - (b.children?.includes(x.id) ? 1 : 0) || totalLevel(y) - totalLevel(x));
+    }
+    function openSuccession(b) {
+      const heirs = heirsOf(b);
+      const el = document.querySelector("#modal");
+      el.querySelector(".card").innerHTML = `<p class="muted" style="margin:0">Day ${Math.floor((b.died ?? h.world.tick) / TICKS_PER_DAY) + 1}</p><h2 class="disp">${esc(b.name)} has died</h2>
+      <p class="mtext">${esc(b.name)} was ${b.age}. ${esc(lens.rankOf(totalLevel(b)))}, total level ${totalLevel(b)}. Everything you built in them is gone with them, except what they left behind.</p>
+      ${heirs.length ? `<p class="muted" style="margin:0 0 6px">Carry on as someone in their family:</p><div class="mopts">${heirs.slice(0, 4).map((o) => `<button class="perk pick" data-you="succeed" data-id="${o.id}"><b>${esc(o.name)}</b><span>${b.children?.includes(o.id) ? "Their child" : b.parents?.includes(o.id) ? "Their parent" : "Family"} \xB7 age ${o.age} \xB7 total ${totalLevel(o)}</span></button>`).join("")}</div>` : '<p class="muted">They left no family.</p>'}
+      <div class="tools"><button class="btn" data-you="close">Let them rest</button></div>`;
+      el.hidden = false;
+      modalOpen = "succession";
       h.pause(true);
     }
     function openMoment(b, m) {
@@ -2331,6 +2364,9 @@ body{margin:0}
     { id: "arc_step", name: "First Step", desc: "Finish a step on any road", test: (st) => (st.meta.arcSteps ?? 0) >= 1 },
     { id: "arc_done", name: "The Whole Road", desc: "Walk a road to the end", test: (st) => Object.keys(st.meta.arcsDone ?? {}).length >= 1 },
     { id: "arcs_three", name: "Three Lives Lived", desc: "Finish three different roads", test: (st) => Object.keys(st.meta.arcsDone ?? {}).length >= 3 },
+    { id: "dynasty", name: "Dynasty", desc: "Run the child of someone you ran", test: (st) => st.beings.some((b) => b.possessedTimes && b.parents?.some((id) => st.beings.find((x) => x.id === id)?.possessedTimes)) },
+    { id: "heir_born", name: "An Heir", desc: "Someone you ran has a child", test: (st) => st.beings.some((b) => b.parents?.some((id) => st.beings.find((x) => x.id === id)?.possessedTimes)) },
+    { id: "full_life", name: "A Full Life", desc: "Someone you ran dies of old age", test: (st) => st.beings.some((b) => b.gone && b.possessedTimes) },
     { id: "hand5", name: "Old Hand", desc: "Reach Hand level 5", test: (st) => (st.meta.handLevel ?? 1) >= 5 },
     { id: "three_lives", name: "Many Lives", desc: "Run three different people", test: (st) => everPossessed(st).length >= 3 },
     { id: "legend", name: "Legend", desc: "Someone you ran reaches a total level of 45", test: (st) => everPossessed(st).some((b) => Object.values(b.skills).reduce((s, x) => s + x.level, 0) >= 45) }
