@@ -40,7 +40,7 @@ export function makeYou(h) {
       const pend = b.pending?.some((p) => p.skill === s.id);
       return `<button class="sk ${pend ? 'pend' : ''} ${openSkill === s.id ? 'open' : ''}" ${interactive ? `data-you="tree" data-skill="${s.id}"` : 'disabled'}>
         <span class="ic">${esc(s.icon)}</span><span class="nm">${esc(s.name)}</span><b class="lv">${k.level}</b>
-        <span class="xpbar"><i data-s="width:${pct(b, s.id).toFixed(1)}%"></i></span></button>`;
+        <span class="xpbar"><i data-css="width:${pct(b, s.id).toFixed(1)}%"></i></span></button>`;
     }).join('')}</div>`;
   }
 
@@ -48,7 +48,7 @@ export function makeYou(h) {
     const lvl = handLevelOf(w), lo = handXpFor(w, lvl), hi = handXpFor(w, lvl + 1);
     const p = lvl >= w.tuning.hand.maxLevel ? 100 : ((w.meta.handXp ?? 0) - lo) / (hi - lo) * 100;
     const next = lens.handLevels.find((l) => l.level === lvl + 1);
-    return `<div class="handbar"><span>Your Hand <b>${lvl}</b></span><span class="xpbar"><i data-s="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></span><span class="muted">${next ? esc(next.name) + ' next' : 'Max'}</span></div>`;
+    return `<div class="handbar"><span>Your Hand <b>${lvl}</b></span><span class="xpbar"><i data-css="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></span><span class="muted">${next ? esc(next.name) + ' next' : 'Max'}</span></div>`;
   }
   // the closest level-up and where they stand in the city: two small reasons to do one more thing
   function nextUp(b) {
@@ -66,7 +66,7 @@ export function makeYou(h) {
     const chosen = new Set(b.perks.filter((p) => p.skill === id).map((p) => p.id));
     const pend = b.pending?.find((p) => p.skill === id);
     const left = k.level >= h.world.tuning.skills.maxLevel ? 'Maxed' : `${Math.ceil(nextXp(b, id) - k.xp)} XP to ${k.level + 1}`;
-    return `<div class="tree"><p class="muted" data-s="margin:0 0 8px">${esc(s.blurb)} ${left}.</p>
+    return `<div class="tree"><p class="muted" data-css="margin:0 0 8px">${esc(s.blurb)} ${left}.</p>
       ${s.perks.map((t) => `<div class="tier ${k.level >= t.level ? 'reached' : ''}"><span class="tl">${t.level}</span><div class="opts">${t.options.map((o) => {
         const on = chosen.has(o.id), canPick = interactive && pend && pend.level === t.level;
         return `<button class="perk ${on ? 'on' : ''} ${canPick ? 'pick' : ''}" ${canPick ? `data-you="perk" data-skill="${id}" data-level="${t.level}" data-opt="${o.id}"` : 'disabled'}><b>${esc(o.name)}</b><span>${esc(o.desc)}</span></button>`;
@@ -92,13 +92,13 @@ export function makeYou(h) {
     if (!arcs.length) return '';
     const done = h.world.meta.arcsDone ?? {};
     if (!b.ambition) {
-      return `<h3>Choose a road</h3><p class="muted" data-s="margin:0 0 6px">Five steps each, big rewards at every step. You can switch roads; progress on each is kept.</p>
+      return `<h3>Choose a road</h3><p class="muted" data-css="margin:0 0 6px">Five steps each, big rewards at every step. You can switch roads; progress on each is kept.</p>
         <div class="roads">${arcs.map((a) => `<button class="road" data-you="road" data-arc="${esc(a.id)}"><b>${esc(a.name)}${done[a.id] ? ' ✓' : ''}</b><span>${esc(a.blurb)}</span><i>${b.arcs?.[a.id] ?? 0}/5</i></button>`).join('')}</div>`;
     }
     const a = arcs.find((x) => x.id === b.ambition), step = b.arcs?.[a.id] ?? 0;
     const racers = h.world.beings.filter((o) => !o.gone && o !== b && o.ambition === a.id).sort((x, y) => (y.arcs?.[a.id] ?? 0) - (x.arcs?.[a.id] ?? 0) || x.id - y.id).slice(0, 4);
     return `<h3>${esc(a.name)} <span class="muted">· ${step}/5</span> <button class="linkbtn" data-you="road" data-arc="">change</button></h3>
-      ${racers.length ? `<p class="muted" data-s="margin:0 0 4px">Also on this road: ${racers.map((o) => `<a class="who" data-id="${o.id}">${esc(o.name)}</a> ${o.arcs[a.id] ?? 0}/5`).join(' · ')}</p>` : ''}
+      ${racers.length ? `<p class="muted" data-css="margin:0 0 4px">Also on this road: ${racers.map((o) => `<a class="who" data-id="${o.id}">${esc(o.name)}</a> ${o.arcs[a.id] ?? 0}/5`).join(' · ')}</p>` : ''}
       <ol class="ladder2">${a.steps.map((st, i) => `<li class="${i < step ? 'done' : i === step ? 'now' : ''}"><b>${esc(st.text)}</b><span>${Object.entries(st.reward?.xp ?? {}).map(([k, v]) => `${esc(SK[k].icon)}${v}`).join(' ')}${st.reward?.cash ? ` $${st.reward.cash}` : ''}</span></li>`).join('')}</ol>`;
   }
 
@@ -107,8 +107,8 @@ export function makeYou(h) {
     const done = (b.quests ?? []).filter((q) => q.done).slice(-3).reverse();
     const reward = (q) => [...Object.entries(q.reward?.xp ?? {}).map(([s, v]) => `${SK[s].icon}${v}`), q.reward?.cash ? `$${q.reward.cash}` : ''].filter(Boolean).join(' ');
     const left = (q) => (q.expires ? `${Math.max(0, Math.ceil((q.expires - h.world.tick) / TICKS_PER_DAY))}d left` : '');
-    return `${open.map((q) => `<div class="quest"><div class="qh"><b>${esc(q.text)}</b><span class="muted">${reward(q)} · ${left(q)}</span></div><div class="xpbar big"><i data-s="width:${Math.min(100, (Math.max(0, q.progress) / q.goal) * 100).toFixed(1)}%"></i></div><span class="muted">${Math.max(0, q.progress)} / ${q.goal}${q.unit ? ' ' + q.unit : ''}</span></div>`).join('') || '<p class="muted">New goals appear in a moment.</p>'}
-      ${done.length ? `<p class="muted" data-s="margin:8px 0 0">Done: ${done.map((q) => esc(q.text)).join(' · ')}</p>` : ''}`;
+    return `${open.map((q) => `<div class="quest"><div class="qh"><b>${esc(q.text)}</b><span class="muted">${reward(q)} · ${left(q)}</span></div><div class="xpbar big"><i data-css="width:${Math.min(100, (Math.max(0, q.progress) / q.goal) * 100).toFixed(1)}%"></i></div><span class="muted">${Math.max(0, q.progress)} / ${q.goal}${q.unit ? ' ' + q.unit : ''}</span></div>`).join('') || '<p class="muted">New goals appear in a moment.</p>'}
+      ${done.length ? `<p class="muted" data-css="margin:8px 0 0">Done: ${done.map((q) => esc(q.text)).join(' · ')}</p>` : ''}`;
   }
 
   function render() {
@@ -119,19 +119,19 @@ export function makeYou(h) {
         <p>Pick anyone in the city and play as them. You choose where they go and what they do to whom. They level up twice as fast with your hand on them, and they keep everything when you let go.</p>
         <p class="muted">Left alone, everyone still grows on their own, picking perks by temperament.</p>
         <div class="tools"><button class="btn on" data-you="pick">Show me someone worth it</button></div>
-        ${past.length ? `<h3>People you've run</h3>${past.map((x) => `<div class="row" data-id="${x.id}"><span class="dot" data-s="background:var(--coral)"></span><span><b>${esc(x.name)}</b><br><small>${esc(rank(x))} · total level ${totalLevel(x)}</small></span><span class="rung"></span></div>`).join('')}` : ''}`;
+        ${past.length ? `<h3>People you've run</h3>${past.map((x) => `<div class="row" data-id="${x.id}"><span class="dot" data-css="background:var(--coral)"></span><span><b>${esc(x.name)}</b><br><small>${esc(rank(x))} · total level ${totalLevel(x)}</small></span><span class="rung"></span></div>`).join('')}` : ''}`;
     }
     const here = h.P(b.at);
     const others = here ? w.beings.filter((o) => !o.gone && o !== b && o.at === b.at) : [];
     const solo = here ? lens.soloActs.filter((d) => d.where(here)) : [];
     const combo = w.tick - (w.meta.lastActTick ?? -1e9) <= w.tuning.skills.comboWindow ? w.meta.combo ?? 0 : 0;
     const rival = (b.quests ?? []).find((q) => q.kind === 'rival' && !q.done && !q.failed);
-    return `<div class="youhead"><div><h2 class="disp">${esc(b.name)}</h2><p class="muted" data-s="margin:0">${esc(rank(b))} · total level ${totalLevel(b)} · $${b.cash}</p></div>
+    return `<div class="youhead"><div><h2 class="disp">${esc(b.name)}</h2><p class="muted" data-css="margin:0">${esc(rank(b))} · total level ${totalLevel(b)} · $${b.cash}</p></div>
         <button class="btn" data-you="release">Let go</button></div>
       ${handBar(w)}
       ${nextUp(b)}
-      <p data-s="margin:6px 0 0"><b>${esc(h.whereNow(b)[0].toUpperCase() + h.whereNow(b).slice(1))}.</b> ${combo > 1 ? `<span class="combo">Streak ×${(1 + (combo - 1) * w.tuning.skills.comboStep).toFixed(1)}</span>` : '<span class="muted">Act quickly to build a streak.</span>'}</p>
-      <div class="needs">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? 'hot' : ''}" data-s="width:${Math.round(v * 100)}%"></i></span>`).join('')}</div>
+      <p data-css="margin:6px 0 0"><b>${esc(h.whereNow(b)[0].toUpperCase() + h.whereNow(b).slice(1))}.</b> ${combo > 1 ? `<span class="combo">Streak ×${(1 + (combo - 1) * w.tuning.skills.comboStep).toFixed(1)}</span>` : '<span class="muted">Act quickly to build a streak.</span>'}</p>
+      <div class="needs">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? 'hot' : ''}" data-css="width:${Math.round(v * 100)}%"></i></span>`).join('')}</div>
       ${skillGrid(b, true)}
       ${openSkill ? tree(b, openSkill, true) : ''}
       ${road(b)}
@@ -252,9 +252,9 @@ export function makeYou(h) {
     const s = SK[p.skill];
     const tier = s.perks.find((t) => t.level === p.level);
     const el = document.querySelector('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-s="margin:0">${esc(b.name)} reached ${s.icon} ${esc(s.name)} ${p.level}</p><h2 class="disp">Choose a perk</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">${esc(b.name)} reached ${s.icon} ${esc(s.name)} ${p.level}</p><h2 class="disp">Choose a perk</h2>
       <div class="opts">${tier.options.map((o) => `<button class="perk pick" data-you="perk" data-skill="${p.skill}" data-level="${p.level}" data-opt="${o.id}"><b>${esc(o.name)}</b><span>${esc(o.desc)}</span></button>`).join('')}</div>
-      <p class="muted" data-s="margin:10px 0 0">This is permanent. ${b.pending.length > 1 ? `${b.pending.length - 1} more after this.` : ''}</p>`;
+      <p class="muted" data-css="margin:10px 0 0">This is permanent. ${b.pending.length > 1 ? `${b.pending.length - 1} more after this.` : ''}</p>`;
     el.hidden = false; modalOpen = true;
     h.pause(true);
   }
@@ -267,9 +267,9 @@ export function makeYou(h) {
   function openSuccession(b) {
     const heirs = heirsOf(b);
     const el = document.querySelector('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-s="margin:0">Day ${Math.floor((b.died ?? h.world.tick) / TICKS_PER_DAY) + 1}</p><h2 class="disp">${esc(b.name)} has died</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">Day ${Math.floor((b.died ?? h.world.tick) / TICKS_PER_DAY) + 1}</p><h2 class="disp">${esc(b.name)} has died</h2>
       <p class="mtext">${esc(b.name)} was ${b.age}. ${esc(lens.rankOf(totalLevel(b)))}, total level ${totalLevel(b)}. Everything you built in them is gone with them, except what they left behind.</p>
-      ${heirs.length ? `<p class="muted" data-s="margin:0 0 6px">Carry on as someone in their family:</p><div class="mopts">${heirs.slice(0, 4).map((o) => `<button class="perk pick" data-you="succeed" data-id="${o.id}"><b>${esc(o.name)}</b><span>${b.children?.includes(o.id) ? 'Their child' : b.parents?.includes(o.id) ? 'Their parent' : 'Family'} · age ${o.age} · total ${totalLevel(o)}</span></button>`).join('')}</div>` : '<p class="muted">They left no family.</p>'}
+      ${heirs.length ? `<p class="muted" data-css="margin:0 0 6px">Carry on as someone in their family:</p><div class="mopts">${heirs.slice(0, 4).map((o) => `<button class="perk pick" data-you="succeed" data-id="${o.id}"><b>${esc(o.name)}</b><span>${b.children?.includes(o.id) ? 'Their child' : b.parents?.includes(o.id) ? 'Their parent' : 'Family'} · age ${o.age} · total ${totalLevel(o)}</span></button>`).join('')}</div>` : '<p class="muted">They left no family.</p>'}
       <div class="tools"><button class="btn" data-you="close">Let them rest</button></div>`;
     el.hidden = false; modalOpen = 'succession';
     h.pause(true);
@@ -277,7 +277,7 @@ export function makeYou(h) {
 
   function openMoment(b, m) {
     const el = document.querySelector('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" data-s="margin:0">${esc(b.name)} · ${esc(h.whereNow(b))}</p><h2 class="disp">${esc(m.title)}</h2>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">${esc(b.name)} · ${esc(h.whereNow(b))}</p><h2 class="disp">${esc(m.title)}</h2>
       <p class="mtext">${esc(m.text)}</p>
       <div class="mopts">${m.options.map((o) => {
         const p = o.check ? momentOdds(h.world, b, o.check) : null;

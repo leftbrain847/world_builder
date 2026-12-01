@@ -15,6 +15,7 @@ export const MARKUP = `
     <div id="mapwrap">
       <canvas id="map" aria-label="City map"></canvas>
       <div id="hint">Tap anyone to look inside. Hold and drag a person to drop them somewhere new.</div>
+      <div id="coach" hidden><span id="coachtxt"></span><button id="coachx" aria-label="Hide the guide">×</button></div>
       <div id="toast" role="status"></div>
     </div>
     <aside>
