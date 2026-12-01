@@ -21,6 +21,7 @@ export const MARKUP = `
     <div id="mapwrap">
       <div id="street" class="streetlive" hidden><p class="streetwait" id="streetwait" hidden><i class="spin" aria-hidden="true"></i>Heading down to the street</p></div>
       <div id="views" role="group" aria-label="Camera"><div class="glass seg"><button data-v="city" class="on" aria-pressed="true">${ic('city')}<span>City</span></button><button data-v="behind" aria-pressed="false">${ic('behind')}<span>Behind</span></button><button data-v="pov" aria-pressed="false">${ic('eye')}<span>Eyes</span></button></div><b id="streetname" class="glass" hidden></b></div>
+      <small id="build" aria-label="Build version"></small>
       <div id="zoom" class="glass" hidden><button id="zin" aria-label="Zoom in">${ic('plus')}</button><button id="zout" aria-label="Zoom out">${ic('minus')}</button></div>
       <canvas id="map" aria-label="City map"></canvas>
       <div id="hint" class="glass">Tap anyone · hold and drag to move them</div>

@@ -1,4 +1,4 @@
-// Counts WebGL texture and buffer bytes per context (frees and lost contexts subtract) for tools/street/mem_budget.cjs.
+// Counts WebGL texture and buffer bytes per context (frees and lost contexts subtract) and live 2D canvas memory, for tools/street/mem_budget.cjs.
 // Count bytes uploaded to WebGL textures and buffers, per context, live (frees subtract).
 (() => {
   const BPP = { 6408: 4, 6407: 3, 6409: 1, 6410: 2, 6406: 1, 33321: 1, 33323: 2, 34842: 8, 34836: 16, 35898: 4, 34843: 6, 6403: 1, 33326: 4, 33328: 8, 33325: 2, 33327: 4, 32856: 4, 35907: 4, 33189: 2, 33190: 3, 35056: 4, 36012: 4, 34041: 4, 6402: 4, 32849: 3, 36194: 2 };
@@ -27,3 +27,6 @@
   }
   const oGet = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, o) { const c = oGet.call(this, k, o); if (c && /webgl/.test(k) && !this.__counted) { this.__counted = 1; G.ctx++; } return c; };
 })();
+// 2D canvas memory: iOS Safari caps the total backing store of live canvases (a few hundred MB) and fails or crashes past it.
+(() => { const live = new Set(); const reg = new FinalizationRegistry((k) => live.delete(k)); window.__canvas = () => { let px = 0, n = 0; for (const r of live) { const c = r.deref(); if (c && c.__ctx2d) { px += c.width * c.height; n++; } } return { mb: px * 4 / 1048576, n }; };
+  const o = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, opt) { const c = o.call(this, k, opt); if (k === '2d' && c && !this.__ctx2d) { this.__ctx2d = 1; const w = new WeakRef(this); live.add(w); reg.register(this, w); } return c; }; })();

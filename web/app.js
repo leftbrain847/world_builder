@@ -252,12 +252,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
         },
       }))
         .then((s) => { if (tok !== streetSeq) s.dispose(); else { street = s; s.select(sel?.kind === 'being' ? sel.id : null); if (wantMode && wantMode !== 'city') s.setMode(wantMode); wantMode = null; if (viewMode === 'city') s.setPaused(true); showViewButtons(); } })
-        .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; $('#streetwait').hidden = true; setView('city'); toast("This device can't open the street view."); });
+        .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; $('#streetwait').hidden = true; setView('city'); toast(`The street didn't load: ${String(err?.message || err).slice(0, 80)}`); }); // the reason shows, for UAT reports
     }
   }
   /** "Walk with them": go down to the street behind this person (or through their eyes, if that's the view) */
   function walkWith(b) { if (!b) return; if (sheet && matchMedia(CFG.phoneQuery).matches) setSheet(0); setView(viewMode === 'pov' ? 'pov' : 'behind', b); } // phones: tuck the panel so the street is full screen
   document.querySelectorAll('#views button').forEach((bt) => bt.addEventListener('click', () => setView(bt.dataset.v)));
+  { const b = import.meta.env.VITE_BUILD; $('#build').textContent = b || ''; $('#build').hidden = !b; if (b) console.info('World Builder', b); } // build stamp for UAT
   if (!STREET_OK) $('#views').hidden = true; // the street needs its asset folder: only the hosted build has one
   function layout() {
     if (!cv.getBoundingClientRect().width || !cv.getBoundingClientRect().height) return; // hidden (on the street): keep the city camera where it was

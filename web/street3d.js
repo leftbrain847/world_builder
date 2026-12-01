@@ -44,8 +44,35 @@ export function capTexture(t, max) {
   const im = t?.image; if (!max || !im || !im.width || Math.max(im.width, im.height) <= max) return;
   const k = max / Math.max(im.width, im.height), c = document.createElement('canvas');
   c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
-  c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+  const x = c.getContext('2d'); if (!x) return; // out of canvas memory: keep the full-size picture rather than fail
+  x.drawImage(im, 0, 0, c.width, c.height);
   im.close?.(); t.image = c; t.needsUpdate = true;
+}
+/** Where the phone set lives: pre-scaled copies made by tools/street/phone_assets.py (no full-size decode on phones). */
+export const ASSET = {
+  tex: (name) => `${A}tex/${name}/${PHONE ? 's/' : ''}`,
+  model: (base, n) => `${base}models/${n}/${n}_1k${PHONE ? '.s' : ''}.gltf`,
+  person: (base, m) => `${base}people/${m}/${m}${PHONE ? '.s' : ''}.gltf`,
+};
+/**
+ * Phones: once a texture is on the GPU, drop the decoded picture behind it. iOS counts decoded images and 2D canvases
+ * against the page's memory (and caps canvas memory on its own), so keeping both copies is what tips it over.
+ * Uploads every image texture under root first (textures can share one image), then frees them. Textures marked
+ * userData.keep (redrawn later) are left alone. Safe to call repeatedly: freed textures are skipped.
+ */
+export function uploadAndFree(renderer, root) {
+  if (!PHONE) return 0;
+  const seen = new Set();
+  const look = (t) => { if (t?.isTexture && !t.isRenderTargetTexture && !t.isDataTexture && !t.userData.keep) seen.add(t); };
+  root.traverse((o) => { for (const m of [].concat(o.material || [])) { for (const k of MAPS) look(m[k]); for (const u of Object.values(m.uniforms || {})) look(u?.value); } });
+  const real = (im) => im && im.width > 0 && ((typeof HTMLImageElement !== 'undefined' && im instanceof HTMLImageElement) || (typeof HTMLCanvasElement !== 'undefined' && im instanceof HTMLCanvasElement) || (typeof ImageBitmap !== 'undefined' && im instanceof ImageBitmap));
+  const todo = [...seen].filter((t) => real(t.image));
+  for (const t of todo) renderer.initTexture(t);
+  let n = 0;
+  for (const t of todo) { const im = t.image; if (!real(im)) continue; const w = im.width, h = im.height;
+    if (im instanceof HTMLCanvasElement) { im.width = 0; im.height = 0; } else im.close?.();
+    t.image = { width: w, height: h }; n++; }
+  return n;
 }
 const MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'specularMap'];
 /** capTexture for every texture under a loaded model (each texture once). */
@@ -77,11 +104,12 @@ export function releaseScene(scene) {
   });
   drop(scene?.environment); drop(scene?.background?.isTexture ? scene.background : null);
   for (const t of texCache.values()) drop(t); drop(MACRO);
+  if (PHONE) { texCache.clear(); MACRO = null; } // their pictures were freed after upload: the next view loads them again
 }
 /** Resolves when every texture requested so far has loaded (or failed), so a first frame isn't drawn bare. */
 export const texturesReady = () => Promise.all(texPending.splice(0));
 export function pbr(name, o, aniso) {
-  const b = `${A}tex/${name}/`;
+  const b = ASSET.tex(name);
   const m = new THREE.MeshStandardMaterial({
     map: tex(b + 'diff.jpg', true, 0, aniso), normalMap: tex(b + 'nor.jpg', false, 0, aniso),
     roughnessMap: tex(b + 'arm.jpg', false, 0, aniso), aoMap: tex(b + 'arm.jpg', false, 0, aniso),
@@ -478,7 +506,7 @@ export async function buildStreet(renderer, opts = {}) {
   }
   // props
   const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
-  const load = async (n) => { const sc = (await gl.loadAsync(`${A}models/${n}/${n}_1k.gltf`)).scene; capTextures(sc, BUDGET.props); return sc; };
+  const load = async (n) => { const sc = (await gl.loadAsync(ASSET.model(A, n))).scene; capTextures(sc, BUDGET.props); return sc; };
   const P = {};
   await Promise.all((opts.props || ['street_lamp_01', 'fire_hydrant', 'metal_trash_can', 'wooden_barrels_01', 'wooden_crate_01', 'painted_wooden_bench', 'cardboard_box_01', 'trashbag', 'hand_truck', 'water_manhole_cover', 'barrel_03', 'barrel_stove', 'folding_wooden_stool', 'ladder_sectioned_01', 'wooden_crate_02']).map(async (k) => { P[k] = await load(k); }));
   // multi-variant packs (plants): split into their LOD0 pieces, centred, cut-out alpha
@@ -535,7 +563,7 @@ export async function buildStreet(renderer, opts = {}) {
   // people
   const people = [];
   const mixers = [];
-  const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(`${A}people/${m}/${m}.gltf`).then((g) => { capTextures(g.scene, BUDGET.people); return g; })));
+  const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(ASSET.person(A, m)).then((g) => { capTextures(g.scene, BUDGET.people); return g; })));
   const modelNames = opts.models || ['walter'];
   models.forEach((g, i) => { g.userData.name = modelNames[i]; });
   const meta = await Promise.all((opts.models || ['walter']).map((m) => fetch(`${A}people/${m}.json`).then((x) => x.json())));
@@ -626,7 +654,7 @@ export function makeComposer(renderer, scene, camera, w, h, o = {}) {
 export const STREET = {
   behind: { dist: 3.6, height: 2.2, look: 1.35, ahead: 5, ease: 4 },
   pov: { eye: 1.6, ahead: 0.14, pitch: -0.06, ease: 10 },
-  speed: 1.15, smallWidth: 700, crowd: { small: 34, big: 52 },
+  speed: 1.15, smallWidth: 700, crowd: { small: 24, big: 52 }, // phones draw fewer passers-by (memory)
   pick: { halfWidth: 0.32, slop: 10 }, // tap target: a 0.64 m wide column from feet to head; a drag shorter than slop px is a tap
   ring: { r: 0.42, color: 0xd9b45b },
 };
@@ -686,7 +714,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
   }
   const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
   const camPos = new THREE.Vector3(), want = new THREE.Vector3(), look = new THREE.Vector3(), lookS = new THREE.Vector3();
-  let alive = true, paused = false, last = performance.now(), raf = 0, snap = true, t = 0;
+  let alive = true, paused = false, last = performance.now(), raf = 0, snap = true, t = 0, lastFree = 0;
   function frame(now) {
     if (!alive) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -709,6 +737,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
       cam.position.copy(camPos); cam.lookAt(lookS);
       if (picked) { ring.visible = true; picked.root.add(ring); ring.position.set(0, 0.02, 0); } else ring.visible = false;
       st.aimShadow(p); comp.render();
+      if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, st.scene); }
     }
     raf = requestAnimationFrame(frame);
   }

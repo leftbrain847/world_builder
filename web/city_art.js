@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { setBase, loadSky, streetMaterials, texturesReady, pbr, box, plane, building, clutter, awningTex, gradTex, rng, makeComposer, prepPerson, dress, outfit, capTextures, BUDGET, PHONE, releaseScene } from './street3d.js';
+import { setBase, loadSky, streetMaterials, texturesReady, pbr, box, plane, building, clutter, awningTex, gradTex, rng, makeComposer, prepPerson, dress, outfit, capTextures, BUDGET, PHONE, releaseScene, ASSET, uploadAndFree } from './street3d.js';
 import { lookFor } from './street_cast.js';
 
 export const CITY_ART = {
@@ -240,10 +240,13 @@ const samplers = new WeakMap();
 function sampler(map) {
   const img = map?.image; if (!img || !img.width) return null;
   if (samplers.has(map)) return samplers.get(map);
+  if (samplers.has(map.source)) return samplers.get(map.source); // a clone of a map already sampled
   const N = 128, c = document.createElement('canvas'); c.width = c.height = N; const x = c.getContext('2d', { willReadFrequently: true });
-  x.drawImage(img, 0, 0, N, N); const d = x.getImageData(0, 0, N, N).data;
+  if (!x) return null;
+  try { x.drawImage(img, 0, 0, N, N); } catch { return null; } // its picture was already freed after upload (phones)
+  const d = x.getImageData(0, 0, N, N).data; c.width = c.height = 0;
   const f = (u, v) => { const px = ((Math.floor(u * N) % N) + N) % N, py = ((Math.floor(v * N) % N) + N) % N, i = (py * N + px) * 4; return [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, d[i + 3] / 255]; };
-  samplers.set(map, f); return f;
+  samplers.set(map, f); samplers.set(map.source, f); return f;
 }
 // bake a posed, skinned model into one static geometry with vertex colours; 'cloth' marks suit (1) and hat (2) vertices
 function bakePose(root, slots, q) {
@@ -295,7 +298,7 @@ export async function createCityArt(host, world, opts) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = C.exposure;
   const el = renderer.domElement; el.className = 'city3d';
-  let alive = true;
+  let alive = true, lastFree = -1e9;
   try {
     const aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
     const scene = new THREE.Scene();
@@ -344,7 +347,7 @@ export async function createCityArt(host, world, opts) {
     }
     // water: one sheet whose alpha is the cells below the water level, redrawn when the level moves
     const WQ = 4, wc = document.createElement('canvas'); wc.width = (W + 2 * P) * WQ; wc.height = (H + 2 * P) * WQ; const wx = wc.getContext('2d');
-    const waterAlpha = new THREE.CanvasTexture(wc); waterAlpha.magFilter = THREE.LinearFilter;
+    const waterAlpha = new THREE.CanvasTexture(wc); waterAlpha.magFilter = THREE.LinearFilter; waterAlpha.userData.keep = true; // redrawn when the river rises
     const waterM = new THREE.MeshStandardMaterial({ color: 0x2a4248, roughness: 0.08, metalness: 0.1, envMapIntensity: 1.1, transparent: true, alphaMap: waterAlpha, depthWrite: false,
       normalMap: M.dirt.normalMap.clone(), normalScale: new THREE.Vector2(0.18, 0.18) });
     waterM.normalMap.repeat.set(30, 30); waterM.normalMap.needsUpdate = true;
@@ -443,7 +446,7 @@ export async function createCityArt(host, world, opts) {
     const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
     const lampGlass = [];
     await Promise.all(Object.keys(props).filter((n) => PROPS.includes(n)).map(async (n) => {
-      const root = (await gl.loadAsync(`${base}models/${n}/${n}_1k.gltf`)).scene; capTextures(root, BUDGET.props);
+      const root = (await gl.loadAsync(ASSET.model(base, n))).scene; capTextures(root, BUDGET.props);
       if (n === 'fire_hydrant') { // the pack holds several versions side by side: keep the first aged one
         const keep = root.children.find((c) => /aged/.test(c.name)) ?? root.children[0]; root.children.slice().forEach((c) => { if (c !== keep) c.removeFromParent(); }); keep.position.set(0, keep.position.y, 0);
       }
@@ -487,7 +490,7 @@ export async function createCityArt(host, world, opts) {
     const loading = new Set();
     function loadModel(name) {
       if (loading.has(name)) return; loading.add(name);
-      gl.loadAsync(`${base}people/${name}/${name}.gltf`).then((g) => {
+      gl.loadAsync(ASSET.person(base, name)).then((g) => {
         if (!alive) return;
         capTextures(g.scene, BUDGET.people);
         prepPerson(g.scene);
@@ -644,6 +647,7 @@ export async function createCityArt(host, world, opts) {
         for (const mod of models.values()) for (const im of mod.inst) { im.visible = im.count > 0; if (im.count) { im.instanceMatrix.needsUpdate = true; im.geometry.attributes.iSuit.needsUpdate = true; im.geometry.attributes.iHat.needsUpdate = true; } }
         fitShadow();
         comp.render();
+        if (PHONE && t - lastFree > 2000) { lastFree = t; uploadAndFree(renderer, scene); } // phones: drop decoded pictures once they're on the GPU
       },
       dispose() { alive = false; comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
     };
