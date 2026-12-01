@@ -87,17 +87,17 @@ def under_cloth(P, N, p):
 
 # ---------------- layered garments at the waist: where one garment is worn over another (a sweater over trousers, or
 # trousers over a tucked shirt; `layer` in the spec, higher = outer), the inner one's band under the outer sinks to sit
-# `layer_margin` m behind it, so the two never interleave when the hips move (the trouser waistband shredding through a
+# `margin` m behind it (LAY, or spec `layers`), so the two never interleave when the hips move (the trouser waistband shredding through a
 # sweater). The sink eases out over `layer_ramp` rings beyond the overlap, on the inner garment's visible part.
 LAY = {'margin': 0.006, 'min': 0.003, 'cap': 0.03, 'ramp': 2, 'reach': 0.03, 'lateral': 0.004, **spec.get('layers', {})}
 LAYERED = [(p, ps) for p, ps in zip(proxies, spec['proxies']) if 'layer' in ps]
 for p, ps in LAYERED:
     outer = [q for q, qs in LAYERED if qs['layer'] > ps['layer']]
     if not outer: continue
-    gn = vnormals(p.v, p.obj.f); sink = np.zeros(len(p.v))
+    gn = vnormals(p.v, p.obj.f); sink = np.zeros(len(p.v)); mg = ps.get('layer_margin', LAY['margin'])  # per inner garment
     for q in outer:
         off = under_cloth(p.v, gn, q); ok = ~np.isnan(off)
-        sink[ok] = np.maximum(sink[ok], np.clip(LAY['margin'] - off[ok], LAY['min'], LAY['cap']))
+        sink[ok] = np.maximum(sink[ok], np.clip(mg - off[ok], LAY['min'], LAY['cap']))
     adj = adjacency(p.obj.f); ring = {i for i in np.flatnonzero(sink > 0)}; seen = set(ring); val = sink.copy()
     for r in range(1, LAY['ramp'] + 1):
         nxt = {j for i in ring for j in adj.get(i, ()) if j not in seen}
@@ -115,8 +115,8 @@ for p, ps in LAYERED:
             co, fn, _, d = tq.find_nearest(Vector(p.v[i]), LAY['reach'])
             if co is None: continue
             n = np.array(fn) * sg; s = float((p.v[i] - np.array(co)) @ n)  # >0: the inner point is outside the outer
-            if s > -LAY['margin'] and d * d - s * s < LAY['lateral'] ** 2:
-                p.v[i] = p.v[i] - n * min(LAY['cap'], s + LAY['margin']); fix += 1
+            if s > -mg and d * d - s * s < LAY['lateral'] ** 2:
+                p.v[i] = p.v[i] - n * min(LAY['cap'], s + mg); fix += 1
     print('layer', ps.get('name'), 'under', [qs.get('name') for q, qs in LAYERED if qs['layer'] > ps['layer']], 'sunk verts', int((sink > 0).sum()), 'max mm', round(float(sink.max()) * 1000, 1), 'pushed in', fix)
 # The whole body, under clothing too: the proxies' delete lists cover everything a garment hides, and deleting it left
 # the body as head, hands and feet, so a loose collar, cuff or hem opened onto a void. Keep every face at its true

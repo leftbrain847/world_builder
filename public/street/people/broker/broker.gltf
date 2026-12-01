@@ -3613,7 +3613,7 @@
     {
       "type": "SCALAR",
       "componentType": 5123,
-      "count": 41220,
+      "count": 41034,
       "bufferView": 1,
       "byteOffset": 0
     },
@@ -3622,61 +3622,61 @@
       "componentType": 5123,
       "count": 576,
       "bufferView": 1,
-      "byteOffset": 82440
+      "byteOffset": 82068
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 516,
       "bufferView": 1,
-      "byteOffset": 83592
+      "byteOffset": 83220
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 1698,
       "bufferView": 1,
-      "byteOffset": 84624
+      "byteOffset": 84252
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 3696,
       "bufferView": 1,
-      "byteOffset": 88020
+      "byteOffset": 87648
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 1104,
       "bufferView": 1,
-      "byteOffset": 95412
+      "byteOffset": 95040
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 11622,
       "bufferView": 1,
-      "byteOffset": 97620
+      "byteOffset": 97248
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 25617,
       "bufferView": 1,
-      "byteOffset": 120864
+      "byteOffset": 120492
     },
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 7517,
+      "count": 7484,
       "bufferView": 2,
       "byteOffset": 0
     },
     {
       "type": "VEC3",
       "componentType": 5122,
-      "count": 7517,
+      "count": 7484,
       "max": [
         13349,
         32767,
@@ -3694,7 +3694,7 @@
     {
       "type": "VEC3",
       "componentType": 5122,
-      "count": 7517,
+      "count": 7484,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 12
@@ -3702,7 +3702,7 @@
     {
       "type": "VEC2",
       "componentType": 5123,
-      "count": 7517,
+      "count": 7484,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 20
@@ -3710,7 +3710,7 @@
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 7517,
+      "count": 7484,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 24
@@ -3718,7 +3718,7 @@
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 7517,
+      "count": 7484,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 28
@@ -4132,68 +4132,68 @@
     {
       "buffer": 0,
       "byteOffset": 113356,
-      "byteLength": 172100,
+      "byteLength": 171728,
       "target": 34963
     },
     {
       "buffer": 0,
-      "byteOffset": 285456,
-      "byteLength": 240544,
+      "byteOffset": 285084,
+      "byteLength": 239488,
       "byteStride": 32,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 526000,
+      "byteOffset": 524572,
       "byteLength": 3472,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 529472,
+      "byteOffset": 528044,
       "byteLength": 2688,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 532160,
+      "byteOffset": 530732,
       "byteLength": 14952,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 547112,
+      "byteOffset": 545684,
       "byteLength": 19264,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 566376,
+      "byteOffset": 564948,
       "byteLength": 7000,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 573376,
+      "byteOffset": 571948,
       "byteLength": 63896,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 637272,
+      "byteOffset": 635844,
       "byteLength": 141120,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 778392,
+      "byteOffset": 776964,
       "byteLength": 15872
     }
   ],
@@ -4381,7 +4381,7 @@
   "buffers": [
     {
       "uri": "broker.bin",
-      "byteLength": 794264
+      "byteLength": 792836
     }
   ],
   "materials": [

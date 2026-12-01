@@ -108,6 +108,18 @@ export function load(file) {
     refit: () => fit(meshes.body),
     save: () => writeFileSync(binFile, bin),
   };
+  /** Move vertex v of a garment `metres` inward along its own normal, in the packed positions (quantized or not). */
+  mask.nudge = (name, v, metres) => {
+    const m = meshes[name], N = read(g.meshes[g.nodes[m.ni].mesh].primitives[0].attributes.NORMAL).data;
+    const D = m.skin ? mul(W0(m.skin.joints[0]), m.skin.ibm.slice(0, 16)) : W0(m.ni), k = Math.hypot(D[0], D[1], D[2]), a = m.P;
+    const n = [N[v * 3], N[v * 3 + 1], N[v * 3 + 2]], l = Math.hypot(...n) || 1, dv = new DataView(bin.buffer, bin.byteOffset, bin.byteLength);
+    for (let r = 0; r < 3; r++) {
+      const x = a.data[v * 3 + r] - n[r] / l * metres / k, o = a.at(v, r), t = a.type, nz = g.accessors[g.meshes[g.nodes[m.ni].mesh].primitives[0].attributes.POSITION].normalized;
+      if (t === 5126) { dv.setFloat32(o, x, true); a.data[v * 3 + r] = x; continue; }
+      const q = Math.round(nz ? x * NORM[t] : x); ({ 5120: () => dv.setInt8(o, q), 5121: () => dv.setUint8(o, q), 5122: () => dv.setInt16(o, q, true), 5123: () => dv.setUint16(o, q, true) })[t]();
+      a.data[v * 3 + r] = nz ? q / NORM[t] : q;
+    }
+  };
   return { g, meshes, pose, clips: Object.keys(anims), duration, mask };
 }
 

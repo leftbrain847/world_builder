@@ -57,7 +57,7 @@ is deleted, because nothing inside a shoe can be seen and a kept foot bends out 
   neighbours, until a pass finds nothing. The measure is in `people_gltf.mjs` (`claims`, `pokes`).
 - **Layers at the waist.** Two-piece outfits give each garment a `layer` in `cast.py` (higher = outer: a sweater over
   trousers, trousers over a tucked shirt). `build_human.py` sinks the inner garment's band under the outer one to sit
-  6 mm behind it (eased out over two rings below the hem), pushes what the rays miss (belt loops, the waistband's rim)
+  `layer_margin` behind it (eased out over two rings below the hem), pushes what the rays miss (belt loops, the waistband's rim)
   straight in under the outer surface, and writes `layer` into the garment node's glTF extras.
 - **Format.** One body vertex attribute `_SHRINK` (VEC4, unsigned byte, normalized), one channel per garment, value =
   metres / `shrink_scale`. The body node's glTF extras name the channels, in order, by garment mesh name

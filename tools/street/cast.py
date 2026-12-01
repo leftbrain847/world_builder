@@ -97,8 +97,9 @@ BOOT_F = W('shoes01/clothes/toigo_ankle_boots_female/toigo_ankle_boots_female.mh
 TBAR = W('shoes01/clothes/cortu_t-bar/cortu_t-bar.mhclo', 'shoes', rough=0.4)
 FLATS = W('shoes01/clothes/toigo_flats/toigo_flats.mhclo', 'shoes', rough=0.45)
 # two-piece outfits: `layer` says which garment is worn over which at the waist (higher = outer). A sweater hangs over
-# the trousers; a tucked shirt goes inside them. build_human.py sinks the inner garment's band under the outer one.
-PANTS = W('pants01/clothes/toigo_wool_pants/toigo_wool_pants.mhclo', 'suit', rough=0.9, layer=1)
+# the trousers; a tucked shirt goes inside them. build_human.py sinks the inner garment's band under the outer one,
+# `layer_margin` m behind it (thick wool trousers under a loose knit need more than a thin shirt under trousers).
+PANTS = W('pants01/clothes/toigo_wool_pants/toigo_wool_pants.mhclo', 'suit', rough=0.9, layer=1, layer_margin=0.01)
 SWEATER = W('shirts01/clothes/toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', 'shirt', rough=0.95, layer=2)
 TUCKED = W('shirts01/clothes/toigo_basic_tucked_t-shirt/toigo_basic_tucked_t-shirt.mhclo', 'shirt', rough=0.9, layer=0)
 def HAIR(rel, **k): return W(rel, 'hair', alpha=True, **k)
