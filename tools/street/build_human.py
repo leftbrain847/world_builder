@@ -72,12 +72,27 @@ def bump_to_normal(path, strength=3.0):
     n = np.dstack([-gx, gy, np.ones_like(h)]); n /= np.linalg.norm(n, axis=2, keepdims=True)
     Image.fromarray(((n * 0.5 + 0.5) * 255).astype(np.uint8)).save(out); return out
 
+def cutout_texture(path):
+    """Hair/brow cut-out textures: fill the colour of transparent texels from the nearest opaque one. The packs paint
+    the empty area magenta or black, and texture filtering and mipmaps blend that into every strand edge (pink fringes)."""
+    from PIL import Image
+    from scipy import ndimage
+    out = os.path.join(TEXDIR, os.path.basename(path).rsplit('.', 1)[0] + '_cut.png')
+    if os.path.exists(out): return out
+    im = Image.open(path).convert('RGBA'); tm = spec.get('tex_max', 1024)
+    if max(im.size) > tm: k = tm / max(im.size); im = im.resize((max(1, round(im.size[0] * k)), max(1, round(im.size[1] * k))), Image.LANCZOS)
+    a = np.asarray(im).copy(); solid = a[..., 3] > spec.get('cutout_solid', 128)
+    if solid.any() and not solid.all():
+        _, (iy, ix) = ndimage.distance_transform_edt(~solid, return_indices=True)
+        a[..., :3] = a[iy, ix, :3]
+    Image.fromarray(a).save(out); return out
+
 def material(name, mat, alpha=False):
     m = bpy.data.materials.new(name); m.use_nodes = True
     nt = m.node_tree; bsdf = nt.nodes['Principled BSDF']
     bsdf.inputs['Roughness'].default_value = mat.get('_rough', 0.7)
     bsdf.inputs['Specular IOR Level'].default_value = mat.get('_spec', 0.35)
-    d = image(mat.get('diffuseTexture'))
+    d = image(cutout_texture(mat['diffuseTexture']) if alpha and mat.get('diffuseTexture') else mat.get('diffuseTexture'))
     if d:
         tn = nt.nodes.new('ShaderNodeTexImage'); tn.image = d
         nt.links.new(tn.outputs['Color'], bsdf.inputs['Base Color'])
@@ -129,7 +144,10 @@ objs = [make_mesh('body', H.v, faces, fuv, H.base.vt, skin, bw)]
 hat = next((p for p, ps in zip(proxies, spec['proxies']) if ps.get('hat')), None)
 for p, ps in zip(proxies, spec['proxies']):
     if hat is not None and ps.get('under_hat'):
-        y0 = hat.v[:, 1].min() + spec.get('hat_clip', 0.025)
+        # per hat: a fedora's brim is its lowest point, so hair kept above it pokes through the brim; a cloche dips
+        # low at the back and needs more hair kept under it
+        hs = next(q for q in spec['proxies'] if q.get('hat'))
+        y0 = hat.v[:, 1].min() + hs.get('clip', spec.get('hat_clip', 0.025))
         keep = [k for k, f in enumerate(p.obj.f) if p.v[f, 1].max() < y0]
         p.obj.f = [p.obj.f[k] for k in keep]; p.obj.ft = [p.obj.ft[k] for k in keep]
     mf = ps.get('material') or p.material or next((f for f in sorted(os.listdir(p.dir)) if f.endswith('.mhmat')), None)

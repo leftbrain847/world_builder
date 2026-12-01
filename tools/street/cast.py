@@ -40,12 +40,12 @@ CAST = {
                     skin='skins/young_caucasian_female/young_caucasian_female.mhmat', sex='f', p=[]),
   'walter': dict(t=[[M + 'universal-male-young-averagemuscle-averageweight.target.gz', 1], [M + 'caucasian-male-young.target.gz', 1]],
                  skin='skins/young_caucasian_male/young_caucasian_male.mhmat', sex='m',
-                 p=[C('clothes/male_worksuit01/male_worksuit01.mhclo', 'suit', rough=0.85), C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True),
+                 p=[C('clothes/male_worksuit01/male_worksuit01.mhclo', 'suit', rough=0.85), C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True, clip=0.015),
                     C('clothes/shoes02/shoes02.mhclo', 'shoes', rough=0.5), C('hair/short02/short02.mhclo', 'hair', alpha=True, under_hat=True)]),
   'banker': dict(t=[[M + 'universal-male-old-averagemuscle-maxweight.target.gz', 0.45], [M + 'universal-male-young-averagemuscle-maxweight.target.gz', 0.3],
                     [M + 'caucasian-male-old.target.gz', 0.5], [M + 'caucasian-male-young.target.gz', 0.5]],
                  skin='skins/middleage_caucasian_male/middleage_caucasian_male.mhmat', sex='m',
-                 p=[C('clothes/male_elegantsuit01/male_elegantsuit01.mhclo', 'suit', rough=0.75), C('clothes/fedora_cocked/fedora_cocked.mhclo', 'hat', hat=True),
+                 p=[C('clothes/male_elegantsuit01/male_elegantsuit01.mhclo', 'suit', rough=0.75), C('clothes/fedora_cocked/fedora_cocked.mhclo', 'hat', hat=True, clip=0.015),
                     C('clothes/shoes04/shoes04.mhclo', 'shoes', rough=0.3, spec=0.6), C('hair/short04/short04.mhclo', 'hair', alpha=True, under_hat=True)]),
   'clara': dict(t=[[M + 'universal-female-young-averagemuscle-averageweight.target.gz', 1], [M + 'caucasian-female-young.target.gz', 1]],
                 skin='skins/young_caucasian_female/young_caucasian_female.mhmat', sex='f',
@@ -59,11 +59,11 @@ CAST = {
   'amos': dict(t=[[M + 'universal-male-young-averagemuscle-averageweight.target.gz', 1], [M + 'african-male-young.target.gz', 1]],
                skin='skins/young_african_male/young_african_male.mhmat', sex='m',
                p=[C('clothes/male_casualsuit05/male_casualsuit05.mhclo', 'suit', rough=0.85), C('clothes/shoes03/shoes03.mhclo', 'shoes', rough=0.6),
-                  C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True), C('hair/short01/short01.mhclo', 'hair', alpha=True, under_hat=True)]),
+                  C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True, clip=0.015), C('hair/short01/short01.mhclo', 'hair', alpha=True, under_hat=True)]),
   'silas': dict(style='o', t=[[M + 'universal-male-old-averagemuscle-minweight.target.gz', 1], [M + 'caucasian-male-old.target.gz', 1]],
                 skin='skins/old_caucasian_male/old_caucasian_male.mhmat', sex='m',
                 p=[C('clothes/male_casualsuit03/male_casualsuit03.mhclo', 'suit', rough=0.85), C('clothes/shoes01/shoes01.mhclo', 'shoes', rough=0.45),
-                   C('clothes/fedora_cocked/fedora_cocked.mhclo', 'hat', hat=True), C('hair/short03/short03.mhclo', 'hair', alpha=True, under_hat=True)]),
+                   C('clothes/fedora_cocked/fedora_cocked.mhclo', 'hat', hat=True, clip=0.015), C('hair/short03/short03.mhclo', 'hair', alpha=True, under_hat=True)]),
 }
 
 PK = f"{S}/mh/packs/x"
@@ -84,35 +84,39 @@ SK = {('male', 'young', 'caucasian'): 'young_caucasian_male', ('male', 'mid', 'c
 def person(sex, age, eth, clothes, weight='averageweight'):
     k = SK[(sex, age, eth)]
     return dict(t=body(sex, age, eth, weight), skin=f'skins/{k}/{k}.mhmat', sex=sex[0], p=clothes, style='o' if age == 'old' else sex[0])
-HAT_NEWS = W('hats01/clothes/jujube_newsboy_cap/jujube_newsboy_cap.mhclo', 'hat', hat=True)
+HAT_NEWS = W('hats01/clothes/jujube_newsboy_cap/jujube_newsboy_cap.mhclo', 'hat', hat=True, clip=0.015)
 HAT_CLOCHE = W('hats01/clothes/aethelraed_unraed_cloche_hat/aethelraed_unraed_cloche_hat.mhclo', 'hat', hat=True)
 BOOT_M = W('shoes01/clothes/toigo_ankle_boots_male/toigo_ankle_boots_male.mhclo', 'shoes', rough=0.45)
 BOOT_F = W('shoes01/clothes/toigo_ankle_boots_female/toigo_ankle_boots_female.mhclo', 'shoes', rough=0.45)
 TBAR = W('shoes01/clothes/cortu_t-bar/cortu_t-bar.mhclo', 'shoes', rough=0.4)
 FLATS = W('shoes01/clothes/toigo_flats/toigo_flats.mhclo', 'shoes', rough=0.45)
 def HAIR(rel, **k): return W(rel, 'hair', alpha=True, **k)
+# material= swaps in another colourway of the same hair family (same UV layout): toigo's bobs share one strand sheet in
+# several colours, and elvs' braids share one braid sheet. Under the cloche the blunt bob was cut into loose flaps at the
+# cheeks, while the curled-under bob tucks under the brim; the reverse braid bun's own texture is purple-streaked.
+# cortu_short_messy_hair is not used: its back cards leave the scalp showing in streaks and loose ribbons stick out.
 CAST.update({
   'clerk': person('male', 'young', 'caucasian', [W('suits01/clothes/toigo_male_suit_tie_and_jacket/toigo_male_suit_tie_and_jacket.mhclo', 'suit', rough=0.8), BOOT_M,
-                    C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True), HAIR('hair01/hair/cortu_short_messy_hair/cortu_short_messy_hair.mhclo', under_hat=True)], 'minweight'),
+                    C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True, clip=0.015), C('hair/short04/short04.mhclo', 'hair', alpha=True, under_hat=True)], 'minweight'),
   'dandy': person('male', 'young', 'asian', [W('suits01/clothes/toigo_suit_with_jacket_and_bowtie/toigo_suit_with_jacket_and_bowtie.mhclo', 'suit', rough=0.75), BOOT_M,
-                    C('clothes/fedora_cocked/fedora_cocked.mhclo', 'hat', hat=True), C('hair/short02/short02.mhclo', 'hair', alpha=True, under_hat=True)]),
+                    C('clothes/fedora_cocked/fedora_cocked.mhclo', 'hat', hat=True, clip=0.015), C('hair/short02/short02.mhclo', 'hair', alpha=True, under_hat=True)]),
   'broker': person('male', 'mid', 'caucasian', [W('suits01/clothes/toigo_male_double-breasted_suit/toigo_male_double-breasted_suit.mhclo', 'suit', rough=0.75), BOOT_M,
-                    C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True), C('hair/short04/short04.mhclo', 'hair', alpha=True, under_hat=True)], 'maxweight'),
+                    C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True, clip=0.015), C('hair/short04/short04.mhclo', 'hair', alpha=True, under_hat=True)], 'maxweight'),
   'jake': person('male', 'young', 'african', [W('pants01/clothes/toigo_wool_pants/toigo_wool_pants.mhclo', 'suit', rough=0.9), W('shirts01/clothes/toigo_basic_tucked_t-shirt/toigo_basic_tucked_t-shirt.mhclo', 'shirt', rough=0.9),
                     BOOT_M, HAT_NEWS, C('hair/short01/short01.mhclo', 'hair', alpha=True, under_hat=True)]),
   'gus': person('male', 'old', 'caucasian', [W('pants01/clothes/toigo_wool_pants/toigo_wool_pants.mhclo', 'suit', rough=0.9), W('shirts01/clothes/toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', 'shirt', rough=0.95),
                     BOOT_M, HAT_NEWS, C('hair/short03/short03.mhclo', 'hair', alpha=True, under_hat=True)], 'maxweight'),
-  'henry': person('male', 'mid', 'asian', [W('suits01/clothes/toigo_male_suit_3/toigo_male_suit_3.mhclo', 'suit', rough=0.8), BOOT_M, HAIR('hair01/hair/cortu_short_messy_hair/cortu_short_messy_hair.mhclo')]),
+  'henry': person('male', 'mid', 'asian', [W('suits01/clothes/toigo_male_suit_3/toigo_male_suit_3.mhclo', 'suit', rough=0.8), BOOT_M, C('hair/short02/short02.mhclo', 'hair', alpha=True)]),
   'otis': person('male', 'mid', 'african', [W('pants01/clothes/toigo_wool_pants/toigo_wool_pants.mhclo', 'suit', rough=0.9), W('shirts01/clothes/toigo_fisherman_sweater/toigo_fisherman_sweater.mhclo', 'shirt', rough=0.95),
-                    BOOT_M, C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True), C('hair/short01/short01.mhclo', 'hair', alpha=True, under_hat=True)]),
+                    BOOT_M, C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True, clip=0.015), C('hair/short01/short01.mhclo', 'hair', alpha=True, under_hat=True)]),
   'daisy': person('female', 'young', 'caucasian', [W('dress01/clothes/aethelraed_flapper_dress/aethelraed_flapper_dress.mhclo', 'suit', rough=0.7), TBAR, HAT_CLOCHE,
                     HAIR('hair01/hair/toigo_curled_under_bob/toigo_curled_under_bob.mhclo', under_hat=True)], 'minweight'),
   'mae': person('female', 'mid', 'caucasian', [W('suits01/clothes/toigo_female_double-breasted_suit/toigo_female_double-breasted_suit.mhclo', 'suit', rough=0.85),
                     BOOT_F, HAIR('hair01/hair/rehmanpolanski_hair_bun_brown/rehmanpolanski_hair_bun_brown.mhclo')]),
   'hattie': person('female', 'young', 'african', [W('dress01/clothes/toigo_shift_dress/toigo_shift_dress.mhclo', 'suit', rough=0.85), TBAR, HAT_CLOCHE,
-                    HAIR('hair01/hair/toigo_blunt_bob/toigo_blunt_bob.mhclo', under_hat=True)]),
+                    HAIR('hair01/hair/toigo_curled_under_bob/toigo_curled_under_bob.mhclo', under_hat=True, material='../toigo_inverted_bob_with_bangs/bob_inverted_bangs.mhmat')]),
   'lin': person('female', 'young', 'asian', [W('dress01/clothes/toigo_dress_with_tiered_skirt/toigo_dress_with_tiered_skirt.mhclo', 'suit', rough=0.85), FLATS,
-                    HAIR('hair01/hair/elvs_reverse_french_braid_bun/elvs_reverse_french_braid_bun.mhclo')]),
+                    HAIR('hair01/hair/elvs_reverse_french_braid_bun/elvs_reverse_french_braid_bun.mhclo', material='../elvs_double_mh_braid/double_mhbraid.mhmat')]),
   'edith': person('female', 'mid', 'caucasian', [W('suits01/clothes/toigo_female_suit/toigo_female_suit.mhclo', 'suit', rough=0.8), BOOT_F, HAT_CLOCHE,
                     HAIR('hair01/hair/toigo_curled_under_bob/toigo_curled_under_bob.mhclo', under_hat=True)], 'maxweight'),
 })

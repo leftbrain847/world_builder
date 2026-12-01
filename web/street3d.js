@@ -326,10 +326,18 @@ export function streetMaterials(aniso) {
   return M;
 }
 
+/**
+ * Hair, brows and lashes are alpha cut-outs drawn in the opaque pass. Their glTF materials are BLEND, so GLTFLoader
+ * hands them over with depthWrite off; drawn opaque without writing depth, whatever is sorted after them (the head,
+ * another hair layer) paints over them, which read as bald patches and shredded bobs depending on the camera.
+ * No alphaToCoverage: the street renders without MSAA (SMAA post pass), so it has no samples to cover.
+ */
+const HAIR_CUT = { alphaTest: 0.4 };
+
 /** Shadows and hair cut-outs for a townsperson model, as the street draws them. */
 export function prepPerson(root) {
   root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-    const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = 0.45; m.transparent = false; m.side = THREE.DoubleSide; m.alphaToCoverage = true; }
+    const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = HAIR_CUT.alphaTest; m.transparent = false; m.depthWrite = true; m.side = THREE.DoubleSide; m.alphaToCoverage = false; }
     if (/shoes/.test(o.name) && !m.userData.shoes) { m.color.multiplyScalar(0.55); m.userData.shoes = 1; }
     if (/body/.test(o.name)) { m.roughness = 0.5; }
   } });
