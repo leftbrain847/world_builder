@@ -4,6 +4,7 @@
 // in the front wall (+z) and you walk in facing -z. Seen from the street the facade's +x is the room's +x, so the
 // inside door sits where the outside one does.
 import { interiorFor } from '../vendor/3d_engine/interiors.js';
+import { NAV, isBusy } from '../vendor/3d_engine/nav.js';
 
 export const INSIDE = {
   // extra words for interiorFor, by the lens's place key, where the place's own props and name don't say enough
@@ -20,6 +21,9 @@ export const INSIDE = {
   },
   seated: ['sit', 'pray', 'drink', 'sleep', 'work'], // verbs whose spot, when it has a seat, is sat on
   stand: { step: 0.9, keep: 0.35, apart: 0.75, door: 1.3 }, // free places to stand: grid step, gap to furniture, to each other, to the door (m)
+  space: NAV.avoid.radius, // m: nobody is placed closer than this to anyone else (the nav crowd's personal space)
+  settle: 8, // passes of pushing people apart after each step
+  legs: { look: 0.9, half: 0.24, open: ['table', 'desk'] }, // seated: how far ahead (m) and how wide to look for what the knees meet; what has room under it
   cap: 28, // people drawn inside at most
   grid: 0.1, // m: the walk grid inside (the room kit places its spots on a grid this fine)
   body: 0.16, // m: kept from furniture (between pews there is only half a metre)
@@ -67,34 +71,97 @@ export function standingPoints(room, C = INSIDE) {
   return out.map((p, i) => ({ p, k: hash(i * 977 + 13) })).sort((a, c) => a.k - c.k).map((q) => q.p);
 }
 
+/** Where a placed person's body is: on the seat when sitting, else at the spot. */
+export const bodyAt = (a) => (a.pose === 'sit' && a.seat ? { x: a.seat.x, z: a.seat.z } : { x: a.x, z: a.z });
+const clear = (list, p, r) => list.every((q) => Math.hypot(q.x - p.x, q.z - p.z) >= r - 1e-9);
+
 /**
  * Who goes where. room: buildInterior's result (spots, furniture, bounds, door). people: [{ id, activity }].
- * held: { taken: spot names already held (by you, by people already placed), standing: [{x, z}] where people already
- * stand }. Returns [{ id, activity, verb, pose: 'sit' | 'stand', x, z, heading, seat? ({x, y, z}), spot (name or
- * null) }], in people's id order; at most C.cap.
+ * held: { taken: spot names already held, at: [{x, z}] where people (you included) already are }. Nobody gets a spot
+ * that's taken, or one closer than C.space to anyone. Returns [{ id, activity, verb, pose: 'sit' | 'stand', x, z,
+ * heading, seat? ({x, y, z}), legs? (see legRoom), spot (name or null) }], in people's id order; at most C.cap.
  */
 export function assignSpots(room, people, held = {}, C = INSIDE) {
-  const used = new Set(held.taken ?? []), out = [], stands = standingPoints(room, C), standing = [...(held.standing ?? [])];
+  const used = new Set(held.taken ?? []), out = [], stands = standingPoints(room, C), at = [...(held.at ?? held.standing ?? [])];
   const facing = (x, z) => Math.atan2(room.door.inside.x - x, room.door.inside.z - z) + Math.PI; // loosely toward the back of the room
+  const apart = Math.max(C.space, C.stand.apart);
   for (const pp of [...people].sort((a, b) => a.id - b.id).slice(0, C.cap)) {
     let got = null;
     for (const verb of C.prefer[pp.activity] ?? C.prefer.visit) {
       const free = room.spots.filter((s) => s.verb === verb && !used.has(s.name));
-      if (!free.length) continue;
-      got = free[hash(pp.id) % free.length]; break;
+      for (let k = 0; k < free.length && !got; k++) { // from a per-person start, the first spot clear of everyone
+        const s = free[(hash(pp.id) + k) % free.length], sit = !!s.seat && C.seated.includes(s.verb);
+        if (clear(at, sit ? s.seat : s, C.space)) got = s;
+      }
+      if (got) break;
     }
     if (got) {
       used.add(got.name);
       const sit = !!got.seat && C.seated.includes(got.verb);
-      out.push({ id: pp.id, activity: pp.activity, verb: got.verb, pose: sit ? 'sit' : 'stand', x: got.x, z: got.z, heading: got.heading, ...(sit ? { seat: { ...got.seat } } : {}), spot: got.name });
+      const a = { id: pp.id, activity: pp.activity, verb: got.verb, pose: sit ? 'sit' : 'stand', x: got.x, z: got.z, heading: got.heading, ...(sit ? { seat: { ...got.seat }, legs: legRoom(room, got.seat, got.heading, C) } : {}), spot: got.name };
+      out.push(a); at.push(bodyAt(a));
       continue;
     }
-    const p = stands.find((q) => !standing.some((s) => Math.hypot(s.x - q.x, s.z - q.z) < C.stand.apart));
+    const p = stands.find((q) => clear(at, q, apart));
     if (!p) continue; // the room is full
-    standing.push(p);
+    at.push(p);
     out.push({ id: pp.id, activity: pp.activity, verb: 'stand', pose: 'stand', x: p.x, z: p.z, heading: facing(p.x, p.z), spot: null });
   }
   return out;
+}
+
+/**
+ * What a seated person's knees meet: the nearest furniture ahead of the seat (not the seat's own piece).
+ * Returns { ahead (m from the seat point to its face; Infinity when clear), top (its height), open (room under it,
+ * like a table) }.
+ */
+export function legRoom(room, seat, heading, C = INSIDE) {
+  const L = C.legs, fx = Math.sin(heading), fz = Math.cos(heading);
+  let best = { ahead: Infinity, top: 0, open: true };
+  for (const f of room.furniture) {
+    const b = f.box; if (seat.x > b.minX && seat.x < b.maxX && seat.z > b.minZ && seat.z < b.maxZ) continue; // the seat itself
+    for (let t = 0; t <= L.look + 1e-9; t += 0.02) {
+      const x = seat.x + fx * t, z = seat.z + fz * t, sx = fz * L.half, sz = -fx * L.half;
+      if ([0, -1, 1].some((k) => { const px = x + sx * k, pz = z + sz * k; return px > b.minX && px < b.maxX && pz > b.minZ && pz < b.maxZ; })) {
+        if (t < best.ahead) best = { ahead: +t.toFixed(2), top: f.top, open: L.open.includes(f.kind) };
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * Keep people out of each other after a nav step: pushes apart anyone closer than r (people at their spots, seated
+ * or standing, are fixed and never pushed), and keeps walkers off the furniture (G: roomGrid). agents: nav agents.
+ */
+export function settleCrowd(agents, G, C = INSIDE, r = C.space) {
+  const live = agents.filter((a) => !isBusy(a));
+  for (let pass = 0; pass < C.settle; pass++) {
+    let moved = false;
+    for (let i = 0; i < live.length; i++) for (let j = i + 1; j < live.length; j++) {
+      const a = live[i], b = live[j]; if (a.fixed && b.fixed) continue;
+      let ox = a.x - b.x, oz = a.z - b.z, d = Math.hypot(ox, oz);
+      if (d >= r) continue;
+      if (d < 1e-6) { ox = Math.sin((i + 1) * 2.4); oz = Math.cos((i + 1) * 2.4); d = 1; } // exactly on top: a fixed sideways split
+      const push = r - Math.hypot(a.x - b.x, a.z - b.z) + 1e-4, ux = ox / d, uz = oz / d;
+      if (!a.fixed && !b.fixed) { a.x += ux * push / 2; a.z += uz * push / 2; b.x -= ux * push / 2; b.z -= uz * push / 2; }
+      else if (!a.fixed) { a.x += ux * push; a.z += uz * push; } else { b.x -= ux * push; b.z -= uz * push; }
+      moved = true;
+    }
+    for (const a of live) if (!a.fixed) { const q = nearestFree(G, a.x, a.z); if (q.x !== a.x || q.z !== a.z) { a.x = q.x; a.z = q.z; moved = true; } }
+    if (!moved) break;
+  }
+}
+
+/** The nearest point to (x, z) that's clear of everyone in at (r m) and of the furniture: where you can be put down. */
+export function clearPoint(G, at, x, z, C = INSIDE, r = C.space) {
+  const p = nearestFree(G, x, z); if (clear(at, p, r)) return p;
+  for (let ring = 1; ring < 40; ring++) for (let k = 0; k < 12; k++) {
+    const a = (k / 12) * Math.PI * 2, q = nearestFree(G, x + Math.sin(a) * ring * G.g * 2, z + Math.cos(a) * ring * G.g * 2);
+    if (clear(at, q, r)) return q;
+  }
+  return p;
 }
 
 /** Where you come out: on the pavement at the place's door, facing the street. */

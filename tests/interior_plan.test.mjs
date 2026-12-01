@@ -6,7 +6,8 @@ import { createWorld, step } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { makePlan, placeOf, walkable } from '../web/town_plan.js';
 import { buildInterior } from '../vendor/3d_engine/interiors.js';
-import { interiorSpecOf, activityOf, assignSpots, exitPoint, doorWalkedInto, walkingOut, roomGrid, roomPath, nearestFree, roomCamera, standingPoints, INSIDE } from '../web/interior_plan.js';
+import { NAV, makeAgent, goTo, step as navStep } from '../vendor/3d_engine/nav.js';
+import { interiorSpecOf, activityOf, assignSpots, exitPoint, doorWalkedInto, walkingOut, roomGrid, roomPath, nearestFree, roomCamera, standingPoints, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from '../web/interior_plan.js';
 
 const STREETS = { streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
 const world = createWorld(lens, 'inside');
@@ -116,4 +117,44 @@ test('inside, routes go round the furniture to every spot, and the camera stays 
     const c = roomCamera(room, { x: 0, y: 1.35, z: 0 }, { x: 0, y: 3, z: room.size.d });
     assert.ok(c.z < room.size.d / 2 - 0.15 && c.y < room.size.h, `${k}: camera kept in`);
   }
+});
+
+const closest = (pts) => { let m = Infinity; for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) m = Math.min(m, Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z)); return m; };
+const R0 = NAV.avoid.radius - 1e-3;
+
+test('nobody indoors is put down, or ends up after a few seconds, closer than the crowd\'s personal space', () => {
+  for (const [k, act] of [['diner', 'eat'], ['church', 'pray'], ['bank', 'visit'], ['tenA', 'home'], ['jazz', 'drink']]) {
+    const room = roomOf(k), G = roomGrid(room);
+    const people = Array.from({ length: 16 }, (_, i) => ({ id: 200 + i, activity: i === 0 ? 'work' : act }));
+    const placed = assignSpots(room, people);
+    assert.equal(new Set(placed.map((a) => a.spot).filter(Boolean)).size, placed.filter((a) => a.spot).length, `${k}: a spot given twice`);
+    assert.ok(closest(placed.map(bodyAt)) >= R0, `${k}: placed ${closest(placed.map(bodyAt)).toFixed(2)} m apart`);
+    // some sit at their spots (fixed), more come in at the door and walk to theirs, and you walk in among them
+    const sitters = placed.slice(0, Math.ceil(placed.length / 2)), comers = placed.slice(sitters.length);
+    const fixed = sitters.map((a) => { const p = bodyAt(a); return makeAgent({ x: p.x, z: p.z, fixed: true, id: a.id }); });
+    const d = room.door.inside;
+    const walk = [];
+    for (const a of comers) { const p = clearPoint(G, [...fixed, ...walk.map((w) => w.agent)], d.x, d.z); walk.push({ agent: makeAgent({ x: p.x, z: p.z, heading: Math.PI, id: a.id }), route: roomPath(G, p, a) }); } // in at the door, each where there's room
+    const start = clearPoint(G, [...fixed, ...walk.map((w) => w.agent)], d.x, d.z - 1.5);
+    const me = { agent: makeAgent({ x: start.x, z: start.z, heading: Math.PI }), route: roomPath(G, start, { x: 0, z: 0 }) };
+    assert.ok(closest([...fixed, ...walk.map((w) => w.agent), me.agent]) >= R0, `${k}: someone was put down on someone`);
+    for (const w of [...walk, me]) if (w.route.length) goTo(w.agent, w.route[0].x, w.route[0].z, 'walk');
+    const all = [...fixed, ...walk.map((w) => w.agent), me.agent];
+    for (let t = 0; t < 150; t++) { // 5 s
+      const done = new Set(navStep(all, 1 / 30, room.bounds[0]));
+      settleCrowd(all, G);
+      for (const w of [...walk, me]) if (done.has(w.agent) && w.route?.length > 1) { w.route.shift(); goTo(w.agent, w.route[0].x, w.route[0].z); }
+      assert.ok(closest(all) >= R0, `${k}: ${closest(all).toFixed(2)} m apart at step ${t}`);
+    }
+    for (const a of fixed) assert.ok(sitters.some((q) => { const p = bodyAt(q); return p.x === a.x && p.z === a.z; }), 'people at their spots are not shoved off them');
+  }
+});
+
+test('seated legs know what they meet: a table to tuck under, a counter or the pew ahead to stop short of', () => {
+  const diner = roomOf('diner'), church = roomOf('church');
+  const booth = diner.spots.find((s) => s.name.startsWith('booth_')), stool = diner.spots.find((s) => s.name.startsWith('stool_'));
+  const lb = legRoom(diner, booth.seat, booth.heading); assert.ok(lb.open && lb.ahead < 0.6 && lb.top > 0.7, `booth: ${JSON.stringify(lb)}`);
+  const ls = legRoom(diner, stool.seat, stool.heading); assert.ok(!ls.open && ls.ahead < 0.6 && ls.top >= 0.9, `stool: ${JSON.stringify(ls)}`);
+  const back = church.spots.filter((s) => s.verb === 'pray').sort((a, b) => b.seat.z - a.seat.z)[0]; // a back-row pew has a pew ahead
+  const lp = legRoom(church, back.seat, back.heading); assert.ok(!lp.open && lp.ahead < 0.8, `pew: ${JSON.stringify(lp)}`);
 });

@@ -529,7 +529,9 @@ function crowdMaterial() {
 }
 
 export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62],
-  sit: { thigh: [1, -0.08], shin: [0.12, -1], hip: 0.1 } }; // seated pose: thigh and shin directions (forward, up), hip joint height above the seat (m)
+  // seated pose: thigh and shin directions (forward, up), hips above the seat (m), what the knees keep from a table top
+  // or a counter face (m), the furthest the thighs tip down and the least they reach forward (share of the thigh), feet off the floor (m)
+  sit: { thigh: [1, -0.08], shin: [0.12, -1], hip: 0.1, under: 0.16, knee: 0.1, maxDrop: 0.85, minReach: 0.25, floor: 0.04 } };
 
 /**
  * The townsfolk: each being gets a model (street_cast.lookFor) and the same outfit in every view. parent: the group
@@ -585,16 +587,32 @@ export function createCrowd(parent, o) {
     qa.setFromUnitVectors(dir, want); bone.getWorldQuaternion(qb); qb.premultiply(qa);
     bone.parent.getWorldQuaternion(qc); bone.quaternion.copy(qc.invert().multiply(qb)); bone.updateMatrixWorld(true);
   }
+  // it.legs (interior_plan.legRoom): what's in front of the seat. Under a table the knees stay below its top; before a
+  // counter or the pew ahead they come no further than its face, and the shins tuck back so the feet stay on the floor.
+  const kp = new THREE.Vector3(), fp = new THREE.Vector3();
   function sitPose(n, it) {
     const r = n.root; r.updateMatrixWorld(true);
     const bones = n.bones ??= (() => { const f = (k) => r.getObjectByName(k); const b = { hips: f('Hips'), lu: f('LeftUpLeg'), ll: f('LeftLeg'), lf: f('LeftFoot'), ru: f('RightUpLeg'), rl: f('RightLeg'), rf: f('RightFoot') }; return Object.values(b).every(Boolean) ? b : null; })();
     if (!bones) return;
-    const fwd = new THREE.Vector3(Math.sin(it.heading), 0, Math.cos(it.heading)), down = new THREE.Vector3(0, -1, 0);
-    const thigh = fwd.clone().multiplyScalar(C.sit.thigh[0]).add(new THREE.Vector3(0, C.sit.thigh[1], 0)).normalize();
-    const shin = fwd.clone().multiplyScalar(C.sit.shin[0]).add(down.clone().multiplyScalar(-C.sit.shin[1])).normalize();
-    for (const [u, l, f] of [[bones.lu, bones.ll, bones.lf], [bones.ru, bones.rl, bones.rf]]) { aim(u, l, thigh); aim(l, f, shin); }
-    bones.hips.getWorldPosition(v1);
-    r.position.y += it.sit + C.sit.hip * it.sc - v1.y; r.updateMatrixWorld(true);
+    const S = C.sit, fwd = new THREE.Vector3(Math.sin(it.heading), 0, Math.cos(it.heading)), down = new THREE.Vector3(0, -1, 0);
+    bones.hips.getWorldPosition(v1); // the hips first (leg bends don't move them), so the hip joints' height is known
+    r.position.y += it.sit + S.hip * it.sc - v1.y; r.updateMatrixWorld(true);
+    const lg = it.legs, d0 = new THREE.Vector2(S.thigh[0], -S.thigh[1]).normalize();
+    for (const [u, l, f] of [[bones.lu, bones.ll, bones.lf], [bones.ru, bones.rl, bones.rf]]) {
+      u.getWorldPosition(v1); l.getWorldPosition(kp); f.getWorldPosition(fp);
+      const L = v1.distanceTo(kp), Sh = kp.distanceTo(fp), hipAhead = (v1.x - it.x) * fwd.x + (v1.z - it.z) * fwd.z;
+      let h = L * d0.x, drop = L * d0.y;
+      if (lg && Number.isFinite(lg.ahead)) {
+        if (lg.open) { const maxKnee = lg.top - S.under; if (v1.y - drop > maxKnee) { drop = Math.min(S.maxDrop * L, v1.y - maxKnee); h = Math.sqrt(L * L - drop * drop); } }
+        else { const room = lg.ahead - hipAhead - S.knee; if (h > room) { h = Math.max(S.minReach * L, room); drop = Math.sqrt(Math.max(0, L * L - h * h)); } }
+      }
+      aim(u, l, dir.copy(fwd).multiplyScalar(h).addScaledVector(down, drop).normalize().clone());
+      const kneeY = v1.y - drop;
+      let shin;
+      if (kneeY >= Sh) shin = fwd.clone().multiplyScalar(lg && !lg.open && Number.isFinite(lg.ahead) ? 0 : S.shin[0]).add(down).normalize();
+      else { const v = Math.max(0, kneeY - S.floor), back = Math.sqrt(Math.max(0, Sh * Sh - v * v)); shin = fwd.clone().multiplyScalar(-back).addScaledVector(down, v).normalize(); } // tucked back under the seat
+      aim(l, f, shin);
+    }
   }
   return {
     /** The per-being record ({ model, near }), made (and its model loaded) on first sight. null until the manifest is in. */

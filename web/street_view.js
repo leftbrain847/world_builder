@@ -11,7 +11,7 @@ import { createWalkers } from './town_walkers.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
 import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
 import { buildRoom } from './interior_view.js';
-import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, INSIDE } from './interior_plan.js';
+import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from './interior_plan.js';
 
 /** Day and night on the street (the town's own lights come from town.js; this is the sky and the frame). */
 export const DAYLIGHT = { dim: 0.55, skyDim: 0.85, fogDim: 0.8 };
@@ -35,7 +35,7 @@ export const STREET = {
   ring: { r: 0.42, color: 0xd9b45b },
   pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
   // inside a place (interior_view.js): a fade between the street and the room, who's drawn rigged, how seats are tapped
-  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62 }, // rise: m the chase camera climbs when the walls pull it in close
+  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7 }, // rise: m the chase camera climbs when the walls pull it in close
   sittable: ['sit', 'pray', 'drink', 'work'], // spot verbs with a seat you can take
 };
 
@@ -203,9 +203,9 @@ export async function mountStreet(host, o) {
       if (fresh.length) {
         const live = [...I.folk.values()].filter((f) => !f.leaving);
         const taken = live.map((f) => f.a.spot).filter(Boolean).concat(I.seat ? [I.seat.name] : []);
-        const standing = live.filter((f) => !f.a.spot).map((f) => ({ x: f.a.x, z: f.a.z }));
-        for (const a of assignSpots(R.room, fresh, { taken, standing })) {
-          const d = R.room.door.inside, f = { id: a.id, a, agent: makeAgent({ x: d.x, z: d.z, heading: Math.PI, id: a.id }), route: null, seated: false, leaving: false };
+        const at = live.map((f) => bodyAt(f.a)).concat(I.body ? [{ x: I.me.x, z: I.me.z }] : []); // nobody is put down on top of anyone, you included
+        for (const a of assignSpots(R.room, fresh, { taken, at })) {
+          const d = clearPoint(R.grid, [I.me, ...[...I.folk.values()].map((q) => q.agent)], R.room.door.inside.x, R.room.door.inside.z), f = { id: a.id, a, agent: makeAgent({ x: d.x, z: d.z, heading: Math.PI, id: a.id }), route: null, seated: false, leaving: false };
           if (I.first) settle(f); else follow(f, roomPath(R.grid, f.agent, a), 'walk'); // already here when you came in, or coming in now
           I.folk.set(a.id, f);
         }
@@ -214,17 +214,28 @@ export async function mountStreet(host, o) {
     }
     function stepInside(dt) {
       const I = inside, me = I.me;
-      const done = new Set(navStep([me, ...[...I.folk.values()].map((f) => f.agent)], dt, I.R.room.bounds[0]));
-      for (const f of [...I.folk.values()]) if (done.has(f.agent) && next(f)) { if (f.leaving) I.folk.delete(f.id); else settle(f); }
-      if (!I.seat && !I.mx.route && me.moving) { const q = nearestFree(I.R.grid, me.x, me.z); me.x = q.x; me.z = q.z; } // walking freely: not through the furniture
+      // one crowd: you (when you have a body) and the townsfolk; people at their spots are fixed, the rest steer round
+      // them (the engine's nav), then settleCrowd keeps everyone a personal space apart and off the furniture
+      const crowdIn = [...(I.body ? [me] : []), ...[...I.folk.values()].map((f) => f.agent)];
+      const done = new Set(navStep(crowdIn, dt, I.R.room.bounds[0]));
+      if (!I.body) navStep([me], dt, I.R.room.bounds[0]).forEach((a) => done.add(a));
+      settleCrowd(crowdIn, I.R.grid);
+      if (!I.body && !I.seat) { const q = nearestFree(I.R.grid, me.x, me.z); me.x = q.x; me.z = q.z; }
+      const near = (x, tgt) => !x.leaving && x.route?.length === 1 && Math.hypot(x.agent.x - tgt.x, x.agent.z - tgt.z) < STREET.inside.closeEnough;
+      for (const f of [...I.folk.values()]) {
+        if ((done.has(f.agent) && next(f)) || (near(f, f.a) && f.agent.dest)) { f.route = null; if (f.leaving) I.folk.delete(f.id); else settle(f); } // at their spot (or as near as the crowd lets them)
+        else if (f.leaving && done.has(f.agent)) I.folk.delete(f.id);
+      }
       let arrived = false;
-      if (done.has(me) && next(I.mx)) { arrived = true; if (I.wantSeat) sitMe(I.wantSeat); I.wantSeat = null; }
+      if ((done.has(me) && next(I.mx)) || (I.wantSeat && I.mx.route?.length === 1 && Math.hypot(me.x - I.wantSeat.x, me.z - I.wantSeat.z) < STREET.inside.closeEnough)) { arrived = true; I.mx.route = null; me.dest = null; if (I.wantSeat) sitMe(I.wantSeat); I.wantSeat = null; }
       if (!I.seat && walkingOut(I.R.room, me)) leave();
       return arrived;
     }
     const takenSpot = (name) => (inside.seat?.name === name) || [...inside.folk.values()].some((f) => !f.leaving && f.a.spot === name);
     function standUp() { const I = inside; if (!I?.seat) return; I.me.x = I.seat.x; I.me.z = I.seat.z; I.me.fixed = false; I.seat = null; }
-    function sitMe(s) { const I = inside, me = I.me; if (takenSpot(s.name)) return; me.x = s.seat.x; me.z = s.seat.z; me.heading = s.heading; me.dest = null; me.cruise = false; me.fixed = true; I.seat = s; I.mx.route = null; pin.visible = false; onMoved?.(state()); }
+    // a seat you can take: nobody's spot, and nobody (there now or on their way to a spot) within personal space of it
+    const seatFree = (s) => !takenSpot(s.name) && [...inside.folk.values()].every((f) => f.leaving || [f.agent, bodyAt(f.a)].every((q) => Math.hypot(q.x - s.seat.x, q.z - s.seat.z) >= INSIDE.space));
+    function sitMe(s) { const I = inside, me = I.me; if (!seatFree(s)) return; I.legs = legRoom(I.R.room, s.seat, s.heading); me.x = s.seat.x; me.z = s.seat.z; me.heading = s.heading; me.dest = null; me.cruise = false; me.fixed = true; I.seat = s; I.mx.route = null; pin.visible = false; onMoved?.(state()); }
     function sitOn(s) {
       const I = inside; standUp(); I.wantSeat = s;
       if (rig.mode === 'explore') { sitMe(s); I.wantSeat = null; return; }
@@ -242,7 +253,7 @@ export async function mountStreet(host, o) {
       const I = inside;
       const who = pickColumn(cam, shownIn, ndc);
       if (who) { onPick?.(who.id, { inside: true }); return; }
-      const seats = I.R.room.spots.filter((s) => s.seat && STREET.sittable.includes(s.verb) && !takenSpot(s.name))
+      const seats = I.R.room.spots.filter((s) => s.seat && STREET.sittable.includes(s.verb) && seatFree(s))
         .map((s) => ({ x: s.seat.x, y: 0, z: s.seat.z, halfWidth: STREET.inside.seat.halfWidth, height: s.seat.y + STREET.inside.seat.over, s }));
       const seat = pickColumn(cam, seats, ndc);
       if (seat) { sitOn(seat.s); return; }
@@ -255,11 +266,11 @@ export async function mountStreet(host, o) {
       const I = inside, me = I.me, items = [];
       shownIn.length = 0;
       const tb = I.body && rig.mode === 'behind' ? B(target.id) : null;
-      if (tb && crowd.person(tb)) items.push({ b: tb, x: me.x, y: 0, z: me.z, heading: me.heading, speed: me.moving ? me.speed : 0, sc: STREET.personScale * (tb.age < 16 ? STREET.kidScale : 1), sit: I.seat ? I.seat.seat.y : null, d: 0 });
+      if (tb && crowd.person(tb)) items.push({ b: tb, x: me.x, y: 0, z: me.z, heading: me.heading, speed: me.moving ? me.speed : 0, sc: STREET.personScale * (tb.age < 16 ? STREET.kidScale : 1), sit: I.seat ? I.seat.seat.y : null, legs: I.seat ? I.legs : null, d: 0 });
       for (const f of I.folk.values()) {
         const b = B(f.id); if (!b || !crowd.person(b)) continue;
         const a = f.agent;
-        items.push({ b, x: a.x, y: 0, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), sit: f.seated ? f.a.seat.y : null, d: Math.hypot(a.x - cam.position.x, a.z - cam.position.z) });
+        items.push({ b, x: a.x, y: 0, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), sit: f.seated ? f.a.seat.y : null, legs: f.seated ? f.a.legs : null, d: Math.hypot(a.x - cam.position.x, a.z - cam.position.z) });
         shownIn.push({ id: f.id, x: a.x, y: 0, z: a.z });
       }
       items.sort((p, q) => p.d - q.d);
@@ -410,8 +421,10 @@ export async function mountStreet(host, o) {
         /** stand whoever the camera is with at (x, z) facing heading, stopped (screenshots, UAT) */
         /** the room you're in: its spots, furniture, door and who is where (screenshots, tests) */
         room() { if (!inside) return null; const R = inside.R.room; return { id: inside.id, spec: inside.R.spec, spots: R.spots, door: R.door, size: R.size, stats: R.stats, me: { x: inside.me.x, z: inside.me.z, seat: inside.seat?.name ?? null }, folk: [...inside.folk.values()].map((f) => ({ id: f.id, spot: f.a.spot, verb: f.a.verb, pose: f.a.pose, seated: f.seated, x: f.agent.x, z: f.agent.z, leaving: f.leaving })) }; },
-        sit(name) { const s = inside?.R.room.spots.find((q) => q.name === name); if (s) sitMe(s); return !!s; },
-        put(x, z, heading) { const a = controlled(); a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
+        sit(name) { const s = inside?.R.room.spots.find((q) => q.name === name); if (s) sitMe(s); return !!inside?.seat && inside.seat === s; },
+        /** the free seats you could take now (names) */
+        freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
+        put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
       dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
