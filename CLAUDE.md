@@ -73,5 +73,5 @@ An app built on app_builder. The platform rules live in `platform/SPEC.md`: read
 - The world is one serialisable object. All randomness goes through `rand(st)`. Same seed + same nudges = same history; `tests/` guard this. Never use `Math.random` or wall-clock time in the engine or a lens.
 - Every player action is a nudge: `{id, t, type, ...}` applied with `applyNudge`. Removing a nudge replays from the nearest checkpoint with `runTo`.
 - Tuning lives in `DEFAULT_TUNING` (engine) and the `CFG` block (web/app.js); change knobs there, not inline.
-- `npm test`, `npm run build`, `node scripts/probe.mjs <seed> <days>` for a headless read of what happens.
+- `npm test`, `npm run build`, `node tools/probe.mjs <seed> <days>` for a headless read of what happens.
 - System fonts only. Never Google Fonts or other external fonts.
