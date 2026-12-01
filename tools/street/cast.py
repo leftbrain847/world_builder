@@ -8,17 +8,21 @@ CLIPS = {
     'idle': {'file': '077/77_02.bvh', 'kind': 'idle', 'period': [3.0, 6.0], 'blend': 0.6},
     'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6},
 }
+# a run: one full cycle (two steps) is ~0.7 s; a short crossfade, a tight foot lock (the stance is ~6 frames) and
+# flight-aware grounding in build_human.py. CMU subject 09 is a steady straight run at ~3.3 m/s.
+RUN = {'file': '009/09_02.bvh', 'kind': 'run', 'period': [0.55, 0.85], 'blend': 0.12, 'min_pace': 1.2, 'lock_ramp': 1.5, 'contact': 0.08}
+CLIPS['run'] = RUN
 SHAPE = [['torso/measure-shoulder-dist-decr.target.gz', 0.8], ['torso/torso-vshape-decr.target.gz', 0.4], ['neck/measure-neck-height-incr.target.gz', 0.25]]
 for sd in 'lr':
     SHAPE += [[f'hands/{sd}-hand-scale-decr.target.gz', 0.55], [f'arms/{sd}-upperarm-shoulder-muscle-decr.target.gz', 0.6], [f'arms/{sd}-upperarm-scale-horiz-decr.target.gz', 0.3], [f'arms/{sd}-upperarm-fat-decr.target.gz', 0.3]]
 SEXSHAPE = {'m': [['torso/torso-muscle-pectoral-incr.target.gz', 0.35], ['torso/measure-frontchest-dist-decr.target.gz', 0.3]], 'f': [['breast/breast-point-decr.target.gz', 1.0], ['breast/nipple-point-decr.target.gz', 1.0]]}
 STYLE_CLIPS = {
   'm': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
-        'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
+        'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}, 'run': RUN},
   'f': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
-        'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
+        'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}, 'run': RUN},
   'o': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
-        'idle': {'file': '077/77_02.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
+        'idle': {'file': '077/77_02.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}, 'run': RUN},
 }
 CURL = {"LeftHandFinger1": [[0, 0, 1], 12], "RightHandFinger1": [[0, 0, 1], -12]}
 def face(sex):
@@ -113,7 +117,7 @@ CAST.update({
 def spec(name, c):
     return {"mpfb_data": f"{S}/mh/mpfb2/src/mpfb/data", "assets": f"{S}/mh/assets", "mocap": f"{S}/mocap/cmu-mocap/data",
             "out": f"{S}/ps4/build/{name}.glb", "skin": c['skin'], "proxies": c['p'] + face(c['sex']),
-            "clips": STYLE_CLIPS[c.get('style', c['sex'])], "curl": CURL, "splay": 1.2, "knee_relax": 14.0, "ground_each_frame": True, "hat_clip": 0.04, "tex_max": int(os.environ.get("TEXMAX", "1024")), "damp": {"LHipJoint": 0.0, "RHipJoint": 0.0, "LeftShoulder": 0.0, "RightShoulder": 0.0, "LThumb": 0.3, "RThumb": 0.3},
+            "clips": STYLE_CLIPS[c.get('style', c['sex'])], "curl": CURL, "splay": 1.2, "knee_relax": 14.0, "knee_plane": 1.0, "ground_each_frame": True, "hat_clip": 0.04, "tex_max": int(os.environ.get("TEXMAX", "1024")), "damp": {"LHipJoint": 0.0, "RHipJoint": 0.0, "LeftShoulder": 0.0, "RightShoulder": 0.0, "LThumb": 0.3, "RThumb": 0.3},
             "follow": {"LeftHand": "LeftForeArm", "RightHand": "RightForeArm", "LeftFingerBase": "LeftForeArm", "RightFingerBase": "RightForeArm", "LeftHandFinger1": "LeftForeArm", "RightHandFinger1": "RightForeArm"},
             "targets": c['t'] + SHAPE + SEXSHAPE[c['sex']],
             "rest_arms": 70, "rest_clav": 4, "relax_sign": -1,
