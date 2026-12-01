@@ -690,6 +690,7 @@ export const DAYLIGHT = { ramp: 7, dim: 0.55, moon: 0.08, skyDim: 0.85, windows:
 export const STREET = {
   speed: 1.15, smallWidth: 700, crowd: { small: 24, big: 52 }, // phones draw fewer passers-by (memory)
   wallGap: 0.35, // the camera stays this far (m) in front of the shopfronts
+  groundEye: 0.15, // the camera can come down to this height (m) above the street, no lower
   walkEdge: 0.45, // people keep this far (m) from the shopfronts
   wrap: 0.8, // cruising walkers loop at this fraction of the street's half-length
   ring: { r: 0.42, color: 0xd9b45b },
@@ -783,7 +784,7 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
   const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
   // keep the camera out of the shopfronts: clamp it to the open street between the building lines
   const wallX = S.half + S.walk - STREET.wallGap;
-  const clamp = (q) => ({ ...q, x: Math.max(-wallX, Math.min(wallX, q.x)), y: Math.max(0.4, q.y) });
+  const clamp = (q) => ({ ...q, x: Math.max(-wallX, Math.min(wallX, q.x)), y: Math.max(STREET.groundEye, q.y) });
   let alive = true, paused = false, last = performance.now(), raf = 0, lastFree = 0, lastWhere = 0;
   // ---- going indoors: townsfolk whose place has a door on this street walk to it and go in; they come out when they leave
   const doorOf = (placeId) => st.doors.find((d) => d.place?.id === placeId) || null;
@@ -857,6 +858,8 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
     /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */
     setGait(g) { const a = controlled(); setGait(a, g); if (g !== 'stop' && !a.dest) { a.cruise = true; } if (g === 'stop') { a.cruise = false; pin.visible = false; } a.fixed = false; onMoved?.(state()); },
     walkTo,
+    /** Flip the drag directions (player setting). */
+    setInvert(x, y) { rig.setInvert(x, y); },
     /** Explore: raise (+1) or lower (-1) the eye one step. */
     raise(dir) { rig.raise(dir); },
     get state() { return state(); },

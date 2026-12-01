@@ -11,15 +11,16 @@ export const CAMERA = {
   pov: { eye: 1.6, ahead: 0.14, pitch: -0.06, ease: 10 },
   explore: { eye: 1.65, ahead: 0, pitch: -0.04, ease: 6 },
   pitchLimit: [-1.45, 1.45], // eyes/explore: look almost straight down or up
-  orbit: [-0.25, 1.4], // behind: drag up/down swings the camera from near the ground to almost overhead (radians of elevation change)
-  lift: { min: 0, max: 40, step: 1.5, perPx: 0.04 }, // explore: raise or lower the eye (m); two-finger drag up/down, or step buttons
+  orbit: [-0.6, 1.4], // behind: drag up/down swings the camera from down at the ground to almost overhead (radians of elevation change)
+  minElevation: -0.42, // behind: lowest camera angle (rad below the look point's level); with clamp() keeping y above the ground this reaches ground level
+  lift: { min: -1.45, max: 40, step: 1.5, perPx: 0.04 }, // min: down to about ankle height // explore: raise or lower the eye (m); two-finger drag up/down, or step buttons
   zoom: { min: 0.45, max: 2.6 }, // two-finger pinch: behind pulls in/out (distance), eyes/explore narrow/widen the view (fov)
   dragYaw: 160, // px per radian
   dragPitch: 220,
 };
 
 export function createRig(cfg = CAMERA) {
-  const st = { mode: 'behind', yaw: 0, pitch: 0, pos: null, look: null, drag: null, zoom: 1, pinch: null, lift: 0 };
+  const st = { mode: 'behind', yaw: 0, pitch: 0, pos: null, look: null, drag: null, zoom: 1, pinch: null, lift: 0, invertX: false, invertY: false };
   const cam = (m) => (m === 'behind' ? cfg.behind : m === 'explore' ? cfg.explore : cfg.pov);
   return {
     get mode() { return st.mode; },
@@ -31,18 +32,22 @@ export function createRig(cfg = CAMERA) {
     dragStart(px, py) { st.drag = { px, py, yaw: st.yaw, pitch: st.pitch }; },
     dragMove(px, py) {
       if (!st.drag) return;
-      st.yaw = st.drag.yaw - (px - st.drag.px) / cfg.dragYaw;
+      const sx = st.invertX ? -1 : 1, sy = st.invertY ? -1 : 1; // the player's flip settings
+      st.yaw = st.drag.yaw - sx * (px - st.drag.px) / cfg.dragYaw;
       const lim = st.mode === 'behind' ? cfg.orbit : cfg.pitchLimit;
-      st.pitch = Math.max(lim[0], Math.min(lim[1], st.drag.pitch + (st.mode === 'behind' ? 1 : -1) * (py - st.drag.py) / cfg.dragPitch));
+      st.pitch = Math.max(lim[0], Math.min(lim[1], st.drag.pitch + sy * (st.mode === 'behind' ? 1 : -1) * (py - st.drag.py) / cfg.dragPitch));
     },
     dragEnd() { st.drag = null; },
+    /** Flip the drag directions (left/right, up/down): a player setting the game stores. */
+    setInvert(x, y) { st.invertX = !!x; st.invertY = !!y; },
+    get invert() { return { x: st.invertX, y: st.invertY }; },
     /** Two-finger pinch: call with the distance between the fingers (px); 1 = no zoom, larger = closer. */
     pinchStart(d, midY = 0) { st.pinch = { d, zoom: st.zoom, midY, lift: st.lift }; st.drag = null; },
     /** d: finger distance (zoom). midY: the fingers' midpoint (px); in explore, moving both fingers up raises the eye. */
     pinchMove(d, midY = null) {
       if (!st.pinch) return;
       if (st.pinch.d > 0) st.zoom = Math.max(cfg.zoom.min, Math.min(cfg.zoom.max, st.pinch.zoom * d / st.pinch.d));
-      if (st.mode === 'explore' && midY != null) st.lift = Math.max(cfg.lift.min, Math.min(cfg.lift.max, st.pinch.lift + (st.pinch.midY - midY) * cfg.lift.perPx));
+      if (st.mode === 'explore' && midY != null) st.lift = Math.max(cfg.lift.min, Math.min(cfg.lift.max, st.pinch.lift + (st.invertY ? -1 : 1) * (st.pinch.midY - midY) * cfg.lift.perPx));
     },
     /** Explore: raise (+1) or lower (-1) the eye by one step, or set it (metres above eye height). */
     raise(dir) { st.lift = Math.max(cfg.lift.min, Math.min(cfg.lift.max, st.lift + dir * cfg.lift.step)); },
@@ -62,7 +67,7 @@ export function createRig(cfg = CAMERA) {
         // an orbit around the look point: full turn sideways (yaw), and up/down (pitch) from near the ground to overhead
         const zd = 1 / (st.zoom || 1); // pinch: closer or further
         const r = Math.hypot(c.dist, c.height - c.look) * zd, el = Math.atan2(c.height - c.look, c.dist) + st.pitch;
-        const e = Math.max(-0.05, Math.min(1.5, el));
+        const e = Math.max(cfg.minElevation, Math.min(1.5, el));
         want = { x: target.x - fx * r * Math.cos(e), y: target.y + c.look + r * Math.sin(e), z: target.z - fz * r * Math.cos(e) };
         look = { x: target.x + fx * c.ahead, y: target.y + c.look, z: target.z + fz * c.ahead };
       } else {

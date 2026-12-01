@@ -222,7 +222,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
   function setView(v, who) {
     if (!STREET_OK && v !== 'city') return;
-    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city' || v === 'explore'; $('#lift').hidden = v !== 'explore'; // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
+    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city' || v === 'explore'; $('#lift').hidden = v !== 'explore'; $('#ctrlbtn').hidden = v === 'city'; // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
     if (city2d) {
@@ -259,7 +259,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
           street?.select(id);
         },
       }))
-        .then((s) => { if (tok !== streetSeq) s.dispose(); else { street = s; s.select(sel?.kind === 'being' ? sel.id : null); if (wantMode && wantMode !== 'city') s.setMode(wantMode); wantMode = null; if (viewMode === 'city') s.setPaused(true); showViewButtons(); } })
+        .then((s) => { if (tok !== streetSeq) s.dispose(); else { street = s; s.setInvert(flip.x, flip.y); s.select(sel?.kind === 'being' ? sel.id : null); if (wantMode && wantMode !== 'city') s.setMode(wantMode); wantMode = null; if (viewMode === 'city') s.setPaused(true); showViewButtons(); } })
         .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; $('#streetwait').hidden = true; setView('city'); toast(`The street didn't load: ${String(err?.message || err).slice(0, 80)}`); }); // the reason shows, for UAT reports
     }
   }
@@ -285,6 +285,18 @@ import { boomtown as lens } from '../lens/boomtown.js';
   /** Walk / Run / Stop for whoever you're moving on the street. */
   function showGait(s) { document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
   document.querySelectorAll('#gait button').forEach((b) => b.addEventListener('click', () => { street?.setGait(b.dataset.g); showGait(street?.state); }));
+  // Control settings: flip the drag left/right and up/down (kept on this device)
+  let flip = { x: false, y: false };
+  try { flip = { ...flip, ...JSON.parse(localStorage.getItem(CFG.storageKey + '.flip') || '{}') }; } catch {}
+  function setFlip(next) { flip = next; try { localStorage.setItem(CFG.storageKey + '.flip', JSON.stringify(flip)); } catch {} street?.setInvert(flip.x, flip.y); }
+  function openControls() {
+    const lbl = (k, name) => `${name}: ${flip[k] ? 'flipped' : 'normal'}`;
+    openMenu('Controls', [
+      { label: lbl('x', 'Left / right'), run: () => { setFlip({ ...flip, x: !flip.x }); openControls(); } },
+      { label: lbl('y', 'Up / down'), run: () => { setFlip({ ...flip, y: !flip.y }); openControls(); } },
+    ]);
+  }
+  $('#ctrlbtn').addEventListener('click', () => ($('#streetmenu').hidden ? openControls() : closeMenu()));
   // Clear display: hide every control and card so nothing sits in the player's line of sight; the same button brings them back
   $('#cleanbtn').addEventListener('click', () => { const on = !$('#game').classList.contains('clean'); $('#game').classList.toggle('clean', on); $('#cleanbtn').setAttribute('aria-pressed', String(on)); $('#cleanbtn').setAttribute('aria-label', on ? 'Show the controls' : 'Clear the display'); });
   document.querySelectorAll('#lift button').forEach((b) => b.addEventListener('click', () => street?.raise(Number(b.dataset.dir))));
