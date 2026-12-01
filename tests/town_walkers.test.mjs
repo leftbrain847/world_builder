@@ -7,7 +7,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
 import { makePlan, placeOf } from '../web/town_plan.js';
 import { createWalkers } from '../web/town_walkers.js';
 
-const STREETS = { streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
+const STREETS = { streetsX: [11.55, 24.55], streetsY: [11.55, 19.55, 27.55, 36.55, 43.55] };
 const inside = (r, x, z) => x > r[0] && x < r[2] && z > r[1] && z < r[3];
 const wall = (plan, a) => plan.footprints.find((f) => inside(f.rect, a.x, a.z));
 

@@ -6,7 +6,7 @@ import { createWorld } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { makePlan, findPath, pathLength, walkable, nearestWalkable, clampOut, cameraClamp, cutInterval, facingOf, streetSpot, destOf, TOWN } from '../web/town_plan.js';
 
-const STREETS = { streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] }; // as web/app.js passes them
+const STREETS = { streetsX: [11.55, 24.55], streetsY: [11.55, 19.55, 27.55, 36.55, 43.55] }; // as web/app.js passes them
 const world = createWorld(lens, 'plan');
 const plan = makePlan(world, STREETS);
 const inside = (r, x, z, m = 0) => x > r[0] - m && x < r[2] + m && z > r[1] - m && z < r[3] + m;

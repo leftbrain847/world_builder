@@ -115,11 +115,18 @@ test('acting teaches; spamming the same act on the same person teaches almost no
   nudge(st, { type: 'act', target: other.id, kind: 'investigate' });
   const first = me.skills.curiosity.xp - xp0;
   st.meta.lastActTick = -1e9; // no streak
+  // the same second act on a copy of the world where it is not a repeat: same dice, so the same outcome
+  const alt = structuredClone(st), altMe = alt.beings.find((b) => b.id === me.id);
+  altMe.cool[`investigate:${other.id}`] = -1e9;
+  const xa = altMe.skills.curiosity.xp;
+  applyNudge(alt, lens, { id: nid, t: alt.tick, type: 'act', target: other.id, kind: 'investigate' });
+  const unrepeated = altMe.skills.curiosity.xp - xa;
   const xp1 = me.skills.curiosity.xp;
   nudge(st, { type: 'act', target: other.id, kind: 'investigate' });
   const second = me.skills.curiosity.xp - xp1;
   assert.ok(first > 0);
-  assert.ok(second <= first * 0.1 + 1e-9, `${second} vs ${first}`);
+  assert.ok(unrepeated > 0);
+  assert.ok(second <= unrepeated * 0.1 + 1e-9, `${second} vs ${unrepeated}`);
 });
 
 test('a streak of quick acts pays more per act', () => {
