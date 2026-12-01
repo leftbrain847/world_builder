@@ -1,7 +1,7 @@
 #!/bin/bash
 # foot-slide test: in-place clip; planted foot must move back at exactly the clip's ground speed
 cd "$(dirname "$0")"
-for m in ${MODELS:-walter clara}; do for c in walk walk2; do
+for m in ${MODELS:-walter clara}; do for c in ${CLIPS:-walk walk2}; do
 node shoot.cjs "http://127.0.0.1:8765/lab/char.html?m=$m&clip=$c&bones=^(Left|Right)(Foot|ToeBase)$" /tmp/x.png "(() => { const o = []; for (let i = 0; i < 60; i++) o.push(window.footY(i / 30)); return o; })()" > /tmp/slide.json
 python3 - $m $c <<'P'
 import json,sys,numpy as np

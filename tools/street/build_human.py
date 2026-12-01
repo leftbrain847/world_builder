@@ -259,6 +259,8 @@ def slerp_mats(A, B, w):
 def yaw_of(R):
     f = R @ np.array([0, 0, 1.]); return math.atan2(f[0], f[2])
 
+MOVING = ('walk', 'run')  # kinds that travel: straight-line loop search, foot locking, a ground speed
+
 def prepare(clip):
     bv = BVH(os.path.join(spec['mocap'], clip['file']))
     L, root = local_rots(bv)
@@ -271,7 +273,7 @@ def prepare(clip):
     K = int(clip.get('blend', 0.25) * fps)
     best = None
     legL = abs((bv.offset[bv.idx['LeftUpLeg']] + bv.offset[bv.idx['LeftLeg']] + bv.offset[bv.idx['LeftFoot']])[1])
-    walking = clip.get('kind') == 'walk'
+    walking = clip.get('kind') in MOVING
     for a in range(K, F - lo):
         for b in range(a + lo, min(F, a + hi + 1)):
             if walking:
@@ -290,7 +292,7 @@ def prepare(clip):
         rs[t, 1] = rs[t, 1] * (1 - w) + root[src, 1] * w
     trend = rs[-1] - rs[0]; trend[1] = 0
     dist = np.linalg.norm(trend)
-    moving = clip.get('kind') == 'walk'
+    moving = clip.get('kind') in MOVING
     yaw = math.atan2(trend[0], trend[2]) if moving and dist > 1 else yaw_of(Ls[0, 0])
     Ry = _rot('Y', np.array([-math.degrees(yaw)]))[0]
     Ls[:, 0] = Ry @ Ls[:, 0]
@@ -300,7 +302,9 @@ def prepare(clip):
     if not moving: rs_in[:, [0, 2]] -= rs_in[:, [0, 2]].mean(0)
     return bv, Ls[:-1], rs_in[:-1], fps, (dist if moving else 0.0) / ((n - 1) / fps), (a, b)
 
-def apply_action(name, bv, Ls, rs, lock_speed=0.0):
+def apply_action(name, bv, Ls, rs, lock_speed=0.0, clip=None):
+    clip = clip or {}
+    run = clip.get('kind') == 'run'
     G, P = fk(bv, Ls, rs)
     hip_bvh = bv.offset[bv.idx['LeftUpLeg']] + bv.offset[bv.idx['LeftLeg']] + bv.offset[bv.idx['LeftFoot']]
     hip_tgt = bones['LeftUpLeg']['head'][1] - bones['LeftFoot']['head'][1]
@@ -347,6 +351,14 @@ def apply_action(name, bv, Ls, rs, lock_speed=0.0):
         # each frame: the lowest foot point (ankle or toe, against its rest height) touches the ground
         rest = {k: toe(k) for k in ('LeftToeBase', 'RightToeBase', 'LeftFoot', 'RightFoot')}
         lifts = np.array([max(rest[k] - fr[k][0][2] for k in rest) for fr in frames])
+        if run:
+            # a run has a flight phase: grounding every frame would pull the body down until a foot touched,
+            # flattening the bounce. Ground only the frames where a foot is down (lift within `flight` of the
+            # clip's lowest pose) and carry the lift across the airborne frames (loop-aware interpolation).
+            down = lifts > lifts.max() - clip.get('flight', 0.04)
+            n_ = len(lifts); ii = np.flatnonzero(down)
+            xs = np.concatenate([ii - n_, ii, ii + n_]); ys = np.tile(lifts[ii], 3)
+            lifts = np.interp(np.arange(n_), xs, ys)
         lifts = np.convolve(np.concatenate([lifts[-2:], lifts, lifts[:2]]), np.ones(5) / 5, 'valid')  # loop-aware smoothing
         for fr, l in zip(frames, lifts):
             for n in fr: fr[n] = (fr[n][0] + np.array([0, 0, l]), fr[n][1])
@@ -363,7 +375,8 @@ def apply_action(name, bv, Ls, rs, lock_speed=0.0):
             U, K, Fo, T = side + 'UpLeg', side + 'Leg', side + 'Foot', side + 'ToeBase'
             l1 = np.linalg.norm(restR[K] - restR[U]); l2 = np.linalg.norm(restR[Fo] - restR[K])
             A = np.array([fr[Fo][0] for fr in frames]); h = A[:, 2]
-            floor = h.min(); contact = h < floor + min(0.06, max(0.025, 0.25 * (h.max() - floor)))
+            floor = h.min(); contact = h < floor + min(clip.get('contact', 0.06), max(0.025, 0.25 * (h.max() - floor)))
+            ramp_n = clip.get('lock_ramp', 3.0)  # frames to ease in/out of a lock (a run's stance is only ~6 frames)
             n = len(frames); w = np.zeros(n); target = A.copy()
             # contact runs (loop aware: unroll twice)
             idx = list(range(n)) * 2; runs = []; i = 0
@@ -384,7 +397,7 @@ def apply_action(name, bv, Ls, rs, lock_speed=0.0):
                     # anchor the run around its middle so the lock doesn't drift toward one end
                     tgt = tgt + back * ((A[idx[int(mid)]] - anchor) @ back - (int(mid) - a) / 30.0 * lock_speed)
                     tgt[2] = A[f][2]
-                    ramp = min(1.0, (t - a + 1) / 3.0, (b - t) / 3.0)
+                    ramp = min(1.0, (t - a + 1) / ramp_n, (b - t) / ramp_n)
                     target[f] = A[f] + (tgt - A[f]) * ramp; done.add(f)
             for f, fr in enumerate(frames):
                 if np.allclose(target[f], A[f]): continue
@@ -401,6 +414,29 @@ def apply_action(name, bv, Ls, rs, lock_speed=0.0):
                 fr[U] = (H, r1 @ fr[U][1]); fr[K] = (Kn, r2 @ fr[K][1])
                 toe_off = fr[T][0] - fr[Fo][0]
                 fr[Fo] = (Tn, fr[Fo][1]); fr[T] = (Tn + toe_off, fr[T][1])
+    # knee plane: mocap knees roll around the thigh axis (and retargeting onto a different hip width adds to it), so
+    # from the front the knees bow in or out. Turn each thigh+shin about the hip->ankle axis until the knee sits in the
+    # plane through hip and ankle that holds the body's forward direction (a forward pole vector): seen from the front,
+    # the knee then stays on the hip-ankle line. Ankle and foot stay put, so foot locking and grounding are untouched.
+    # `knee_plane` (0..1) is how much of the roll to remove; `knee_plane_max` caps the turn.
+    KP = clip.get('knee_plane', spec.get('knee_plane', 0.0)) if clip.get('kind') in MOVING else 0.0
+    if KP:
+        f = np.array([0, -1.0, 0])  # character forward (Blender -Y); planted feet travel toward +Y
+        lim = math.radians(clip.get('knee_plane_max', spec.get('knee_plane_max', 30.0)))
+        for side in ('Left', 'Right'):
+            U, K, Fo = side + 'UpLeg', side + 'Leg', side + 'Foot'
+            for fr in frames:
+                H = fr[U][0]; Kp = fr[K][0]; Ap = fr[Fo][0]
+                ax = Ap - H; L_ = np.linalg.norm(ax)
+                if L_ < 1e-6: continue
+                ax = ax / L_
+                fp = f - (f @ ax) * ax; kp = (Kp - H) - ((Kp - H) @ ax) * ax
+                if np.linalg.norm(fp) < 1e-6 or np.linalg.norm(kp) < 0.005: continue  # straight leg: no knee to aim
+                fp /= np.linalg.norm(fp); kpn = kp / np.linalg.norm(kp)
+                th = max(-lim, min(lim, math.atan2(np.cross(kpn, fp) @ ax, kpn @ fp))) * KP
+                c_, s_ = math.cos(th), math.sin(th); Kx = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
+                Rk = np.eye(3) + s_ * Kx + (1 - c_) * Kx @ Kx
+                fr[U] = (H, Rk @ fr[U][1]); fr[K] = (H + Rk @ (Kp - H), Rk @ fr[K][1])
     # ground speed from the planted foot (Blender -Y is forward after glTF export? measure along the walk axis by magnitude)
     fh = {k: np.array([fr[k][0] for fr in frames]) for k in ('LeftFoot', 'RightFoot')}
     sp = []
@@ -435,11 +471,11 @@ for cname, clip in spec['clips'].items():
     bv, Ls, rs, fps, speed, ab = prepare(clip)
     hip_bvh = bv.offset[bv.idx['LeftUpLeg']] + bv.offset[bv.idx['LeftLeg']] + bv.offset[bv.idx['LeftFoot']]
     sc0 = (bones['LeftUpLeg']['head'][1] - bones['LeftFoot']['head'][1]) / abs(hip_bvh[1])
-    act, scale, meas = apply_action(cname, bv, Ls, rs, speed * sc0 if clip.get('kind') == 'walk' else 0.0)
+    act, scale, meas = apply_action(cname, bv, Ls, rs, speed * sc0 if clip.get('kind') in MOVING else 0.0, clip)
     act.use_fake_user = True
     tr = rig.animation_data.nla_tracks.new(); tr.name = cname; tr.strips.new(cname, 0, act)
     rig.animation_data.action = None
-    meta['clips'][cname] = dict(frames=len(Ls), fps=fps, speed=meas if clip.get('kind') == 'walk' else 0.0, root_speed=speed * scale, src=clip['file'], loop=list(map(int, ab)))
+    meta['clips'][cname] = dict(frames=len(Ls), fps=fps, speed=meas if clip.get('kind') in MOVING else 0.0, root_speed=speed * scale, src=clip['file'], loop=list(map(int, ab)))
     print('clip', cname, len(Ls), 'frames', round(speed * scale, 3), 'root m/s', round(meas, 3), 'foot m/s')
 
 bpy.context.scene.render.fps = 30
