@@ -55,5 +55,12 @@
     30
    ]
   }
+ },
+ "shrink": {
+  "attr": "_SHRINK",
+  "channels": [
+   "suit"
+  ],
+  "scale": 0.04
  }
 }

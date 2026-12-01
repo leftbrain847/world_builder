@@ -55,5 +55,14 @@
     30
    ]
   }
+ },
+ "shrink": {
+  "attr": "_SHRINK",
+  "channels": [
+   "hat",
+   "shoes",
+   "suit"
+  ],
+  "scale": 0.04
  }
 }
