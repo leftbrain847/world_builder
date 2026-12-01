@@ -21,7 +21,11 @@ test('a week after a death the city settles: story, kin and a few vivid memories
   // a gentle, deterministic passing for the test: the same fields the life step sets
   old.gone = true; old.died = st.tick; old.at = null;
   const vivid = Math.max(...old.memories.map((m) => Math.abs(m.valence ?? 0)));
-  const kin = Object.keys(st.bonds).filter((k) => k.split('|').map(Number).includes(old.id) && st.bonds[k].kin);
+  // give them a spouse too, so we can check the widow keeps the tie
+  const spouse = st.beings.find((b) => !b.gone && b.id !== old.id && b.age > 18);
+  const sk = [old.id, spouse.id].sort((x, y) => x - y).join('|');
+  st.bonds[sk] = { ...(st.bonds[sk] ?? { trust: 0, grudge: 0, met: 1, kin: 0, romance: 0 }), couple: true, romance: 1 };
+  const kin = Object.keys(st.bonds).filter((k) => k.split('|').map(Number).includes(old.id) && (st.bonds[k].kin || st.bonds[k].couple));
   const lifeBefore = old.life.length;
   run(st, 2);
   assert.ok(old.settled);
@@ -31,7 +35,8 @@ test('a week after a death the city settles: story, kin and a few vivid memories
   assert.deepEqual(old.beliefs, {});
   assert.equal(old.life.length, lifeBefore, 'their life story is untouched');
   const left = Object.keys(st.bonds).filter((k) => k.split('|').map(Number).includes(old.id));
-  assert.deepEqual(left.sort(), kin.sort(), 'only family ties remain');
+  assert.deepEqual(left.sort(), kin.sort(), 'only family and spouse ties remain');
+  assert.ok(st.bonds[sk]?.couple, 'the widow still has their spouse');
 });
 
 test('tidying is part of history: same seed, same city', () => {
