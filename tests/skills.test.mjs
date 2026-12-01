@@ -63,7 +63,9 @@ test('perks change the odds: Detective is harder to rob, Brawler wins more', () 
 test('taking someone over: they stop wandering, walk where you send them, and wait for your perk choice', () => {
   const st = fresh();
   run(st, 20);
-  const me = st.beings.find((b) => b.at != null && b.at === b.goal && b.jailedUntil <= st.tick);
+  // quiet the director and the river so only the hand moves them
+  st.director.beatsDone = 99; st.director.lastDrama = 1e9; st.land.surge = 0; st.land.level = st.land.baseLevel;
+  const me = st.beings.find((b) => b.at != null && b.at === b.goal && b.jailedUntil <= st.tick && !st.places.find((p) => p.id === b.at).flooded);
   nudge(st, { type: 'possess', being: me.id });
   const spot = me.at;
   run(st, 30);

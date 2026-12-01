@@ -113,6 +113,8 @@ export function createWorld(lens, seed, tuning = {}) {
     meta: { ripples: 0, appliedNudges: [] },
     possessed: null,
     skillDefs: lens.skills ? skillDefs(lens) : null,
+    blockedActs: [...(lens.blockedActs ?? [])], // acts this lens's tone rules out
+    roadIds: lens.ambitions ? lens.ambitions.map((a) => a.id) : [],
     handLevels: lens.handLevels ? structuredClone(lens.handLevels.map(({ level, effect }) => ({ level, effect }))) : [],
   };
   lens.build(st, api);
@@ -397,6 +399,7 @@ function satisfy(st, lens, b) {
 export const ACTS = ['chat', 'gossip', 'court', 'loan', 'tip', 'collect', 'investigate', 'recruit', 'argue', 'swindle', 'fight', 'reconcile'];
 
 export function actAvailable(st, a, b, kind) {
+  if (st.blockedActs?.includes(kind)) return false;
   const adult = st.tuning.life?.adultAge ?? 0;
   if ((a.age < adult || b.age < adult) && !childSafe(kind)) return false;
   const bd = peekBond(st, a.id, b.id);
@@ -464,6 +467,7 @@ export function encounter(st, lens, a, b, place, forced) {
   }
   const adult = st.tuning.life?.adultAge ?? 0;
   if ((a.age < adult || b.age < adult) && !childSafe(kind)) kind = 'chat';
+  if (st.blockedActs?.includes(kind)) kind = 'chat';
   const ctx = { a, b, place, first, bd };
   const T = lens.text;
   const out = { kind, ok: true, text: '' };

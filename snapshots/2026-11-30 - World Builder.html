@@ -213,9 +213,9 @@ body{margin:0}
 <div id="intro" hidden>
   <div class="card">
     <h2 class="disp">Boomtown, 1924</h2>
-    <p>A river city on the make. About sixty people live here, work here, lie to each other and fall in love. None of them is the hero until you pick one.</p>
+    <p>A river city on the make. About sixty people live here, work, gossip, fall in love, grow old and raise children. None of them is the hero until you pick one.</p>
     <p>Tap anyone to see what they want, who they trust and what they remember. Hold and drag a person to drop them somewhere they shouldn't be, then watch what happens. They won't know it was you. They'll make up their own reasons.</p>
-    <p>Or <b>take someone over</b>. Pick any nobody and play as them: walk them around, talk, lend, grift, flirt, fight. Every skill (charisma, kindness, curiosity, grit, cunning, hustle, faith, craft) levels up with use and branches into perks you choose. Let go and they carry on with everything you built.</p>
+    <p>Or <b>take someone over</b>. Pick any nobody and play as them: walk them around, talk, lend, flirt, dig, make peace. Every skill (charisma, kindness, curiosity, grit, wits, hustle, faith, craft) levels up with use and branches into perks you choose. Let go and they carry on with everything you built.</p>
     <p class="muted">Everyone else levels up on their own. Every touch is kept in the Hand tab; take one back and the city replays without it.</p>
     <div class="tools"><button class="btn hand big" id="become" style="width:auto">Become someone</button><button class="btn" id="go" style="height:46px">Just watch</button></div>
   </div>
@@ -711,6 +711,9 @@ body{margin:0}
       meta: { ripples: 0, appliedNudges: [] },
       possessed: null,
       skillDefs: lens.skills ? skillDefs(lens) : null,
+      blockedActs: [...lens.blockedActs ?? []],
+      // acts this lens's tone rules out
+      roadIds: lens.ambitions ? lens.ambitions.map((a) => a.id) : [],
       handLevels: lens.handLevels ? structuredClone(lens.handLevels.map(({ level, effect }) => ({ level, effect }))) : []
     };
     lens.build(st, api);
@@ -983,6 +986,7 @@ body{margin:0}
   }
   var ACTS = ["chat", "gossip", "court", "loan", "tip", "collect", "investigate", "recruit", "argue", "swindle", "fight", "reconcile"];
   function actAvailable(st, a, b, kind) {
+    if (st.blockedActs?.includes(kind)) return false;
     const adult = st.tuning.life?.adultAge ?? 0;
     if ((a.age < adult || b.age < adult) && !childSafe(kind)) return false;
     const bd = peekBond(st, a.id, b.id);
@@ -1065,6 +1069,7 @@ body{margin:0}
     }
     const adult = st.tuning.life?.adultAge ?? 0;
     if ((a.age < adult || b.age < adult) && !childSafe(kind)) kind = "chat";
+    if (st.blockedActs?.includes(kind)) kind = "chat";
     const ctx = { a, b, place, first: first2, bd };
     const T = lens.text;
     const out = { kind, ok: true, text: "" };
@@ -2095,8 +2100,8 @@ body{margin:0}
 
   // web/save_shape.json
   var save_shape_default = {
-    saveVersion: 6,
-    signature: "436f7cc1"
+    saveVersion: 7,
+    signature: "5a0bdb13"
   };
 
   // lens/boomtown_skills.js
@@ -2994,12 +2999,83 @@ body{margin:0}
   function ambitionFor(st, api2, b) {
     if (api2.rand(st) > st.tuning.roads.npcShare) return null;
     const t3 = b.traits;
-    const score = { mayor: t3.ambition + t3.warmth * 0.5, kingpin: 1 - t3.honesty + t3.ambition * 0.5, saint: t3.warmth + t3.honesty * 0.5, prophet: t3.piety + t3.curiosity * 0.5, selfmade: t3.ambition + t3.nerve * 0.5 };
-    return Object.entries(score).sort((x, y) => y[1] - x[1])[0][0];
+    const score = { mayor: t3.ambition + t3.warmth * 0.5, kingpin: 1 - t3.honesty + t3.ambition * 0.5, family: t3.warmth + t3.piety * 0.4, saint: t3.warmth + t3.honesty * 0.5, prophet: t3.piety + t3.curiosity * 0.5, selfmade: t3.ambition + t3.nerve * 0.5 };
+    const open = new Set(st.roadIds ?? Object.keys(score));
+    return Object.entries(score).filter(([k]) => open.has(k)).sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
   }
   var AMBITION_TEXT = {
     arcStep: (b, arc, step2, done) => done ? `${b.name.toUpperCase()} WALKS ${arc.name.toUpperCase()} TO THE END.` : `${b.name}, ${arc.name}: ${arc.steps[step2 - 1].text.toLowerCase()} (${step2}/5).`
   };
+
+  // lens/boomtown_tone.js
+  var TONE = { crime: false };
+  var CUT_DRAMAS = ["raid", "shipment"];
+  var CUT_QUESTS = ["grift", "brawl"];
+  var CUT_MOMENTS = ["crate_job", "secret"];
+  var CUT_OPTIONS = { stranger: ["fleece"], collector: ["glare"], shove: ["fight"], wallet: ["keep"] };
+  var WITS_PERKS = {
+    pickpocket: { name: "Card Sharp", desc: "Tips and deals pay more; you take a cut", mods: { tipMult: 0.25, cut: 0.25 } },
+    grifter: { name: "Poker Face", desc: "Nobody can read you, and they believe what you say", mods: { persuade: 0.2, stealth: 0.15 } },
+    fixer: { name: "Fixer", desc: "You know who to ask; people let you run things", mods: { persuade: 0.2, boss: 0.5 } },
+    smuggler: { name: "Trader", desc: "+15% wages and a cut of every deal", mods: { wage: 0.15, cut: 0.3 } },
+    kingpin: { name: "Mastermind", desc: "Plans that work; the shop and the ballot lean your way", mods: { boss: 1.5, persuade: 0.3, campaign: 0.5 } },
+    phantom: { name: "Unreadable", desc: "You see everyone; nobody sees you", mods: { stealth: 0.45, insight: 0.3 } }
+  };
+  function applyTone(lens, tone = TONE) {
+    lens.tone = { ...tone };
+    if (tone.crime) return lens;
+    lens.blockedActs = ["swindle", "fight"];
+    lens.dramas = lens.dramas.filter((d) => !CUT_DRAMAS.includes(d.id));
+    lens.quests = lens.quests.filter((q) => !CUT_QUESTS.includes(q.kind));
+    lens.quests = lens.quests.map((q) => q.kind !== "rival" ? q : { ...q, make: (st, api2, b) => {
+      const m = q.make(st, api2, b);
+      if (m) m.text = m.text.replace(": make peace or win a fight", "").replace("Settle things with", "Make peace with");
+      return m;
+    } });
+    lens.moments = lens.moments.filter((m) => !CUT_MOMENTS.includes(m.kind)).map((m) => {
+      const cut = CUT_OPTIONS[m.kind];
+      if (!cut) return m;
+      return { ...m, make: (st, api2, b) => {
+        const made = m.make(st, api2, b);
+        if (made) made.options = made.options.filter((o) => !cut.includes(o.id));
+        return made;
+      } };
+    });
+    const wits = lens.skills.find((s) => s.id === "cunning");
+    if (wits) {
+      wits.name = "Wits";
+      wits.icon = "\u25C6";
+      wits.blurb = "Reading people, games of chance, angles that hurt nobody.";
+      wits.seed = { curiosity: 0.6, ambition: 0.4 };
+      for (const t3 of wits.perks) for (const o of t3.options) if (WITS_PERKS[o.id]) Object.assign(o, WITS_PERKS[o.id]);
+    }
+    for (const s of lens.skills) for (const t3 of s.perks) for (const o of t3.options) {
+      delete o.mods["w:swindle"];
+      delete o.mods["w:fight"];
+      delete o.mods.bribe;
+      delete o.mods.smuggle;
+      delete o.mods.take;
+    }
+    const enforcer = lens.skills.find((s) => s.id === "grit")?.perks.flatMap((t3) => t3.options).find((o) => o.id === "enforcer");
+    if (enforcer) Object.assign(enforcer, { name: "Steady", desc: "Nothing rattles you; bad days hurt less", mods: { stoic: 0.35, resistHand: 0.1 } });
+    const brawler = lens.skills.find((s) => s.id === "grit")?.perks.flatMap((t3) => t3.options).find((o) => o.id === "brawler");
+    if (brawler) Object.assign(brawler, { name: "Tough", desc: "Hard work and hard luck slide off you", mods: { stoic: 0.2, wage: 0.1 } });
+    const iron = lens.skills.find((s) => s.id === "grit")?.perks.flatMap((t3) => t3.options).find((o) => o.id === "iron");
+    if (iron) Object.assign(iron, { name: "Iron Will", desc: "Nothing shakes you, and people follow that", mods: { stoic: 0.5, standing: 1.5 } });
+    const mw = lens.milestones?.find((m) => m.id === "master_cunning");
+    if (mw) Object.assign(mw, { name: "Master of Wits", desc: "Raise someone you ran to Wits 8" });
+    const i = lens.ambitions.findIndex((a) => a.id === "kingpin");
+    if (i >= 0) lens.ambitions[i] = FAMILY_ROAD;
+    return lens;
+  }
+  var friends2 = (st, api2, b) => api2.bondsOf(st, b.id).filter((x) => x.friends).length;
+  var FAMILY_ROAD = { id: "family", name: "The Family Road", blurb: "Love, a home, and someone to carry your name.", steps: [
+    { text: "Have 3 real friends", test: (st, api2, b) => friends2(st, api2, b) >= 3, reward: { xp: { kindness: 40 } } },
+    { text: "Fall in love", test: (st, api2, b) => api2.bondsOf(st, b.id).some((x) => x.couple), reward: { xp: { charisma: 50 } } },
+    { text: "Reach Kindness 5", test: (st, api2, b) => api2.skillLevel(b, "kindness") >= 5, reward: { xp: { kindness: 60 }, cash: 20 } },
+    { text: "Have a child", test: (st, api2, b) => (b.children?.length ?? 0) >= 1, reward: { xp: { kindness: 80, craft: 40 } } },
+    { text: "Raise two children", test: (st, api2, b) => (b.children?.length ?? 0) >= 2, reward: { xp: { kindness: 200, charisma: 80 }, cash: 50 } }
+  ] };
 
   // lens/boomtown.js
   var FIRST = ["Agnes", "Albert", "Alma", "Amos", "Anna", "Arthur", "Bea", "Benny", "Bessie", "Calvin", "Carmela", "Clara", "Clyde", "Cora", "Dolores", "Dominic", "Edna", "Elijah", "Esther", "Ezra", "Fannie", "Floyd", "Frances", "Frank", "Gus", "Hattie", "Hazel", "Henry", "Hiram", "Ida", "Ira", "Irene", "Jack", "Josephine", "Leon", "Lillian", "Lou", "Mabel", "Mae", "Marvin", "Maude", "Milton", "Minnie", "Myrtle", "Nell", "Nora", "Opal", "Otis", "Pearl", "Ray", "Rosa", "Ruby", "Sadie", "Saul", "Silas", "Stella", "Teddy", "Thelma", "Vera", "Viola", "Walter", "Willa", "Wilbur", "Zelda"];
@@ -3415,6 +3491,7 @@ body{margin:0}
   });
   Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT);
   Object.assign(boomtown.hand, SKILL_HAND);
+  applyTone(boomtown);
 
   // web/app.js
   {

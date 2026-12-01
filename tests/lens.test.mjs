@@ -18,3 +18,28 @@ test('no external fonts', () => {
   const src = readFileSync(new URL('../web/shell.html', import.meta.url), 'utf8');
   assert.ok(!/fonts\.googleapis|@font-face|fonts\.gstatic/.test(src));
 });
+
+test('gentle tone: no grifts, fights, raids, smuggling or blackmail anywhere in a long run', async () => {
+  const { createWorld, step, TICKS_PER_DAY } = await import('../engine/mold.js');
+  const { boomtown } = await import('../lens/boomtown.js');
+  assert.equal(boomtown.tone.crime, false);
+  const st = createWorld(boomtown, 'gentle');
+  for (let i = 0; i < 20 * TICKS_PER_DAY; i++) step(st, boomtown);
+  const bad = st.events.filter((e) => ['swindle_caught', 'fight', 'raid', 'shipment', 'smuggle', 'arrest', 'bribe'].includes(e.type));
+  assert.deepEqual(bad.map((e) => e.type), []);
+  assert.ok(!boomtown.moments.some((m) => ['crate_job', 'secret'].includes(m.kind)));
+  assert.ok(boomtown.ambitions.some((a) => a.id === 'family') && !boomtown.ambitions.some((a) => a.id === 'kingpin'));
+  assert.equal(boomtown.skills.find((s) => s.id === 'cunning').name, 'Wits');
+});
+
+test('gentle tone leaves no theft option and no fight wording', async () => {
+  const { boomtown } = await import('../lens/boomtown.js');
+  const { createWorld, api } = await import('../engine/mold.js');
+  const st = createWorld(boomtown, 'gentle2');
+  const b = st.beings[0];
+  const wallet = boomtown.moments.find((m) => m.kind === 'wallet').make(st, api, b);
+  assert.ok(!wallet.options.some((o) => o.id === 'keep'));
+  const foe = st.beings[1]; api.bond(st, b.id, foe.id).grudge = 1;
+  const q = boomtown.quests.find((x) => x.kind === 'rival').make(st, api, b);
+  assert.ok(q && !/fight/.test(q.text), q?.text);
+});
