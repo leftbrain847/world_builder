@@ -236,6 +236,7 @@ export function tickMoments(st, lens, api) {
   // perk-gated options only appear for people who have the perk
   const has = (ids) => [].concat(ids).some((id) => b.perks.some((p) => p.id === id));
   made.options = made.options.filter((o) => !o.needs || has(o.needs));
+  if (made.options.length < 2) return; // a card with one choice isn't a choice
   st.moment = { id: st.nextId++, kind: def.kind, t: st.tick, expires: st.tick + T.ttl, being: b.id, ...made };
   (st.meta.momentLog ??= []).push(def.kind);
   if (st.meta.momentLog.length > 20) st.meta.momentLog.shift();
