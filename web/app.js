@@ -454,6 +454,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       return par.length || kids.length ? `<p data-css="margin:6px 0 0">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
     };
     if (b.gone) return `<h2 class="disp">${esc(b.name)} †</h2><p class="muted" data-css="margin:0">Died at ${b.age}, ${esc(stamp(b.died ?? world.tick))}. ${b.possessedTimes ? 'You ran them once.' : ''}</p>${fam()}
+      ${lens.lifeStory ? '<div class="tools"><button class="btn on" data-act="story">Read their life story</button></div>' : ''}
       <h3>What they remembered</h3><ul class="plain">${[...b.memories].reverse().slice(0, 10).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('')}</ul>`;
     const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => (Math.abs(y.trust) + y.grudge + y.romance + y.kin) - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
     const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
@@ -471,6 +472,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools">
         <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>
         <button class="btn ${ride ? 'on' : ''}" data-act="ride">${ride ? 'Back to city' : 'Ride along'}</button>
+        ${lens.lifeStory ? '<button class="btn" data-act="story">Life story</button>' : ''}
       </div>
       <h3>Your hand</h3>
       <div class="tools">
@@ -550,7 +552,24 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn on" id="eraok">The next decade</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
-    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
+  }
+  // a life, start to now, as a card you can copy and send to someone
+  function openStory(b) {
+    if (!b || !lens.lifeStory) return;
+    const s = lens.lifeStory(world, b, { job: b.gone ? null : jobName(b) });
+    const el = $('#modal');
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A life in ${esc(lens.title.split(',')[0])}</p><h2 class="disp">${esc(s.title)}</h2>
+      ${s.lede ? `<p class="mtext">${esc(s.lede)}</p>` : ''}
+      ${s.chapters.length ? `<ol class="life">${s.chapters.map((c, i) => `<li><span class="yr">${i && s.chapters[i - 1].year === c.year ? '' : c.year}</span><span>${esc(c.text)}${c.count > 1 ? ` <span class="muted">×${c.count}</span>` : ''}<br><small class="muted">age ${c.age}</small></span></li>`).join('')}</ol>` : '<p class="empty">A quiet life so far. Give it time.</p>'}
+      <div class="tools"><button class="btn on" id="storyok">Close</button><button class="btn" id="storycopy">Copy as text</button></div>`;
+    el.hidden = false; awayOpen = true;
+    const prev = speed; setSpeed(0);
+    $('#storyok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
+    $('#storycopy').addEventListener('click', (ev) => {
+      const btn = ev.currentTarget;
+      Promise.resolve().then(() => navigator.clipboard.writeText(s.text)).then(() => { btn.textContent = 'Copied'; }, () => { btn.textContent = "Couldn't copy here"; });
+    });
   }
   function makeWish(text) {
     const r = lens.readWish(world, text);
@@ -585,6 +604,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (a === 'newcity') { if (!confirmNew) { confirmNew = true; render(); setTimeout(() => { confirmNew = false; }, 4000); return; } confirmNew = false; fresh(String(Date.now() % 1e9)); save(); layout(); setTab('paper'); return; }
     if (sel?.kind === 'being') {
       const id = sel.id;
+      if (a === 'story') return openStory(B(id));
       if (a === 'follow') { follows.has(id) ? follows.delete(id) : follows.add(id); save(); }
       if (a === 'ride') { ride = !ride; layout(); }
       if (a === 'give') nudge({ type: 'fortune', being: id, amount: CFG.fortune });
