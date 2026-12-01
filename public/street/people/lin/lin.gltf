@@ -5020,7 +5020,7 @@
       "name": "body",
       "extras": {
         "shrink_channels": "suit",
-        "shrink_scale": 0.02
+        "shrink_scale": 0.04
       },
       "mesh": 0,
       "skin": 0

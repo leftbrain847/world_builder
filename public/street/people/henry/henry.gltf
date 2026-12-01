@@ -3571,7 +3571,7 @@
     {
       "type": "SCALAR",
       "componentType": 5123,
-      "count": 41808,
+      "count": 40152,
       "bufferView": 1,
       "byteOffset": 0
     },
@@ -3580,63 +3580,63 @@
       "componentType": 5123,
       "count": 576,
       "bufferView": 1,
-      "byteOffset": 83616
+      "byteOffset": 80304
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 516,
       "bufferView": 1,
-      "byteOffset": 84768
+      "byteOffset": 81456
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 10011,
       "bufferView": 1,
-      "byteOffset": 85800
+      "byteOffset": 82488
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 1104,
       "bufferView": 1,
-      "byteOffset": 105824
+      "byteOffset": 102512
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 11598,
       "bufferView": 1,
-      "byteOffset": 108032
+      "byteOffset": 104720
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 41799,
       "bufferView": 1,
-      "byteOffset": 131228
+      "byteOffset": 127916
     },
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 7705,
+      "count": 7332,
       "bufferView": 2,
       "byteOffset": 0
     },
     {
       "type": "VEC3",
       "componentType": 5122,
-      "count": 7705,
+      "count": 7332,
       "max": [
-        12629,
+        13249,
         32767,
-        7752
+        8132
       ],
       "min": [
-        -12629,
+        -13249,
         -32767,
-        -7752
+        -8132
       ],
       "normalized": true,
       "bufferView": 2,
@@ -3645,7 +3645,7 @@
     {
       "type": "VEC3",
       "componentType": 5122,
-      "count": 7705,
+      "count": 7332,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 12
@@ -3653,7 +3653,7 @@
     {
       "type": "VEC2",
       "componentType": 5123,
-      "count": 7705,
+      "count": 7332,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 20
@@ -3661,7 +3661,7 @@
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 7705,
+      "count": 7332,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 24
@@ -3669,7 +3669,7 @@
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 7705,
+      "count": 7332,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 28
@@ -4027,61 +4027,61 @@
     {
       "buffer": 0,
       "byteOffset": 113148,
-      "byteLength": 214828,
+      "byteLength": 211516,
       "target": 34963
     },
     {
       "buffer": 0,
-      "byteOffset": 327976,
-      "byteLength": 246560,
+      "byteOffset": 324664,
+      "byteLength": 234624,
       "byteStride": 32,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 574536,
+      "byteOffset": 559288,
       "byteLength": 3472,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 578008,
+      "byteOffset": 562760,
       "byteLength": 2688,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 580696,
+      "byteOffset": 565448,
       "byteLength": 50092,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 630788,
+      "byteOffset": 615540,
       "byteLength": 7000,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 637788,
+      "byteOffset": 622540,
       "byteLength": 63756,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 701544,
+      "byteOffset": 686296,
       "byteLength": 224364,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 925908,
+      "byteOffset": 910660,
       "byteLength": 13888
     }
   ],
@@ -4243,7 +4243,7 @@
   "buffers": [
     {
       "uri": "henry.bin",
-      "byteLength": 939796
+      "byteLength": 924548
     }
   ],
   "materials": [
@@ -5003,7 +5003,7 @@
       "name": "body",
       "extras": {
         "shrink_channels": "shoes,suit",
-        "shrink_scale": 0.02
+        "shrink_scale": 0.04
       },
       "mesh": 0,
       "skin": 0
