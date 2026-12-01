@@ -4,7 +4,8 @@ export const EPOCH_YEAR = 1924;
 // and the words for the epilogue.
 const yours = (st) => st.beings.filter((b) => b.possessedTimes);
 const since = (st, era, type) => st.events.filter((e) => e.type === type && e.t >= era.startTick);
-const friends = (st, b) => Object.entries(st.bonds).filter(([k, v]) => v.friends && k.split('|').map(Number).includes(b.id)).length;
+// living friends only, so the count never depends on when the city tidies up after a death
+const friends = (st, b) => Object.entries(st.bonds).filter(([k, v]) => { if (!v.friends) return false; const [x, y] = k.split('|').map(Number); if (x !== b.id && y !== b.id) return false; const o = st.beings.find((q) => q.id === (x === b.id ? y : x)); return o && !o.gone; }).length;
 const total = (b) => Object.values(b.skills).reduce((s, x) => s + x.level, 0);
 
 export const ERA_GOALS = [
