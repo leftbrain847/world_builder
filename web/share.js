@@ -4,7 +4,8 @@
 export const SHARE = {
   version: 1,
   prefix: 'city=',
-  maxChars: 60000, // longest link we'll read
+  maxChars: 40000, // longest link we'll read (compressed)
+  maxJson: 2000000, // most we'll ever inflate a link to (no zip bombs)
   maxNudges: 4000,
   maxDays: 1500,
   maxString: 160,
@@ -12,14 +13,31 @@ export const SHARE = {
   seedPattern: /^[A-Za-z0-9_-]{1,32}$/,
 };
 
-const b64url = {
-  enc: (str) => { const bytes = new TextEncoder().encode(str); let bin = ''; for (const x of bytes) bin += String.fromCharCode(x); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); },
-  dec: (s) => { const bin = atob(s.replace(/-/g, '+').replace(/_/g, '/')); return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))); },
-};
+const toB64url = (bytes) => { let bin = ''; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000)); return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
+const fromB64url = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
 
-export function encodeCity({ seed, tick, nudges }) {
+async function pipe(bytes, stream, cap = Infinity) {
+  const out = [];
+  let n = 0;
+  const reader = new Blob([bytes]).stream().pipeThrough(stream).getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > cap) { await reader.cancel(); throw new Error('too big'); }
+    out.push(value);
+  }
+  const all = new Uint8Array(n);
+  let o = 0;
+  for (const c of out) { all.set(c, o); o += c.length; }
+  return all;
+}
+
+// the city as a link: JSON, deflated (touches repeat the same few words, so it shrinks ~10x), then base64url
+export async function encodeCity({ seed, tick, nudges }) {
   const ns = nudges.filter((n) => !n.removed).map(({ removed, ...n }) => n);
-  return SHARE.prefix + b64url.enc(JSON.stringify({ v: SHARE.version, seed, tick, n: ns }));
+  const json = new TextEncoder().encode(JSON.stringify({ v: SHARE.version, seed, tick, n: ns }));
+  return SHARE.prefix + toB64url(await pipe(json, new CompressionStream('deflate-raw')));
 }
 
 // plain data only: finite numbers, short strings, booleans, null, and small arrays/objects of the same
@@ -41,7 +59,7 @@ function clean(x, depth, S) {
   return undefined;
 }
 
-export function decodeCity(text, S = SHARE) {
+export async function decodeCity(text, S = SHARE) {
   const bad = (why) => ({ ok: false, why });
   if (typeof text !== 'string') return bad('No city in this link.');
   const i = text.indexOf(S.prefix);
@@ -49,7 +67,7 @@ export function decodeCity(text, S = SHARE) {
   const code = text.slice(i + S.prefix.length);
   if (!code || code.length > S.maxChars || !/^[A-Za-z0-9_-]+$/.test(code)) return bad("This link doesn't hold a city.");
   let raw;
-  try { raw = JSON.parse(b64url.dec(code)); } catch { return bad("This link doesn't hold a city."); }
+  try { raw = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await pipe(fromB64url(code), new DecompressionStream('deflate-raw'), S.maxJson))); } catch { return bad("This link doesn't hold a city."); }
   if (!raw || typeof raw !== 'object' || raw.v !== S.version) return bad('This city was shared from a different version.');
   if (typeof raw.seed !== 'string' || !S.seedPattern.test(raw.seed)) return bad("This link doesn't hold a city.");
   if (!Number.isInteger(raw.tick) || raw.tick < 0 || raw.tick > S.maxDays * 144) return bad('This city is too old to open here.');

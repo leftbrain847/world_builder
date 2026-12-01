@@ -8,7 +8,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
 export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 'median' } = {}) {
   const st = createWorld(lens, seed);
   let nid = 1;
-  const nudge = (n) => { n.id = nid++; n.t = st.tick; applyNudge(st, lens, n); };
+  const log = [];
+  const nudge = (n) => { n.id = nid++; n.t = st.tick; log.push({ ...n }); applyNudge(st, lens, n); };
   // the player picks an ordinary nobody, like a real player browsing
   const pool = [...st.beings].sort((a, b) => totalLevel(a) - totalLevel(b) || a.id - b.id);
   const me = pick === 'median' ? pool[Math.floor(pool.length / 2)] : pool[0];
@@ -74,7 +75,7 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
     if (target && (h >= 7 && h < 23)) nudge({ type: 'walk', place: target.id });
   }
   const gaps = rewards.map((r, i) => r.s - (i ? rewards[i - 1].s : 0));
-  return {
+  return { nudges: log,
     who: me.name,
     meId: me.id,
     total: totalLevel(me),

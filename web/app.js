@@ -1,8 +1,9 @@
-import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
+import { createWorld, step, applyNudge, runTo, replayer, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
 import { makeYou } from './you.js';
 import { awayTicks } from './away.js';
 import { coachState } from './coach.js';
 import * as art from './art.js';
+import { encodeCity, decodeCity } from './share.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 
@@ -11,6 +12,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const CFG = {
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
     checkpointEvery: TICKS_PER_DAY,
+    rebuildBudgetMs: 14, // per frame while replaying a city, so the page never freezes
+    rebuildChunk: 12,
     keepCheckpoints: 40,
     slowDownWeight: 4, // big events drop fast-forward back to 1x
     paperMinWeight: 1.5,
@@ -57,18 +60,21 @@ import { boomtown as lens } from '../lens/boomtown.js';
       let snap = null;
       try { snap = JSON.parse(localStorage.getItem(CFG.storageKey + '.world') || 'null'); } catch { snap = null; }
       const ok = snap && snap.saveVersion === CFG.saveVersion && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length && Array.isArray(snap.beings) && snap.beings.every((b) => b.skills);
-      world = ok ? snap : runTo(lens, seed, nudges, saved.tick ?? lens.startHour * 6);
+      if (ok) world = snap;
+      else { world = createWorld(lens, seed); bootRebuild = { tick: saved.tick ?? lens.startHour * 6 }; } // replay with a progress card
       return true;
     }
     fresh(String(Date.now() % 1e9));
     return false;
   }
+  let bootRebuild = null, rebuild = null;
   function fresh(s) {
     seed = s; nudges = []; nextNudge = 1; follows = new Set(); checkpoints = new Map(); sel = null; ride = false;
     world = createWorld(lens, seed);
     checkpoints.set(world.tick, structuredClone(world));
   }
   function save() {
+    if (rebuild) return null; // half-built: the last good save stays until the replay lands
     const data = { seed, nudges, tick: world.tick, follows: [...follows], savedAt: Date.now() };
     try { localStorage.setItem(CFG.storageKey, JSON.stringify(data)); } catch {}
     try { localStorage.setItem(CFG.storageKey + '.world', JSON.stringify({ ...world, saveVersion: CFG.saveVersion })); } catch { try { localStorage.removeItem(CFG.storageKey + '.world'); } catch {} }
@@ -543,10 +549,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="trophies">${lens.milestones.map((m) => { const got = world.meta.milestones?.[m.id]; return `<div class="trophy ${got ? 'got' : ''}"><b>${got ? '★' : '☆'} ${esc(m.name)}</b><span>${esc(m.desc)}</span></div>`; }).join('')}</div>
       <p class="muted">${world.meta.handLevelUps ?? 0} level-ups under your hand · ${world.meta.questsDone ?? 0} goals done · best streak ×${(1 + ((world.meta.bestCombo ?? 1) - 1) * world.tuning.skills.comboStep).toFixed(1)}</p>
       <h3>This city</h3>
-      <p class="muted" data-css="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.</p>
+      <p class="muted" data-css="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.${hasMine() ? ' <b>This is a city someone shared with you.</b>' : ''}</p>
+      <div class="tools"><button class="btn on" data-act="share">Share this city</button>${hasMine() ? '<button class="btn" data-act="mine">Back to my city</button>' : ''}</div>
+      ${shareLink ? `<div class="sharebox"><input id="sharelink" readonly aria-label="Link to this city" value="${esc(shareLink)}"><button class="btn" data-act="copylink">${esc(shareNote || 'Copy link')}</button></div><p class="muted" data-css="margin:4px 0 0">Anyone with the link sees this city's whole history, including the wishes you typed. It opens as their own copy; your city stays yours.</p>` : ''}
       <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
   }
   let confirmNew = false;
+  let shareLink = '', shareNote = '';
   let catching = false, pendingEra = null; // an era that closes during catch-up waits for the away card
   let wishDraft = '', wishNote = null;
   const eraYears = (c) => `${lens.epoch.year + Math.floor(c.startDay / 7)}–${lens.epoch.year + Math.floor(c.endDay / 7) - 1}`;
@@ -618,6 +627,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const a = t.dataset.act;
     if (a === 'paperAll') paperMine = false;
     if (a === 'paperMine') paperMine = true;
+    if (a === 'share') { encodeCity({ seed, tick: world.tick, nudges }).then((code) => { shareLink = `${location.origin}${location.pathname}${location.search}#${code}`; shareNote = ''; render(); }, () => toast("This browser can't make a link.")); return; }
+    if (a === 'copylink') { Promise.resolve().then(() => navigator.clipboard.writeText(shareLink)).then(() => { shareNote = 'Copied'; render(); }, () => { shareNote = 'Select and copy it above'; render(); $('#sharelink')?.select(); }); return; }
+    if (a === 'mine') { backToMine(); return; }
     if (a === 'newcity') { if (!confirmNew) { confirmNew = true; render(); setTimeout(() => { confirmNew = false; }, 4000); return; } confirmNew = false; fresh(String(Date.now() % 1e9)); save(); layout(); setTab('paper'); return; }
     if (sel?.kind === 'being') {
       const id = sel.id;
@@ -662,6 +674,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     requestAnimationFrame(frame);
   }
   function frameBody(now) {
+    if (rebuild) { rebuildStep(); last = now; if (rebuild) { world = rebuild.r.st; draw(1, now); } return; } // the city replays behind the card
     const dt = Math.min(0.25, (now - last) / 1000); last = now;
     if (speed > 0 && !drag?.lifted) {
       acc += dt * CFG.ticksPerSecond * speed;
@@ -711,6 +724,54 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
   $('#coachx').addEventListener('click', () => { coach.hidden = true; saveCoach(); $('#coach').hidden = true; });
 
+  // ------------------------------------------------------------ rebuilding a city from its history (with a progress card)
+    function startRebuild(s, ns, tick, title, then) {
+    seed = s; nudges = ns; nextNudge = ns.reduce((m, n) => Math.max(m, n.id), 0) + 1;
+    rebuild = { r: replayer(lens, s, ns, tick), then, prev: speed };
+    setSpeed(0);
+    const el = $('#modal');
+    el.querySelector('.card').innerHTML = `<h2 class="disp">${esc(title)}</h2><p class="mtext">The city is living its history again, touch by touch.</p><div class="bar need"><b id="rbbar" data-css="width:0%"></b></div><p class="muted" id="rbday">Day 1</p>`;
+    el.hidden = false; awayOpen = true;
+  }
+  function rebuildStep() {
+    const t0 = performance.now(), R = rebuild;
+    while (!R.r.done && performance.now() - t0 < CFG.rebuildBudgetMs) R.r.run(CFG.rebuildChunk);
+    const bar = $('#rbbar'); if (bar) bar.style.width = `${Math.round(R.r.progress * 100)}%`;
+    const d = $('#rbday'); if (d) d.textContent = `Day ${dayOf(R.r.st.tick) + 1}`;
+    if (!R.r.done) return;
+    rebuild = null;
+    world = R.r.st; checkpoints = new Map([[world.tick, structuredClone(world)]]); lastSeenId = lastId(); sel = null; ride = false;
+    $('#modal').hidden = true; awayOpen = false; setSpeed(R.prev);
+    save(); layout(); render();
+    R.then?.();
+  }
+  const hasMine = () => { try { return !!localStorage.getItem(CFG.storageKey + '.mine'); } catch { return false; } };
+  async function openSharedLink() {
+    if (!location.hash.includes('city=')) return false;
+    const d = await decodeCity(location.hash);
+    try { history.replaceState(null, '', location.pathname + location.search); } catch {}
+    if (!d.ok) { toast(d.why); return false; }
+    const el = $('#modal');
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A city was shared with you</p><h2 class="disp">Day ${dayOf(d.tick) + 1}, ${d.nudges.length} touches</h2>
+      <p class="mtext">Open it to see what happened there and carry on from where they left off. Your own city is kept, and you can go back from the Hand tab.</p>
+      <div class="tools"><button class="btn on" id="shareopen">Open it</button><button class="btn" id="shareno">Not now</button></div>`;
+    el.hidden = false; awayOpen = true; const prev = speed; setSpeed(0);
+    $('#shareno').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); }, { once: true });
+    $('#shareopen').addEventListener('click', () => {
+      try { if (!hasMine()) localStorage.setItem(CFG.storageKey + '.mine', JSON.stringify(save())); } catch {}
+      follows = new Set(); shareLink = '';
+      startRebuild(d.seed, d.nudges, d.tick, 'Opening the shared city', () => { setTab('paper'); toast('Welcome to the shared city. It is yours to carry on.'); });
+    }, { once: true });
+    return true;
+  }
+  function backToMine() {
+    let m = null;
+    try { m = JSON.parse(localStorage.getItem(CFG.storageKey + '.mine') || 'null'); } catch {}
+    if (!m?.seed) return;
+    follows = new Set(m.follows ?? []); shareLink = '';
+    startRebuild(m.seed, m.nudges ?? [], m.tick ?? lens.startHour * 6, 'Back to your city', () => { try { localStorage.removeItem(CFG.storageKey + '.mine'); } catch {} render(); });
+  }
+
   // ------------------------------------------------------------ boot
   let returning = false;
   try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
@@ -718,8 +779,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
   checkpoints.set(world.tick, structuredClone(world));
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();
-  if (!returning) { $('#intro').hidden = false; setSpeed(0); }
-  else catchUp();
+  // order: rebuild a save that needs it, then a shared link if there is one, else the welcome-back paper or the intro
+  const sharedPending = location.hash.includes('city=');
+  const afterBoot = () => (returning ? catchUp() : ($('#intro').hidden = false, setSpeed(0)));
+  if (bootRebuild) { const t = bootRebuild.tick; bootRebuild = null; startRebuild(seed, nudges, t, 'Welcome back', () => (sharedPending ? openSharedLink() : catchUp())); }
+  else if (sharedPending) openSharedLink().then((shown) => { if (!shown) afterBoot(); });
+  else afterBoot();
 
   // While you were gone: the city keeps living at a slower pace (capped), then the paper tells you what happened.
   function catchUp() {
