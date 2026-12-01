@@ -203,3 +203,56 @@ function handLevelCheck(st, lens) {
     logEvent(st, { type: 'hand_level', weight: 3, hand: true, level: lvl, text: lens.text.handLevel(lvl, unlock) });
   }
 }
+
+// ---------------------------------------------------------------- moments: choice cards for whoever you run
+// The lens offers situations with options; options may carry a skill check. The engine schedules, rolls and logs.
+export function momentOdds(st, b, check) {
+  if (!check) return 1;
+  const T = st.tuning.moments;
+  return clamp(check.base + skillLevel(b, check.skill) * T.perLevel + (check.mod ? mod(b, check.mod) : 0), T.floor, T.ceil);
+}
+
+export function tickMoments(st, lens, api) {
+  const b = beingById(st, st.possessed);
+  if (!b || b.gone || !lens.moments) return;
+  const T = st.tuning.moments;
+  const m = st.moment;
+  if (m) {
+    if (st.tick > m.expires) {
+      st.moment = null;
+      logEvent(st, { type: 'moment_passed', who: [b.id], weight: 0.3, hand: true, text: lens.text.momentPassed(b, m) });
+    }
+    return;
+  }
+  if (b.jailedUntil > st.tick || b.at == null) return;
+  if (st.tick < (st.meta.nextMoment ?? 0)) return;
+  const recent = (k) => (st.meta.momentLog ?? []).slice(-4).includes(k);
+  const cands = lens.moments.filter((d) => d.when(st, api, b));
+  const def = pickWeighted(st, cands, (d) => d.weight * (recent(d.kind) ? 0.1 : 1));
+  st.meta.nextMoment = st.tick + T.gapMin + Math.floor(rand(st) * (T.gapMax - T.gapMin));
+  if (!def) return;
+  const made = def.make(st, api, b);
+  if (!made) return;
+  st.moment = { id: st.nextId++, kind: def.kind, t: st.tick, expires: st.tick + T.ttl, being: b.id, ...made };
+  (st.meta.momentLog ??= []).push(def.kind);
+  if (st.meta.momentLog.length > 20) st.meta.momentLog.shift();
+}
+
+export function chooseMoment(st, lens, api, optionId) {
+  const m = st.moment, b = beingById(st, st.possessed);
+  if (!m || !b || b.id !== m.being) return null;
+  const def = lens.moments.find((d) => d.kind === m.kind);
+  const opt = m.options.find((o) => o.id === optionId);
+  if (!def || !opt) return null;
+  const p = momentOdds(st, b, opt.check);
+  const success = opt.check ? rand(st) < p : true;
+  const res = def.resolve(st, api, b, m, opt.id, success) ?? {};
+  st.moment = null;
+  for (const [k, v] of Object.entries(res.xp ?? {})) gainXp(st, lens, b, k, v);
+  if (res.cash) b.cash = Math.max(0, b.cash + res.cash);
+  st.meta.momentsDone = (st.meta.momentsDone ?? 0) + 1;
+  const ev = logEvent(st, { type: 'moment', who: [b.id, ...(res.who ?? [])], where: b.at, weight: res.weight ?? 1.5, hand: true, kind: m.kind, option: opt.id, success, text: res.text ?? '' });
+  remember(st, b, { kind: 'moment', where: b.at, valence: res.valence ?? (success ? 0.5 : -0.4), text: res.memory ?? res.text ?? opt.label });
+  st.meta.lastMoment = { id: m.id, kind: m.kind, label: opt.label, check: opt.check ?? null, p, success, text: res.text ?? '', cash: res.cash ?? 0, xp: res.xp ?? {}, event: ev.id };
+  return st.meta.lastMoment;
+}

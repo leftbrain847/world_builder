@@ -89,6 +89,12 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #modal h2{font-size:28px;margin:4px 0 12px}
 #modal .perk{padding:12px;font-size:14px}
 #modal .perk b{font-size:17px}
+.mtext{font-size:17px;line-height:1.45;margin:6px 0 12px}
+.mopts{display:grid;gap:8px}
+.roll{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 14px;border-radius:10px;color:#fff;margin-bottom:8px}
+.roll b{font:800 22px "Futura","Avenir Next",system-ui}
+.roll.win{background:var(--jade2)}
+.roll.lose{background:var(--coral)}
 @media(max-width:420px){.opts{grid-template-columns:1fr}.sk{padding:5px 6px}.sk .nm{font-size:11px}}
 @media(max-width:820px){#toast{font-size:13px;padding:8px 12px}}
 aside{display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg);border-left:2px solid var(--brass);min-height:0}

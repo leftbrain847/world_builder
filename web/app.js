@@ -81,7 +81,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
       toast(big[big.length - 1].text);
       if (speed > 1) setSpeed(1);
     } else {
-      const mine = fresh.filter((e) => e.who?.some((id) => follows.has(id)) && e.weight >= 1);
+      const me = world.possessed != null ? B(world.possessed) : null;
+      const rivals = new Set((me?.quests ?? []).filter((q) => q.kind === 'rival' && !q.done && !q.failed).map((q) => q.rival));
+      const rivalUp = fresh.find((e) => e.type === 'levelup' && rivals.has(e.who[0]));
+      if (rivalUp) { toast('Your rival levels up: ' + rivalUp.text); }
+      const mine = fresh.filter((e) => e.who?.some((id) => follows.has(id)) && (e.weight >= 1 || e.type === 'levelup'));
       if (mine.length) toast('★ ' + mine[mine.length - 1].text);
     }
     if (fresh.length) dirty = true;
