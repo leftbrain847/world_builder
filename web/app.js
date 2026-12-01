@@ -292,7 +292,7 @@ import { TOWN } from './town_plan.js';
   function openMenu(title, acts) {
     const m = $('#streetmenu'); m.replaceChildren();
     const h = document.createElement('b'); h.textContent = title; m.append(h);
-    for (const a of acts) { const bt = document.createElement('button'); bt.className = 'pill'; bt.textContent = a.label; bt.addEventListener('click', a.run); m.append(bt); }
+    for (const [i, a] of acts.entries()) { const bt = document.createElement('button'); bt.className = i ? 'pill alt' : 'pill'; bt.textContent = a.label; bt.addEventListener('click', a.run); m.append(bt); }
     const x = document.createElement('button'); x.className = 'x'; x.setAttribute('aria-label', 'Close'); x.textContent = '×'; x.addEventListener('click', closeMenu); m.append(x);
     m.hidden = false;
   }

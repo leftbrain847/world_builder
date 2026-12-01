@@ -127,6 +127,7 @@ nav button.on .ic{color:var(--accent)}
   #game.sheet-3{--sheeth:min(90%,calc(100% - 60px - env(safe-area-inset-top,0px)))}
   #game.sheet-3 #views{display:none}
   #game.sheet-3 #coach,#game.sheet-3 #zoom{display:none}
+  #game.sheet-2 #gait,#game.sheet-3 #gait{display:none}
 }
 @media(max-width:360px){#clock{padding:0 10px}.seg>button{min-width:40px;padding:0 8px}#views .seg>button span{display:none}}
 
@@ -414,21 +415,22 @@ ul.plain li .muted{font-size:12px}
 
 @media(max-width:420px){.opts{grid-template-columns:1fr}.sk{padding:6px 8px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
-/* street controls: Walk / Run / Stop above the dock, a choice card for doors, Watch on event pop-ups */
-#gait{position:absolute;z-index:3;left:calc((100% - var(--panel)) / 2);transform:translateX(-50%);bottom:calc(var(--sheeth) + var(--dock, 16px) + 14px);transition:bottom .3s var(--ease)}
-#gait>button{min-width:64px}
-#streetmenu{position:absolute;z-index:6;left:calc((100% - var(--panel)) / 2);transform:translateX(-50%);bottom:calc(var(--sheeth) + var(--dock, 16px) + 70px);display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:var(--r2);max-width:min(calc(100% - 32px),420px)}
+/* street controls: Walk / Run / Stop as a small pill on the left edge, low, clear of the person you follow (who stands
+   in the middle of the screen) and above the coach tip; a choice card for doors; Watch on event pop-ups */
+#gait{position:absolute;z-index:3;left:max(12px,env(safe-area-inset-left,0px));bottom:calc(var(--sheeth) + var(--gaitlift, 72px));flex-direction:column;padding:3px 0;border-radius:22px;transition:bottom .3s var(--ease)}
+#gait>button{min-width:58px;height:40px;padding:0 8px;font-size:13px}
+#gait>button::before{inset:4px}
+#streetmenu{position:absolute;z-index:6;left:calc((100% - var(--panel)) / 2);transform:translateX(-50%);bottom:calc(var(--sheeth) + 72px);display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px 12px;border-radius:var(--r2);max-width:min(calc(100% - 32px),420px)}
 #streetmenu>b{flex:1 1 100%;font-size:15px;color:var(--ink)}
 #streetmenu .pill{height:40px;padding:0 16px;border-radius:999px;border:1px solid var(--line2);background:var(--accent);color:var(--accent-ink);font:600 14px system-ui,-apple-system,sans-serif;cursor:pointer}
-#streetmenu .pill+.pill{background:transparent;color:var(--ink)}
+#streetmenu .pill.alt{background:transparent;color:var(--ink);border-color:var(--line2);font-weight:500}
+#streetmenu .pill.alt:hover{background:var(--fill2)}
 #streetmenu .x{position:absolute;top:4px;right:6px;width:32px;height:32px;border:0;background:none;color:var(--soft);font-size:20px;cursor:pointer}
 #toast.on{pointer-events:auto}
 #toast .towatch{margin-left:4px;height:30px;padding:0 12px;border-radius:999px;border:0;background:var(--accent);color:var(--accent-ink);font:600 13px system-ui,-apple-system,sans-serif;cursor:pointer}
 @media(max-width:430px){#views .seg>button:not(.on)>span{display:none}#views .seg>button{min-width:42px;padding:0 8px}}
-#gait{bottom:calc(var(--sheeth) + var(--dock, 16px) + 64px)}
-#streetmenu{bottom:calc(var(--sheeth) + var(--dock, 16px) + 120px)}
 #gait[hidden],#streetmenu[hidden],#views[hidden]{display:none}
-#lift{position:absolute;z-index:3;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)));top:50%;transform:translateY(-50%);flex-direction:column;border-radius:999px}
+#lift{position:absolute;z-index:3;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)));top:max(50%,calc(var(--top) + 252px));transform:translateY(-50%);flex-direction:column;border-radius:999px}
 #lift[hidden]{display:none}
 /* clear display: only the toggle stays, small and faint, so the view is unobstructed */
 #cleanbtn{position:absolute;z-index:7;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)));top:calc(var(--top) + 108px);width:40px;height:40px;border-radius:999px;display:grid;place-items:center;color:var(--ink);cursor:pointer;padding:0}
@@ -436,5 +438,4 @@ ul.plain li .muted{font-size:12px}
 #game.clean header,#game.clean #views,#game.clean #build,#game.clean #gait,#game.clean #lift,#game.clean #zoom,#game.clean #toast,#game.clean #streetmenu,#game.clean #hint,#game.clean aside,#game.clean #coach,#game.clean #streetname{visibility:hidden}
 #ctrlbtn{position:absolute;z-index:7;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)));top:calc(var(--top) + 156px);width:40px;height:40px;border-radius:999px;display:grid;place-items:center;color:var(--ink);font-size:18px;cursor:pointer;padding:0}
 #game.clean #ctrlbtn{visibility:hidden}
-#streetmenu .pill+.pill{background:var(--accent)!important;color:var(--accent-ink)!important}
 #ctrlbtn[hidden]{display:none}
