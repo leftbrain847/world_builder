@@ -336,6 +336,12 @@ const HAIR_CUT = { alphaTest: 0.4 };
 
 /** Clothing is double-sided; its inside reads as shadowed cloth, so a gap at a collar or cuff looks like fabric. */
 const CLOTH_INSIDE = { shade: 0.35, names: /^(suit|shirt|shoes|hat)/ };
+/**
+ * Two-piece outfits at the waist: garments carry a `layer` (glTF node extras; higher = worn over). The build already
+ * sinks the inner garment under the outer one; the outer one also wins depth ties by `offset` polygon-offset units per
+ * layer, so where the two meet at a hem they never flicker.
+ */
+const CLOTH_LAYER = { offset: 1 };
 function darkInside(m) {
   m.side = THREE.DoubleSide;
   m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n  if (!gl_FrontFacing) diffuseColor.rgb *= ${CLOTH_INSIDE.shade.toFixed(3)};`); };
@@ -378,6 +384,7 @@ export function prepPerson(root) {
     if (CLOTH_INSIDE.names.test(o.name) && !o.material.userData.inside) { darkInside(o.material); o.material.userData.inside = 1; }
     const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = HAIR_CUT.alphaTest; m.transparent = false; m.depthWrite = true; m.side = THREE.DoubleSide; m.alphaToCoverage = false; }
     if (/shoes/.test(o.name) && !m.userData.shoes) { m.color.multiplyScalar(0.55); m.userData.shoes = 1; }
+    if (o.userData.layer != null) { m.polygonOffset = true; m.polygonOffsetFactor = m.polygonOffsetUnits = -CLOTH_LAYER.offset * o.userData.layer; }
     if (/body/.test(o.name)) { m.roughness = 0.5; }
   } });
 }
