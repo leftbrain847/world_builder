@@ -743,15 +743,16 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
   // ---- input: one finger drags to look or taps; two fingers pinch to zoom
   const el = renderer.domElement, touches = new Map(); let downAt = null, moved = false;
   const pinchD = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
+  const pinchY = () => { const [a, b] = [...touches.values()]; return (a.y + b.y) / 2; };
   el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (alive) onLost?.(); }); // the browser took the GPU back (memory): let the game fall back
   el.addEventListener('pointerdown', (e) => {
     touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); el.setPointerCapture?.(e.pointerId);
-    if (touches.size === 2) { rig.pinchStart(pinchD()); downAt = null; moved = true; return; }
+    if (touches.size === 2) { rig.pinchStart(pinchD(), pinchY()); downAt = null; moved = true; return; }
     downAt = { x: e.clientX, y: e.clientY }; moved = false; rig.dragStart(e.clientX, e.clientY);
   });
   el.addEventListener('pointermove', (e) => {
     if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-    if (touches.size >= 2) { rig.pinchMove(pinchD()); return; }
+    if (touches.size >= 2) { rig.pinchMove(pinchD(), pinchY()); return; }
     if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > PICK.slop) moved = true;
     rig.dragMove(e.clientX, e.clientY);
   });
@@ -771,6 +772,10 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
     if (g) walkTo(g.x, g.z);
   }
   function walkTo(x, z, gait) {
+    if (rig.mode === 'explore') { // the explorer has no body: it jumps straight there, facing the way it went
+      x = Math.max(bounds.minX, Math.min(bounds.maxX, x)); z = Math.max(bounds.minZ, Math.min(bounds.maxZ, z));
+      explorer.heading = Math.atan2(x - explorer.x, z - explorer.z) - rig.yaw; explorer.x = x; explorer.z = z; explorer.dest = null; rig.snap(); return;
+    }
     const a = controlled(); goTo(a, Math.max(bounds.minX, Math.min(bounds.maxX, x)), Math.max(bounds.minZ, Math.min(bounds.maxZ, z)), gait || (a.gait === 'stop' ? 'walk' : a.gait));
     pin.position.set(a.dest.x, S.curb + 0.02, a.dest.z); pin.visible = true; onMoved?.(state());
   }
@@ -842,16 +847,18 @@ export async function mountStreet(host, { base, being, cast = [], places = [], m
     /** 'behind' | 'pov' | 'explore' (Explore starts where the camera's person stands) */
     setMode(m) {
       if (m === rig.mode) return;
-      if (m === 'explore') { explorer.x = target.agent.x; explorer.z = target.agent.z; explorer.heading = target.agent.heading + rig.yaw; explorer.gait = 'stop'; explorer.dest = null; }
+      if (m === 'explore') { const h = target.agent.heading + rig.yaw; explorer.x = target.agent.x - Math.sin(h) * 2.5; explorer.z = target.agent.z - Math.cos(h) * 2.5; explorer.heading = target.agent.heading; explorer.gait = 'stop'; explorer.dest = null; } // start a step behind them, facing the same way (the rig adds its own yaw)
       rig.setMode(m); hideFor(); pin.visible = false; onMoved?.(state());
     },
     /** follow a townsperson who is on this street; false when they aren't here */
-    follow(id) { const p = byId(id); if (!p) return false; target = p; if (rig.mode === 'explore') rig.setMode('behind'); rig.snap(); hideFor(); onMoved?.(state()); return true; },
+    follow(id) { const p = byId(id); if (!p) return false; target = p; rig.snap(); hideFor(); onMoved?.(state()); return true; },
     select(id) { picked = id == null ? null : byId(id) || null; },
     has(id) { return !!byId(id); },
     /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */
     setGait(g) { const a = controlled(); setGait(a, g); if (g !== 'stop' && !a.dest) { a.cruise = true; } if (g === 'stop') { a.cruise = false; pin.visible = false; } a.fixed = false; onMoved?.(state()); },
     walkTo,
+    /** Explore: raise (+1) or lower (-1) the eye one step. */
+    raise(dir) { rig.raise(dir); },
     get state() { return state(); },
     setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
     dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); releaseScene(st.scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
