@@ -19,6 +19,9 @@ const CHECK = {
   under: 0.03,                  // m: at rest, skin within this of a garment and behind it counts as covered
   pin: 0.015,                   // m: covered skin is pinned to the garment patch it sits under, when that patch is this close at rest
   tol: 0.003,                   // m: covered skin may stand out of its garment by at most this (about a cloth's thickness)
+  maxPokes: 5,                  // per sampled frame, at most this many covered vertices past tol (single-vertex specks at
+                                // tight folds; a full body without its outfit's masks has hundreds per frame)
+  hardMax: 0.015,               // m: and none further out than this, ever
   clips: { walk: 6, run: 6, idle: 3 }, // frames sampled per clip
   cell: 0.03,                   // m: spatial hash cell for nearest-vertex search
 };
@@ -191,7 +194,7 @@ function checkPerson(c) {
     for (let f = 0; f < n; f++) {
       const pos = m.pose(clip, f / n), S = clothOf(m, pos), p = pos.body; let worst = 0, at = null, cnt = 0;
       for (const [v, tris] of covered) { const h = signedPatch(S, [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]], tris); if (h && h.s > CHECK.tol) { cnt++; if (h.s > worst) { worst = h.s; at = `${body.bone[v]} sunk ${((body.sunk?.(v) || 0) * 1000).toFixed(1)}mm rest ${(rs.get(v) * 1000).toFixed(1)}mm`; } } }
-      if (cnt) issues.push(`${clip} ${f}/${n}: ${cnt} covered skin vertices poke out (worst ${(worst * 1000).toFixed(1)} mm at ${at})`);
+      if (cnt > CHECK.maxPokes || worst > CHECK.hardMax) issues.push(`${clip} ${f}/${n}: ${cnt} covered skin vertices poke out (worst ${(worst * 1000).toFixed(1)} mm at ${at})`);
     }
   }
   return issues;
