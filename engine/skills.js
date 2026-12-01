@@ -233,6 +233,9 @@ export function tickMoments(st, lens, api) {
   if (!def) return;
   const made = def.make(st, api, b);
   if (!made) return;
+  // perk-gated options only appear for people who have the perk
+  const has = (ids) => [].concat(ids).some((id) => b.perks.some((p) => p.id === id));
+  made.options = made.options.filter((o) => !o.needs || has(o.needs));
   st.moment = { id: st.nextId++, kind: def.kind, t: st.tick, expires: st.tick + T.ttl, being: b.id, ...made };
   (st.meta.momentLog ??= []).push(def.kind);
   if (st.meta.momentLog.length > 20) st.meta.momentLog.shift();
@@ -255,4 +258,33 @@ export function chooseMoment(st, lens, api, optionId) {
   remember(st, b, { kind: 'moment', where: b.at, valence: res.valence ?? (success ? 0.5 : -0.4), text: res.memory ?? res.text ?? opt.label });
   st.meta.lastMoment = { id: m.id, kind: m.kind, label: opt.label, check: opt.check ?? null, p, success, text: res.text ?? '', cash: res.cash ?? 0, xp: res.xp ?? {}, event: ev.id };
   return st.meta.lastMoment;
+}
+
+// ---------------------------------------------------------------- ambitions: long roads with five steps
+export function setAmbition(st, lens, b, id) {
+  if (!lens.ambitions?.some((a) => a.id === id)) return false;
+  b.arcs ??= {};
+  b.arcs[id] ??= 0;
+  b.ambition = id;
+  return true;
+}
+
+export function tickAmbition(st, lens, api) {
+  const b = beingById(st, st.possessed);
+  if (!b || !b.ambition || !lens.ambitions) return;
+  const arc = lens.ambitions.find((a) => a.id === b.ambition);
+  let step = b.arcs[arc.id] ?? 0;
+  while (step < arc.steps.length && arc.steps[step].test(st, api, b)) {
+    const s = arc.steps[step];
+    step++;
+    b.arcs[arc.id] = step;
+    for (const [k, v] of Object.entries(s.reward?.xp ?? {})) gainXp(st, lens, b, k, v / st.tuning.skills.possessedMult);
+    if (s.reward?.cash) b.cash += s.reward.cash;
+    st.meta.arcSteps = (st.meta.arcSteps ?? 0) + 1;
+    const done = step >= arc.steps.length;
+    if (done) { (st.meta.arcsDone ??= {})[arc.id] = st.tick; b.ambition = null; }
+    logEvent(st, { type: done ? 'arc_done' : 'arc_step', who: [b.id], where: b.at, weight: done ? 4.5 : 2.5, hand: true, arc: arc.id, step, text: lens.text.arcStep(b, arc, step, done) });
+    remember(st, b, { kind: 'arc', valence: done ? 1 : 0.7, text: s.text, weight: done ? 3 : 1.5 });
+    if (done) break;
+  }
 }

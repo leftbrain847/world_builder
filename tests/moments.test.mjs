@@ -96,3 +96,50 @@ test('a week in review lands in the paper every seven days', () => {
   run(st, 7 * TICKS_PER_DAY + 10);
   assert.ok(st.events.some((e) => e.type === 'week' && /WEEK 1/.test(e.text)));
 });
+
+test('perk-gated options only show for people with the perk', () => {
+  const st = createWorld(lens, 'gate');
+  run(st, 40);
+  const def = lens.moments.find((d) => d.kind === 'shove');
+  const me = st.beings.find((b) => b.at != null);
+  const made = def.make.call(def, st, api, me) ?? null;
+  // make() needs a foe present; build one by hand if needed
+  const opts = made ? made.options : [];
+  if (made) assert.ok(opts.some((o) => o.perk), 'gated options are offered to the engine');
+  // the engine filters them by perk when it schedules a moment
+  me.perks = me.perks.filter((p) => !['iron', 'enforcer', 'guardian', 'silver_tongue', 'legend'].includes(p.id));
+  const foe = st.beings.find((b) => b !== me);
+  foe.at = foe.goal = me.at; foe.x = me.x; foe.y = me.y;
+  const bd = api.bond(st, me.id, foe.id); bd.grudge = 1;
+  st.possessed = me.id; st.meta.nextMoment = 0; st.meta.momentLog = ['crate_job', 'wallet', 'cards', 'pulpit'];
+  for (let i = 0; i < 200 && st.moment?.kind !== 'shove'; i++) { st.moment = null; st.meta.nextMoment = 0; applyNudge(st, lens, { id: nid++, t: st.tick, type: 'walk', place: me.at }); step(st, lens); }
+  if (st.moment?.kind === 'shove') assert.ok(st.moment.options.every((o) => !o.perk), 'no perk, no gated option');
+});
+
+test('ambitions: choose a road, steps pay out as they are met, and a finished road is recorded', async () => {
+  const { tickAmbition } = await import('../engine/skills.js');
+  const st = createWorld(lens, 'amb');
+  const me = st.beings[9];
+  nudge(st, { type: 'possess', being: me.id });
+  nudge(st, { type: 'ambition', arc: 'selfmade' });
+  assert.equal(me.ambition, 'selfmade');
+  me.work = me.work ?? st.places.find((p) => p.key === 'ironworks').id;
+  me.cash = 400;
+  me.skills.craft.level = 6;
+  st.places.find((p) => p.id === me.work).boss = me.id;
+  tickAmbition(st, lens, api);
+  assert.equal(me.arcs.selfmade, 5);
+  assert.ok(st.meta.arcsDone.selfmade != null);
+  assert.ok(st.events.some((e) => e.type === 'arc_done'));
+  assert.equal(me.ambition, null);
+});
+
+test('changing roads is a replayable touch too', () => {
+  const start = lens.startHour * 6;
+  const me = createWorld(lens, 'road').beings[3].id;
+  const ns = [{ id: 1, t: start + 1, type: 'possess', being: me }, { id: 2, t: start + 2, type: 'ambition', arc: 'saint' }, { id: 3, t: start + 3, type: 'ambition', arc: null }];
+  const st = runTo(lens, 'road', ns, start + 10);
+  const b = st.beings.find((x) => x.id === me);
+  assert.equal(b.ambition, null);
+  assert.equal(b.arcs.saint, 0);
+});

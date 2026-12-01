@@ -14,6 +14,7 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
   const me = pick === 'median' ? pool[Math.floor(pool.length / 2)] : pool[0];
   for (let i = 0; i < 20; i++) step(st, lens); // a few seconds of watching first
   nudge({ type: 'possess', being: me.id });
+  nudge({ type: 'ambition', arc: 'selfmade' });
   const startTick = st.tick;
   const rewards = [];
   const seen = new Set();
@@ -23,7 +24,7 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
     const evFrom = st.events.length;
     if (s % tapEvery === 0) botTurn();
     step(st, lens);
-    for (const e of st.events.slice(evFrom)) if (e.hand && ['levelup', 'quest_done', 'milestone'].includes(e.type) && !seen.has(e.id)) { seen.add(e.id); rewards.push({ s, type: e.type, text: e.text }); }
+    for (const e of st.events.slice(evFrom)) if (e.hand && ['levelup', 'quest_done', 'milestone', 'arc_step', 'arc_done'].includes(e.type) && !seen.has(e.id)) { seen.add(e.id); rewards.push({ s, type: e.type, text: e.text }); }
     // perk choices are a reward moment too: the player picks right away
     while (me.pending.length) {
       const p = me.pending[0];
