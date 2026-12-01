@@ -12,6 +12,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const CFG = {
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
     checkpointEvery: TICKS_PER_DAY,
+    view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
+    zoom3d: { start: 2.0, min: 1, max: 4.5, step: 1.35 }, // street view zoom: 1 shows the whole city
+    roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
     sheetDefault: 2, // phones open with the panel at its middle height (1 small, 2 middle, 3 tall)
     rebuildBudgetMs: 14, // per frame while replaying a city, so the page never freezes
@@ -181,27 +184,41 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const cv = $('#map'), ctx = cv.getContext('2d');
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
+  let city = null; // the 3D street view, when the device can draw it
+  const cam3 = { cx: null, cy: null, z: CFG.zoom3d.start }; // where the street view looks, in map cells
+  // the offline Play client stays 2D (the guard checks it has no URL text); web, friends and the sprint demo get 3D
+  const ALLOW_3D = !(import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET === 'play');
   function layout() {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const L = world.land, pad = 8;
-    let s = Math.min((r.width - pad * 2) / L.w, (r.height - pad * 2) / L.h);
-    let ox = (r.width - L.w * s) / 2, oy = (r.height - L.h * s) / 2;
+    const k = city ? city.k : 1, roof = city ? CFG.roofroom * city.kc : 0; // in 3D, ground y is foreshortened and roofs rise above it
+    let s = Math.min((r.width - pad * 2) / L.w, (r.height - pad * 2) / (L.h * k + roof));
+    let ox = (r.width - L.w * s) / 2, oy = (r.height - L.h * s * k + roof * s) / 2;
     const rideId = world.possessed ?? (ride && sel?.kind === 'being' ? sel.id : null);
-    if (rideId != null && B(rideId)) {
+    if (city && (rideId == null || !B(rideId))) {
+      const fitW = (r.width - pad * 2) / L.w;
+      s = Math.max(s, fitW) * cam3.z;
+      if (cam3.cx == null) { cam3.cx = L.w / 2; cam3.cy = L.h * 0.38; } // open on downtown
+      ox = r.width / 2 - cam3.cx * s; oy = r.height / 2 - cam3.cy * s * k;
+      const cw = L.w * s, ch = L.h * s * k;
+      ox = cw > r.width ? Math.min(0, Math.max(r.width - cw, ox)) : (r.width - cw) / 2;
+      oy = ch > r.height ? Math.min(roof * s, Math.max(r.height - ch, oy)) : (r.height - ch + roof * s) / 2;
+      cam3.cx = (r.width / 2 - ox) / s; cam3.cy = (r.height / 2 - oy) / (s * k); // keep the centre honest after clamping
+    } else if (rideId != null && B(rideId)) {
       const b = B(rideId), z = world.possessed != null ? 2.1 : 2.4;
       s *= z;
-      ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s;
+      ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s * k;
       // keep the city filling the view: never show empty ground past its edges when it is big enough to fill
-      const cw = L.w * s, ch = L.h * s;
+      const cw = L.w * s, ch = L.h * s * k;
       ox = cw > r.width ? Math.min(0, Math.max(r.width - cw, ox)) : (r.width - cw) / 2;
       oy = ch > r.height ? Math.min(0, Math.max(r.height - ch, oy)) : (r.height - ch) / 2;
     }
-    view = { s, ox, oy, w: r.width, h: r.height, dpr };
+    view = { s, ox, oy, w: r.width, h: r.height, dpr, k };
     dirty = true;
   }
-  const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s;
+  const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s * (view.k ?? 1);
 
   const landImg = art.landCache();
   function drawLand() {
@@ -269,6 +286,16 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
   }
 
+  function drawLabels() {
+    const fs = Math.max(11, Math.min(13, view.s * 0.9));
+    ctx.font = `700 ${fs}px "Futura","Avenir Next",system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const p of world.places) {
+      const label = SHORT[p.key] ?? p.name, x = sx(p.x + p.w / 2), y = sy(p.y + p.h) + fs * 0.9;
+      if (ctx.measureText(label).width > p.w * view.s + 30) continue;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(14,30,26,0.85)'; ctx.strokeText(label, x, y);
+      ctx.fillStyle = '#f4efe3'; ctx.fillText(label, x, y);
+    }
+  }
   function drawPeople(alpha, time) {
     const s = view.s, r = Math.max(3.2, Math.min(7, s * 0.42));
     // a brass flash where anyone levels up (the city growing on its own)
@@ -288,15 +315,18 @@ import { boomtown as lens } from '../lens/boomtown.js';
         ctx.beginPath(); ctx.arc(x, y, r + 3 + Math.sin(time / 300 + b.id) * 1.2, 0, 7);
         ctx.fillStyle = 'rgba(217,180,91,.45)'; ctx.fill();
       }
-      ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
-      ctx.fillStyle = GROUP[b.job] ?? '#888'; ctx.fill();
-      ctx.lineWidth = 1.5; ctx.strokeStyle = '#1d1b17'; ctx.stroke();
-      if (b.tags.includes('stranger')) { ctx.beginPath(); ctx.arc(x, y, r * 0.4, 0, 7); ctx.fillStyle = '#1d1b17'; ctx.fill(); }
+      if (!city) {
+        ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
+        ctx.fillStyle = GROUP[b.job] ?? '#888'; ctx.fill();
+        ctx.lineWidth = 1.5; ctx.strokeStyle = '#1d1b17'; ctx.stroke();
+      }
+      const head = city ? city.heightPx(city.personHeight * (b.age < 16 ? 0.7 : 1), view) : 0;
+      if (b.tags.includes('stranger') && !city) { ctx.beginPath(); ctx.arc(x, y, r * 0.4, 0, 7); ctx.fillStyle = '#1d1b17'; ctx.fill(); }
       if (b.possessedTimes && b.id !== world.possessed) { ctx.beginPath(); ctx.arc(x, y, r + 2.5, 0, 7); ctx.lineWidth = 1.5; ctx.strokeStyle = '#e4573d'; ctx.stroke(); }
-      if (follows.has(b.id)) star(x, y - r - 6, 5);
+      if (follows.has(b.id)) star(x, y - head - r - 6, 5);
       if (sel?.kind === 'being' && sel.id === b.id) {
         ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e4573d'; ctx.stroke();
-        nameTag(b.name, x, y - r - (follows.has(b.id) ? 18 : 10));
+        nameTag(b.name, x, y - head - r - (follows.has(b.id) ? 18 : 10));
       }
     }
     if (drag?.lifted) {
@@ -322,6 +352,15 @@ import { boomtown as lens } from '../lens/boomtown.js';
 
   function draw(alpha, time) {
     if (ride || world.possessed != null) layout();
+    if (city) {
+      const focus = world.possessed != null ? B(world.possessed) : sel?.kind === 'being' ? B(sel.id) : null;
+      city.render(world, view, time, (b) => { const pp = prevPos.get(b.id) ?? [b.x, b.y]; return [pp[0] + (b.x - pp[0]) * alpha, pp[1] + (b.y - pp[1]) * alpha, b.at !== b.goal, drag?.lifted && drag.id === b.id]; }, focus ? 1 - sy(focus.y) / view.h : 0.5);
+      ctx.clearRect(0, 0, view.w, view.h);
+      drawLabels(); drawPeople(alpha, time);
+      you.drawOverlay(ctx, sx, sy, time);
+      if (art.isRaining(world.land)) art.drawRain(ctx, view, time, reduceMotion);
+      return;
+    }
     ctx.fillStyle = '#0e3a34'; ctx.fillRect(0, 0, view.w, view.h);
     drawLand(); drawPlaces(time); drawPeople(alpha, time);
     you.drawOverlay(ctx, sx, sy, time);
@@ -349,29 +388,42 @@ import { boomtown as lens } from '../lens/boomtown.js';
     return best;
   }
   function hitPlace(px, py) {
-    const x = (px - view.ox) / view.s, y = (py - view.oy) / view.s;
+    const x = (px - view.ox) / view.s, y = (py - view.oy) / (view.s * (view.k ?? 1));
     return world.places.find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
   }
   const pt = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const touches = new Map();
+  let pinch = null;
   cv.addEventListener('pointerdown', (e) => {
     $('#hint').hidden = true;
     const [x, y] = pt(e);
+    touches.set(e.pointerId, [x, y]);
+    if (city && touches.size === 2) { const [a, c] = [...touches.values()]; pinch = { d: Math.hypot(a[0] - c[0], a[1] - c[1]), z: cam3.z }; if (drag) clearTimeout(drag.timer); drag = null; return; }
     const b = hitBeing(x, y);
-    drag = { id: b?.id ?? null, x0: x, y0: y, x, y, lifted: false, over: null };
+    drag = { id: b?.id ?? null, x0: x, y0: y, x, y, lifted: false, over: null, pan: !b && !!city && world.possessed == null, panned: false };
     if (b) drag.timer = setTimeout(() => { if (drag && !drag.lifted) { drag.lifted = true; navigator.vibrate?.(15); dirty = true; } }, 320);
     cv.setPointerCapture(e.pointerId);
   });
   cv.addEventListener('pointermove', (e) => {
-    if (!drag) return;
     const [x, y] = pt(e);
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, [x, y]);
+    if (pinch && touches.size === 2) { const [a, c] = [...touches.values()]; zoom3d(pinch.z * Math.hypot(a[0] - c[0], a[1] - c[1]) / Math.max(1, pinch.d)); return; }
+    if (!drag) return;
+    if (drag.pan && (drag.panned || Math.hypot(x - drag.x0, y - drag.y0) > 6)) {
+      drag.panned = true; ride = false;
+      cam3.cx -= (x - drag.x) / view.s; cam3.cy -= (y - drag.y) / (view.s * view.k);
+      drag.x = x; drag.y = y; layout(); return;
+    }
     drag.x = x; drag.y = y;
     if (drag.id && !drag.lifted && Math.hypot(x - drag.x0, y - drag.y0) > 10) drag.lifted = true;
     if (drag.lifted) { drag.over = hitPlace(x, y)?.id ?? null; dirty = true; }
   });
   cv.addEventListener('pointerup', (e) => {
+    touches.delete(e.pointerId); if (touches.size < 2) pinch = null;
     if (!drag) return;
     clearTimeout(drag.timer);
     const d = drag; drag = null;
+    if (d.panned) { dirty = true; return; }
     if (d.lifted) {
       if (d.over) { nudge({ type: 'move', being: d.id, place: d.over }); select('being', d.id); }
     } else {
@@ -386,7 +438,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     dirty = true;
   });
-  cv.addEventListener('pointercancel', () => { if (drag) clearTimeout(drag.timer); drag = null; dirty = true; });
+  cv.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); pinch = null; if (drag) clearTimeout(drag.timer); drag = null; dirty = true; });
+  function zoom3d(z) { cam3.z = Math.min(CFG.zoom3d.max, Math.max(CFG.zoom3d.min, z)); layout(); }
+  cv.addEventListener('wheel', (e) => { if (!city) return; e.preventDefault(); zoom3d(cam3.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)); }, { passive: false });
+  $('#zin').addEventListener('click', () => zoom3d(cam3.z * CFG.zoom3d.step));
+  $('#zout').addEventListener('click', () => zoom3d(cam3.z / CFG.zoom3d.step));
 
   function select(kind, id) {
     sel = { kind, id };
@@ -789,8 +845,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
 
   // ------------------------------------------------------------ the phone sheet: three heights, tap or swipe the grip
-  let sheet = CFG.sheetDefault;
-  try { sheet = Math.min(3, Math.max(1, Number(localStorage.getItem(CFG.storageKey + '.sheet')) || CFG.sheetDefault)); } catch {}
+  let sheet = CFG.view3d ? 1 : CFG.sheetDefault; // the street view gets the screen; the panel opens small
+  try { sheet = Math.min(3, Math.max(1, Number(localStorage.getItem(CFG.storageKey + '.sheet')) || sheet)); } catch {}
   function setSheet(n) {
     sheet = Math.min(3, Math.max(1, n));
     const g = $('#game'); g.classList.toggle('sheet-2', sheet === 2); g.classList.toggle('sheet-3', sheet === 3);
@@ -805,13 +861,20 @@ import { boomtown as lens } from '../lens/boomtown.js';
     setSheet(dy < -CFG.gripSwipe ? sheet + 1 : dy > CFG.gripSwipe ? sheet - 1 : sheet % 3 + 1);
   });
   // inside a page frame that already pads for the notch, the header doesn't pad again
-  try { if (parseFloat(getComputedStyle(document.documentElement).paddingTop) > 0) $('#game').classList.add('inset'); } catch {}
+  try { if (window.self !== window.top || parseFloat(getComputedStyle(document.documentElement).paddingTop) > 0 || parseFloat(getComputedStyle(document.body).paddingTop) > 0) $('#game').classList.add('inset'); } catch { $('#game').classList.add('inset'); }
 
   // ------------------------------------------------------------ boot
   let returning = false;
   try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
   lastSeenId = lastId();
   checkpoints.set(world.tick, structuredClone(world));
+  if (CFG.view3d && ALLOW_3D) {
+    import('./city3d.js').then(({ createCity3D }) => {
+      city = createCity3D($('#mapwrap'), world, { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] });
+      $('#mapwrap').classList.add('three'); $('#zoom').hidden = false;
+      layout();
+    }).catch((err) => { console.warn('3D view unavailable, using the map', err); city = null; });
+  }
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();
   try { const m = JSON.parse(localStorage.getItem(CFG.storageKey + '.mine') || 'null'); if (m && m.landed === false) localStorage.removeItem(CFG.storageKey + '.mine'); } catch {}

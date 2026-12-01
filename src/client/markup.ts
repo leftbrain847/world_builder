@@ -13,6 +13,7 @@ export const MARKUP = `
   </header>
   <main>
     <div id="mapwrap">
+      <div id="zoom" hidden><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button></div>
       <canvas id="map" aria-label="City map"></canvas>
       <div id="hint">Tap anyone to look inside. Hold and drag a person to drop them somewhere new.</div>
       <div id="toast" role="status"></div>
