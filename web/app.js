@@ -78,7 +78,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   // ------------------------------------------------------------ time
-  let lastEventCount = 0;
+  let lastSeenId = 0; // the id of the last event already shown (ids keep rising when the log is trimmed)
+  const lastId = () => (world.events.length ? world.events[world.events.length - 1].id : 0);
   function advance(n) {
     for (let i = 0; i < n; i++) {
       for (const b of world.beings) prevPos.set(b.id, [b.x, b.y]);
@@ -88,8 +89,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
         if (checkpoints.size > CFG.keepCheckpoints) checkpoints.delete(checkpoints.keys().next().value);
       }
     }
-    const fresh = world.events.slice(lastEventCount);
-    lastEventCount = world.events.length;
+    const fresh = world.events.filter((e) => e.id > lastSeenId);
+    lastSeenId = lastId();
+    const eraEv = fresh.find((e) => e.type === 'era');
+    if (eraEv && world.eras?.length) { const c = world.eras[world.eras.length - 1]; if (catching) pendingEra = c; else openEpilogue(c); }
     const big = fresh.filter((e) => e.weight >= CFG.slowDownWeight);
     if (big.length) {
       toast(big[big.length - 1].text);
@@ -114,7 +117,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     n.id = nextNudge++; n.t = world.tick;
     nudges.push(n);
     applyNudge(world, lens, n);
-    lastEventCount = world.events.length;
+    lastSeenId = lastId();
     const last = world.events[world.events.length - 1];
     if (last?.nudge === n.id) toast(last.text, true);
     save(); dirty = true;
@@ -128,7 +131,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     for (const [t, cp] of checkpoints) if (t <= n.t && (!from || t > from.tick)) from = cp;
     for (const t of [...checkpoints.keys()]) if (t > n.t) checkpoints.delete(t);
     world = runTo(lens, seed, nudges, target, undefined, from);
-    lastEventCount = world.events.length;
+    lastSeenId = lastId();
     // the city feels the rewind
     nudge({ type: 'ripple', undo: id });
     toast(`Took back touch #${id}. The city ran again without it.`, true);
@@ -249,7 +252,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     // a brass flash where anyone levels up (the city growing on its own)
     for (let i = world.events.length - 1; i >= 0 && i > world.events.length - 60; i--) {
       const e = world.events[i];
-      if (e.type !== 'levelup' || world.tick - e.t > 3) continue;
+      if (e.type !== 'levelup' || world.tick - e.t > 3 || e.t > world.tick) continue;
       const b = B(e.who[0]); if (!b) continue;
       const k = (world.tick - e.t + (speed > 0 ? Math.min(1, acc) : 1)) / 4;
       ctx.beginPath(); ctx.arc(sx(b.x), sy(b.y), r + 4 + k * 14, 0, 7);
@@ -516,6 +519,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <p class="muted" data-css="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
       ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}"><span><span class="muted">#${n.id} · ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join('') : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
       ${acts ? `<p class="muted">Plus ${acts} moves made while you ran someone (kept in the history; they replay with it).</p>` : ''}
+      ${eraPanel()}
       <h3>Trophies (${Object.keys(world.meta.milestones ?? {}).length} / ${lens.milestones.length})</h3>
       <div class="trophies">${lens.milestones.map((m) => { const got = world.meta.milestones?.[m.id]; return `<div class="trophy ${got ? 'got' : ''}"><b>${got ? '★' : '☆'} ${esc(m.name)}</b><span>${esc(m.desc)}</span></div>`; }).join('')}</div>
       <p class="muted">${world.meta.handLevelUps ?? 0} level-ups under your hand · ${world.meta.questsDone ?? 0} goals done · best streak ×${(1 + ((world.meta.bestCombo ?? 1) - 1) * world.tuning.skills.comboStep).toFixed(1)}</p>
@@ -524,7 +528,30 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
   }
   let confirmNew = false;
+  let catching = false, pendingEra = null; // an era that closes during catch-up waits for the away card
   let wishDraft = '', wishNote = null;
+  const eraYears = (c) => `${lens.epoch.year + Math.floor(c.startDay / 7)}–${lens.epoch.year + Math.floor(c.endDay / 7) - 1}`;
+  function eraPanel() {
+    const era = world.era;
+    if (!era) return '';
+    const left = Math.max(0, world.tuning.eras.lengthDays - (dayOf(world.tick) - era.startDay));
+    const goals = era.goals.map((g) => { const d = lens.eraGoals.find((x) => x.id === g.id); if (!d) return ''; return `<li>${g.done ? '★' : '☆'} <b>${esc(d.name)}</b> <span class="muted">${esc(d.desc)}</span></li>`; }).join('');
+    const past = (world.eras ?? []).slice().reverse().map((c) => `<li><b>${esc(eraYears(c))}: ${esc(c.title)}</b> <span class="muted">${'★'.repeat(c.stars)}${'☆'.repeat(c.goals.length - c.stars)} · ${c.births} born, ${c.deaths} buried</span></li>`).join('');
+    return `<h3>This era <span class="muted">· closes in ${left} days</span></h3><ul class="plain">${goals}</ul>${past ? `<h3>Past eras</h3><ul class="plain">${past}</ul>` : ''}`;
+  }
+  function openEpilogue(c) {
+    const el = $('#modal');
+    const lineup = (xs) => xs.map((x) => `${esc(x.name)}${x.gone ? ' †' : ''} <span class="muted">(${x.total})</span>`).join(', ');
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">Era ${c.n} · ${esc(eraYears(c))}</p><h2 class="disp">${esc(c.title)}</h2>
+      <p class="mtext">${c.births} born, ${c.deaths} buried.${c.mayor ? ` ${esc(c.mayor)} holds City Hall.` : ''} Era goals: ${'★'.repeat(c.stars)}${'☆'.repeat(c.goals.length - c.stars)}</p>
+      ${c.top.length ? `<p><b>Biggest names:</b> ${lineup(c.top)}</p>` : ''}
+      ${c.yours.length ? `<p><b>People you ran:</b> ${lineup(c.yours)}</p>` : ''}
+      <h3>What the paper remembers</h3><ul class="plain">${c.headlines.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>
+      <div class="tools"><button class="btn on" id="eraok">The next decade</button></div>`;
+    el.hidden = false; awayOpen = true;
+    const prev = speed; setSpeed(0);
+    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+  }
   function makeWish(text) {
     const r = lens.readWish(world, text);
     if (!r.ok) { wishNote = { ok: false, text: r.why }; wishDraft = text; render(); return; }
@@ -650,7 +677,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ boot
   let returning = false;
   try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
-  lastEventCount = world.events.length;
+  lastSeenId = lastId();
   checkpoints.set(world.tick, structuredClone(world));
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();
@@ -664,11 +691,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const secs = (Date.now() - savedAt) / 1000;
     const n = awayTicks(secs, A, TICKS_PER_DAY);
     if (!n) return;
-    const from = world.events.length, t0 = world.tick;
+    const fromId = lastId(), t0 = world.tick;
     const mine = new Set([...follows, ...world.beings.filter((b) => b.possessedTimes).map((b) => b.id)]);
     const lv0 = new Map(world.beings.map((b) => [b.id, totalLevel(b)]));
-    advance(n);
-    const evs = world.events.slice(from);
+    catching = true; advance(n); catching = false;
+    const evs = world.events.filter((e) => e.id > fromId);
     const picks = evs.filter((e) => e.weight >= 2.5 || e.who?.some((id) => mine.has(id)) && e.weight >= 1).slice(-A.headlines).reverse();
     const grew = [...mine].map(B).filter((b) => b && !b.gone && totalLevel(b) > (lv0.get(b.id) ?? 0)).map((b) => `${esc(b.name)} +${totalLevel(b) - lv0.get(b.id)}`);
     const births = evs.filter((e) => e.type === 'birth').length, deaths = evs.filter((e) => e.type === 'death').length;
@@ -676,11 +703,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const el = $('#modal');
     el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2 class="disp">While you were gone</h2>
       <p class="muted" data-css="margin:0 0 8px">${days >= 1 ? days.toFixed(1) + ' days' : Math.round(days * 24) + ' hours'} passed in the city${births ? ` · ${births} born` : ''}${deaths ? ` · ${deaths} died` : ''}${grew.length ? ` · ${grew.join(', ')} levels` : ''}.</p>
+      ${pendingEra ? `<p><b>A decade closed while you were gone: ${esc(pendingEra.title)}.</b> Its epilogue is next.</p>` : ''}
       ${picks.length ? `<ul class="plain">${picks.map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${esc(e.text)}</li>`).join('')}</ul>` : '<p>A quiet stretch. Nothing made the paper.</p>'}
       <div class="tools"><button class="btn on" id="awayok">Back to the city</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
-    $('#awayok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+    $('#awayok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); if (pendingEra) { const c = pendingEra; pendingEra = null; openEpilogue(c); } }, { once: true });
   }
   $('#go').addEventListener('click', () => { $('#intro').hidden = true; setSpeed(1); });
   // the fastest way in: become a nobody right away

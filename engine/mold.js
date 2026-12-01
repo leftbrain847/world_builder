@@ -10,6 +10,7 @@ import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, ti
 export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS, handLevelOf, handXpFor, handBonus, momentOdds } from './skills.js';
 
 import { lifeStep, childSafe, setLifeApi } from './life.js';
+import { eraStep } from './eras.js';
 export { die } from './life.js';
 
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
@@ -86,6 +87,7 @@ export const DEFAULT_TUNING = {
     comboMax: 11, // up to double XP
   },
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
+  eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
   life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
   moments: { firstAfter: 12, gapMin: 45, gapMax: 100, ttl: 24, perLevel: 0.07, floor: 0.05, ceil: 0.95 }, // choice cards while you run someone // the player's own level, fed by XP earned under the hand
@@ -224,7 +226,9 @@ export function believe(st, b, key, claim, strength, source) {
 
 // ---------------------------------------------------------------- events (history)
 export function logEvent(st, e) {
-  const ev = { id: st.events.length + 1, t: st.tick, weight: 1, who: [], ...e };
+  // ids keep counting even when old events are trimmed from the log, so 'events after id N' stays true
+  st.eventSeq = Math.max(st.eventSeq ?? 0, st.events.length ? st.events[st.events.length - 1].id : 0) + 1;
+  const ev = { id: st.eventSeq, t: st.tick, weight: 1, who: [], ...e };
   st.events.push(ev);
   st.director.tension += ev.weight;
   if (st.events.length > 4000) st.events.splice(0, 1000); // keep the log bounded
@@ -782,6 +786,7 @@ function endOfDay(st, lens) {
   checkMilestones(st, lens, api);
   cityRoads(st, lens, api);
   lifeStep(st, lens, api);
+  eraStep(st, lens);
   if (day % 7 === 6 && lens.text.week) {
     const m = st.meta, prev = m.weeks?.at(-1) ?? { handXp: 0, levelUps: 0, handLevelUps: 0, questsDone: 0, momentsDone: 0 };
     const now = { day, handXp: m.handXp ?? 0, levelUps: m.levelUps ?? 0, handLevelUps: m.handLevelUps ?? 0, questsDone: m.questsDone ?? 0, momentsDone: m.momentsDone ?? 0 };

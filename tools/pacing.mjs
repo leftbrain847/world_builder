@@ -21,10 +21,10 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
   const social = ['jazz', 'diner', 'market', 'backroom', 'park', 'church'];
   let s = 0;
   for (s = 0; s < minutes * 60; s++) {
-    const evFrom = st.events.length;
+    const evFrom = st.events.length ? st.events[st.events.length - 1].id : 0;
     if (s % tapEvery === 0) botTurn();
     step(st, lens);
-    for (const e of st.events.slice(evFrom)) if (e.hand && ['levelup', 'quest_done', 'milestone', 'arc_step', 'arc_done'].includes(e.type) && !seen.has(e.id)) { seen.add(e.id); rewards.push({ s, type: e.type, text: e.text }); }
+    for (const e of st.events.filter((x) => x.id > evFrom)) if (e.hand && ['levelup', 'quest_done', 'milestone', 'arc_step', 'arc_done'].includes(e.type) && !seen.has(e.id)) { seen.add(e.id); rewards.push({ s, type: e.type, text: e.text }); }
     // perk choices are a reward moment too: the player picks right away
     while (me.pending.length) {
       const p = me.pending[0];
@@ -38,9 +38,9 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
       // a player reads the card and takes the best odds among the checks, else the first option
       const opts = st.moment.options;
       const best = opts.filter((o) => o.check).sort((a, b) => momentOdds(st, me, b.check) - momentOdds(st, me, a.check))[0] ?? opts[0];
-      const ev0 = st.events.length;
+      const ev0 = st.events.length ? st.events[st.events.length - 1].id : 0;
       nudge({ type: 'choose', option: best.id });
-      rewards.push({ s, type: 'moment', text: st.events.slice(ev0).find((e) => e.type === 'moment')?.text ?? '' });
+      rewards.push({ s, type: 'moment', text: st.events.filter((x) => x.id > ev0).find((e) => e.type === 'moment')?.text ?? '' });
       return;
     }
     if (me.jailedUntil > st.tick) return;
