@@ -1,4 +1,4 @@
-import { createWorld, step, applyNudge, runTo, replayer, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
+import { createWorld, step, applyNudge, runTo, replayer, HISTORY_VERSION, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
 import { makeYou } from './you.js';
 import { awayTicks } from './away.js';
 import { coachState } from './coach.js';
@@ -627,7 +627,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const a = t.dataset.act;
     if (a === 'paperAll') paperMine = false;
     if (a === 'paperMine') paperMine = true;
-    if (a === 'share') { encodeCity({ seed, tick: world.tick, nudges }).then((code) => { shareLink = `${location.origin}${location.pathname}${location.search}#${code}`; shareNote = ''; render(); }, () => toast("This browser can't make a link.")); return; }
+    if (a === 'share') { encodeCity({ seed, tick: world.tick, nudges, hv: HISTORY_VERSION }).then((code) => { shareLink = `${location.origin}${location.pathname}${location.search}#${code}`; shareNote = ''; render(); }, () => toast("This browser can't make a link.")); return; }
     if (a === 'copylink') { Promise.resolve().then(() => navigator.clipboard.writeText(shareLink)).then(() => { shareNote = 'Copied'; render(); }, () => { shareNote = 'Select and copy it above'; render(); $('#sharelink')?.select(); }); return; }
     if (a === 'mine') { backToMine(); return; }
     if (a === 'newcity') { if (!confirmNew) { confirmNew = true; render(); setTimeout(() => { confirmNew = false; }, 4000); return; } confirmNew = false; fresh(String(Date.now() % 1e9)); save(); layout(); setTab('paper'); return; }
@@ -753,6 +753,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (!d.ok) { toast(d.why); return false; }
     const el = $('#modal');
     el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A city was shared with you</p><h2 class="disp">Day ${dayOf(d.tick) + 1}, ${d.nudges.length} touches</h2>
+      ${d.hv !== HISTORY_VERSION ? '<p class="wishnote no">It was shared from a different version of the game, so it may play out a little differently from what they saw.</p>' : ''}
       <p class="mtext">Open it to see what happened there and carry on from where they left off. Your own city is kept, and you can go back from the Hand tab.</p>
       <div class="tools"><button class="btn on" id="shareopen">Open it</button><button class="btn" id="shareno">Not now</button></div>`;
     el.hidden = false; awayOpen = true; const prev = speed; setSpeed(0);

@@ -34,9 +34,9 @@ async function pipe(bytes, stream, cap = Infinity) {
 }
 
 // the city as a link: JSON, deflated (touches repeat the same few words, so it shrinks ~10x), then base64url
-export async function encodeCity({ seed, tick, nudges }) {
+export async function encodeCity({ seed, tick, nudges, hv = 0 }) {
   const ns = nudges.filter((n) => !n.removed).map(({ removed, ...n }) => n);
-  const json = new TextEncoder().encode(JSON.stringify({ v: SHARE.version, seed, tick, n: ns }));
+  const json = new TextEncoder().encode(JSON.stringify({ v: SHARE.version, hv, seed, tick, n: ns }));
   return SHARE.prefix + toB64url(await pipe(json, new CompressionStream('deflate-raw')));
 }
 
@@ -79,5 +79,5 @@ export async function decodeCity(text, S = SHARE) {
     if (!Number.isInteger(c.id) || !Number.isInteger(c.t) || c.t < 0 || c.t > raw.tick || typeof c.type !== 'string') continue;
     nudges.push(c);
   }
-  return { ok: true, seed: raw.seed, tick: raw.tick, nudges };
+  return { ok: true, seed: raw.seed, tick: raw.tick, nudges, hv: Number.isInteger(raw.hv) ? raw.hv : 0 };
 }

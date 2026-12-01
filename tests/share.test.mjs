@@ -94,3 +94,10 @@ test('half an hour of play fits in a link you can paste', async () => {
   assert.ok(d.ok);
   assert.equal(fingerprint(runTo(lens, d.seed, d.nudges, d.tick)), fingerprint(r.world));
 });
+
+test('links carry the history version so a mismatch can be flagged', async () => {
+  const d = await decodeCity(await encodeCity({ seed: 'share1', tick: end, nudges: touches, hv: 7 }));
+  assert.equal(d.hv, 7);
+  const old = await decodeCity(await encodeCity({ seed: 'share1', tick: end, nudges: touches }));
+  assert.equal(old.hv, 0);
+});
