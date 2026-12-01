@@ -5,3 +5,6 @@ export * from './camera.js';
 export * from './pick.js';
 export * from './nav.js';
 export * from './verbs.js';
+export * from './interiors.js';
+export * from './vehicles.js';
+export * from './ladders.js';
