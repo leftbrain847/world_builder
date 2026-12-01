@@ -425,3 +425,10 @@ ul.plain li .muted{font-size:12px}
 @media(max-width:430px){#views .seg>button:not(.on)>span{display:none}#views .seg>button{min-width:42px;padding:0 8px}}
 #gait{bottom:calc(var(--sheeth) + var(--dock, 16px) + 64px)}
 #streetmenu{bottom:calc(var(--sheeth) + var(--dock, 16px) + 120px)}
+#gait[hidden],#streetmenu[hidden],#views[hidden]{display:none}
+#lift{position:absolute;z-index:3;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)));top:50%;transform:translateY(-50%);flex-direction:column;border-radius:999px}
+#lift[hidden]{display:none}
+/* clear display: only the toggle stays, small and faint, so the view is unobstructed */
+#cleanbtn{position:absolute;z-index:7;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)));top:calc(var(--top) + 108px);width:40px;height:40px;border-radius:999px;display:grid;place-items:center;color:var(--ink);cursor:pointer;padding:0}
+#game.clean #cleanbtn{opacity:.45}
+#game.clean header,#game.clean #views,#game.clean #build,#game.clean #gait,#game.clean #lift,#game.clean #zoom,#game.clean #toast,#game.clean #streetmenu,#game.clean #hint,#game.clean aside,#game.clean #coach,#game.clean #streetname{visibility:hidden}

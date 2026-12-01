@@ -222,7 +222,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
   function setView(v, who) {
     if (!STREET_OK && v !== 'city') return;
-    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city';
+    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city' || v === 'explore'; $('#lift').hidden = v !== 'explore'; // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
     if (city2d) {
@@ -285,6 +285,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
   /** Walk / Run / Stop for whoever you're moving on the street. */
   function showGait(s) { document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
   document.querySelectorAll('#gait button').forEach((b) => b.addEventListener('click', () => { street?.setGait(b.dataset.g); showGait(street?.state); }));
+  // Clear display: hide every control and card so nothing sits in the player's line of sight; the same button brings them back
+  $('#cleanbtn').addEventListener('click', () => { const on = !$('#game').classList.contains('clean'); $('#game').classList.toggle('clean', on); $('#cleanbtn').setAttribute('aria-pressed', String(on)); $('#cleanbtn').setAttribute('aria-label', on ? 'Show the controls' : 'Clear the display'); });
+  document.querySelectorAll('#lift button').forEach((b) => b.addEventListener('click', () => street?.raise(Number(b.dataset.dir))));
 
   /** "Walk with them": go down to the street behind this person (or through their eyes, if that's the view) */
   function walkWith(b) { if (!b) return; if (sheet && matchMedia(CFG.phoneQuery).matches) setSheet(0); setView(viewMode === 'pov' ? 'pov' : 'behind', b); } // phones: tuck the panel so the street is full screen
