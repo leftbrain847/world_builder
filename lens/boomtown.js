@@ -251,6 +251,7 @@ export const boomtown = {
     } },
     { id: 'fire', weight: (st) => (st.tick > 40 ? 1 : 0.2), run(st, api) {
       const opts = st.places.filter((p) => !p.props.includes('home') && !p.burning && !p.flooded);
+      if (!opts.length) return; // everything that can burn already is
       api.burn(st, boomtown, api.pick(st, opts), false);
     } },
     { id: 'flood', weight: (st) => (st.land.surge > 0 || st.land.level > st.land.baseLevel + 0.01 ? 0 : 0.6), run(st, api) {
