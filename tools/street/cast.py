@@ -15,7 +15,10 @@ CLIPS['run'] = RUN
 SHAPE = [['torso/measure-shoulder-dist-decr.target.gz', 0.8], ['torso/torso-vshape-decr.target.gz', 0.4], ['neck/measure-neck-height-incr.target.gz', 0.25]]
 for sd in 'lr':
     SHAPE += [[f'hands/{sd}-hand-scale-decr.target.gz', 0.55], [f'arms/{sd}-upperarm-shoulder-muscle-decr.target.gz', 0.6], [f'arms/{sd}-upperarm-scale-horiz-decr.target.gz', 0.3], [f'arms/{sd}-upperarm-fat-decr.target.gz', 0.3]]
-SEXSHAPE = {'m': [['torso/torso-muscle-pectoral-incr.target.gz', 0.35], ['torso/measure-frontchest-dist-decr.target.gz', 0.3]], 'f': [['breast/breast-point-decr.target.gz', 1.0], ['breast/nipple-point-decr.target.gz', 1.0]]}
+# Men: MakeHuman's male weight/muscle macros leave a soft breast fold on the chest (1.5-2.2 cm of overhang under the
+# nipple, more with pectoral-incr), and fitted sweaters and shirts show it. Pull the bust in and flatten its point so the
+# chest reads flat to mildly muscular; the fold measures 0-0.5 cm after this.
+SEXSHAPE = {'m': [['torso/measure-bust-circ-decr.target.gz', 1.0], ['breast/breast-point-decr.target.gz', 0.5]], 'f': [['breast/breast-point-decr.target.gz', 1.0], ['breast/nipple-point-decr.target.gz', 1.0]]}
 STYLE_CLIPS = {
   'm': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
         'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}, 'run': RUN},
