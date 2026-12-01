@@ -3,7 +3,7 @@
    PICTURE the live city map, every one of ~60 people moving on it
    COLOUR jade ground, brass rules, paper panels, one coral accent for the hand
    TYPE Futura/Avenir Next (system) display + system-ui text
-   LAYOUT laptop: map left, paper right; phone: bar, map, tabs sheet */
+   LAYOUT the view fills the screen under a see-through bar; laptop: paper column that tucks away; phone: a sheet that tucks to a grip */
 :root{color-scheme:light dark;--jade:#0e3a34;--jade2:#16524a;--brass:#d9b45b;--coral:#e4573d;--bg:light-dark(#f4efe3,#101c1a);--ink:light-dark(#1d1b17,#eee6d2);--soft:light-dark(#6c665a,#a59d8a);--line:light-dark(#d9d0bb,#2b3a36);--card:light-dark(#fbf8f0,#162623)}
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
@@ -15,20 +15,24 @@ html,body{height:100%}
 body{margin:0;background:var(--jade);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden}
 .disp{font-family:"Futura","Avenir Next","Century Gothic","Trebuchet MS",system-ui,sans-serif}
 #app{height:100%}
-#game{display:grid;grid-template-rows:auto minmax(0,1fr);height:100%}
-header{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 8px max(12px,env(safe-area-inset-left,0px));background:var(--jade);color:#f4efe3;border-bottom:2px solid var(--brass)}
+#game{position:relative;height:100%;--bar:52px;--sheeth:0px}
+header{position:absolute;z-index:6;top:0;left:0;right:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:calc(8px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 18px max(12px,env(safe-area-inset-left,0px));background:linear-gradient(#0b2a26e0 0,#0b2a26a0 60%,#0b2a2600);color:#f4efe3;pointer-events:none}
+header>*{pointer-events:auto}
+header #clock{text-shadow:0 1px 2px #000}
 header h1{font-size:19px;margin:0;letter-spacing:.04em;font-weight:700;color:var(--brass)}
 #clock{font-variant-numeric:tabular-nums;font-size:14px;opacity:.95;white-space:nowrap}
 .speeds{margin-left:auto;display:flex;gap:4px}
 .speeds button{min-width:44px;height:36px;border-radius:6px;border:1px solid #3d6d64;background:transparent;color:#f4efe3;font:600 14px system-ui;cursor:pointer}
 .speeds button.on{background:var(--brass);color:#1d1b17;border-color:var(--brass)}
-main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
+main{position:absolute;inset:0;display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
+#game.sheet-0 main{grid-template-columns:minmax(0,1fr)}
+#game.sheet-0 aside{display:none}
 #mapwrap{position:relative;min-height:0;background:var(--jade)}
 #map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer;z-index:1}
 #mapwrap .city3d{position:absolute;inset:0;display:block}
-#zoom{position:absolute;right:10px;bottom:10px;z-index:2;display:flex;flex-direction:column;gap:6px}
+#zoom{position:absolute;right:10px;bottom:calc(var(--sheeth) + 10px);z-index:2;display:flex;flex-direction:column;gap:6px}
 #zoom button{width:40px;height:40px;border-radius:10px;border:1px solid var(--brass);background:#1d1b17d9;color:#f4efe3;font:700 22px/1 system-ui;cursor:pointer}
-#hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);pointer-events:none;background:#0e3a34e8;color:#f4efe3;border:1px solid var(--brass);border-radius:6px;padding:6px 10px;font-size:13px}
+#hint{position:absolute;left:50%;top:calc(var(--bar) + 50px + env(safe-area-inset-top,0px));transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);pointer-events:none;background:#0e3a34e8;color:#f4efe3;border:1px solid var(--brass);border-radius:6px;padding:6px 10px;font-size:13px}
 #coach{display:flex;align-items:center;gap:8px;background:#1d1b17;color:#f4efe3;border-bottom:1px solid var(--coral);padding:4px 4px 4px 12px;font-size:13px;line-height:1.3}
 #coach span{flex:1}
 #coach b{color:var(--brass)}
@@ -37,7 +41,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 .wishnote.ok{background:var(--card);border-left:4px solid var(--jade2)}
 .wishnote.no{background:var(--card);border-left:4px solid var(--coral)}
 #wishform input{flex:1 1 160px}
-#toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:min(92%,520px);background:#1d1b17ee;color:#f4efe3;border:1px solid var(--brass);border-radius:8px;padding:10px 14px;font-size:14px;line-height:1.35;pointer-events:none;transition:opacity .3s;opacity:0}
+#toast{position:absolute;z-index:5;left:50%;bottom:calc(var(--sheeth) + 12px);transform:translateX(-50%);max-width:min(92%,520px);background:#1d1b17ee;color:#f4efe3;border:1px solid var(--brass);border-radius:8px;padding:10px 14px;font-size:14px;line-height:1.35;pointer-events:none;transition:opacity .3s;opacity:0}
 #toast.on{opacity:1}
 
 .skills{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0 4px}
@@ -191,9 +195,6 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
 .skills.mini .sk .xpbar{width:100%;height:4px}
 #game.inset header{padding-top:8px}
 @media(max-width:820px){
-  main{grid-template-columns:1fr;grid-template-rows:minmax(0,var(--map,56fr)) minmax(0,var(--sheet,44fr))}
-  #game.sheet-2{--map:36fr;--sheet:64fr}
-  #game.sheet-3{--map:12fr;--sheet:88fr}
   #grip{display:grid;place-items:center;height:18px;border:0;background:var(--bg);cursor:pointer;touch-action:none;padding:0}
   #grip i{display:block;width:44px;height:5px;border-radius:3px;background:var(--soft);opacity:.6}
   aside{border-left:0;border-top:2px solid var(--brass)}
@@ -205,9 +206,28 @@ ul.plain li{padding:5px 0;border-bottom:1px dashed var(--line);font-size:14px}
 @media(max-width:520px){header h1{display:none}.speeds button{min-width:38px;height:34px}header{padding-top:calc(4px + env(safe-area-inset-top,0px));padding-bottom:4px}#game.inset header{padding-top:4px}}
 @media(prefers-reduced-motion:reduce){#toast{transition:none}}
 
-/* drop-in street view: full screen over the game */
-.streetview{position:fixed;inset:0;z-index:50;background:#0e1f1c}
-.streetview .street3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
-.streetbar{position:absolute;z-index:2;left:0;right:0;top:0;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) 10px max(12px,env(safe-area-inset-left,0px));background:linear-gradient(#0e1f1cd9,#0e1f1c00)}
-.streetbar b{flex:1;color:#f4efe3;font:700 18px Georgia,serif;text-shadow:0 1px 2px #000}
+/* camera views and the live street (inside the game view) */
+#views{position:absolute;z-index:3;left:max(10px,env(safe-area-inset-left,0px));top:calc(var(--bar) + env(safe-area-inset-top,0px));display:flex;align-items:center;gap:4px;max-width:calc(100% - 20px)}
+#views button{height:34px;padding:0 12px;border-radius:17px;border:1px solid #f4efe366;background:#0b2a26b8;color:#f4efe3;font:600 13px system-ui;cursor:pointer}
+#views button.on{background:var(--brass);border-color:var(--brass);color:#1d1b17}
+#streetname{margin-left:6px;color:#f4efe3;font:700 15px Georgia,serif;text-shadow:0 1px 3px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#panelbtn{height:36px;padding:0 12px;border-radius:6px;border:1px solid #3d6d64;background:transparent;color:#f4efe3;font:600 14px system-ui;cursor:pointer}
+#panelbtn.on{border-color:var(--brass);color:var(--brass)}
+.streetlive{position:absolute;inset:0;z-index:2;background:#0e1f1c}
+.streetlive .street3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .streetwait{position:absolute;inset:0;display:grid;place-items:center;margin:0;color:#d9cfb8;font:15px system-ui}
+@media(max-width:820px){
+  #panelbtn{display:none}
+  main{display:block}
+  #mapwrap{position:absolute;inset:0}
+  aside{position:absolute;z-index:4;left:0;right:0;bottom:0;height:var(--sheeth);border-top:2px solid var(--brass);border-radius:14px 14px 0 0;box-shadow:0 -6px 20px #0006;overflow:hidden}
+  #game.sheet-0 aside{display:flex;height:auto;background:transparent;border:0;box-shadow:none;left:50%;right:auto;transform:translateX(-50%);width:120px;bottom:env(safe-area-inset-bottom,0px)}
+  #game.sheet-0 aside>:not(#grip){display:none}
+  #game.sheet-0 #grip{height:30px;background:transparent}
+  #game.sheet-0 #grip i{width:56px;background:#f4efe3;opacity:.9;box-shadow:0 1px 4px #000}
+  #game.sheet-1{--sheeth:42%}
+  #game.sheet-2{--sheeth:64%}
+  #game.sheet-3{--sheeth:88%}
+  #grip{border-radius:14px 14px 0 0;height:22px}
+}
+@media(min-width:821px){#game:not(.sheet-0) header{right:400px}}

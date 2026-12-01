@@ -10,17 +10,19 @@ export const MARKUP = `
       <button data-s="4">4×</button>
       <button data-s="16">16×</button>
     </div>
+    <button id="panelbtn" class="on" aria-label="Show or hide the panel">Panel</button>
   </header>
   <main>
-    <div id="street" class="streetview" hidden><div class="streetbar"><b id="streetname"></b><button class="btn" id="streetclose">Back to the city</button></div><p class="streetwait" id="streetwait">Walking out to the street…</p></div>
     <div id="mapwrap">
+      <div id="street" class="streetlive" hidden><p class="streetwait" id="streetwait" hidden>Walking out to the street…</p></div>
+      <div id="views" role="group" aria-label="Camera"><button data-v="city" class="on">City</button><button data-v="behind">Behind</button><button data-v="pov">Eyes</button><b id="streetname" hidden></b></div>
       <div id="zoom" hidden><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button></div>
       <canvas id="map" aria-label="City map"></canvas>
       <div id="hint">Tap anyone to look inside. Hold and drag a person to drop them somewhere new.</div>
       <div id="toast" role="status"></div>
     </div>
     <aside>
-      <button id="grip" aria-label="Make the panel bigger or smaller"><i></i></button>
+      <button id="grip" aria-label="Show, hide or resize the panel" aria-expanded="false"><i></i></button>
       <nav>
         <button data-tab="paper" class="on">Paper</button>
         <button data-tab="people">People</button>
