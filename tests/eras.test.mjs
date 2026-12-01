@@ -62,3 +62,10 @@ test('the epilogue headlines are stories, not weekly tallies', () => {
   assert.ok(st.eras.length >= 1);
   for (const h of st.eras[0].headlines) assert.ok(!/IN REVIEW/.test(h), h);
 });
+
+test('a lens with no era goals simply has no eras', () => {
+  const bare = { ...lens, eraGoals: undefined };
+  const st = createWorld(bare, 'bare');
+  for (let i = 0; i < 3 * TICKS_PER_DAY; i++) step(st, bare);
+  assert.equal(st.era ?? null, null);
+});

@@ -5,7 +5,7 @@ import { totalLevel } from './skills.js';
 
 export function eraStep(st, lens) {
   const E = st.tuning.eras;
-  if (!E?.enabled || !lens.eraGoals) return;
+  if (!E?.enabled || !lens.eraGoals?.length || !lens.text?.eraClosed) return;
   const day = Math.floor(st.tick / TICKS_PER_DAY);
   st.era ??= openEra(st, lens, 0);
   // goals tick daily
@@ -22,6 +22,7 @@ function openEra(st, lens, startDay) {
   const pool = [...lens.eraGoals];
   // three goals, chosen by a seeded shuffle of the pool so every city gets its own
   const goals = [];
+  // seeded from the rng state without drawing from it, so adding eras never shifts the rest of history
   let h = (st.rng.s ^ (n * 2654435761)) >>> 0;
   while (goals.length < Math.min(3, pool.length)) { h = (Math.imul(h ^ (h >>> 15), 2246822507) + 1) >>> 0; goals.push({ id: pool.splice(h % pool.length, 1)[0].id, done: null }); }
   return { n, startDay, startTick: st.tick, eventFrom: st.events.length ? st.events[st.events.length - 1].id : 0, goals };
@@ -47,7 +48,7 @@ function closeEra(st, lens, day) {
     stars: era.goals.filter((g) => g.done).length,
     mayor: beingById(st, st.roles.mayor)?.name ?? null,
   };
-  chronicle.title = lens.eraTitle(chronicle);
+  chronicle.title = lens.eraTitle?.(chronicle) ?? `Era ${chronicle.n}`;
   (st.eras ??= []).push(chronicle);
   logEvent(st, { type: 'era', weight: 5, hand: true, era: era.n, text: lens.text.eraClosed(chronicle, st) });
   st.era = openEra(st, lens, day);

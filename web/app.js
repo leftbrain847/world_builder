@@ -78,7 +78,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   // ------------------------------------------------------------ time
-  let lastEventCount = 0; // the id of the last event already shown (ids keep rising when the log is trimmed)
+  let lastSeenId = 0; // the id of the last event already shown (ids keep rising when the log is trimmed)
   const lastId = () => (world.events.length ? world.events[world.events.length - 1].id : 0);
   function advance(n) {
     for (let i = 0; i < n; i++) {
@@ -89,10 +89,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
         if (checkpoints.size > CFG.keepCheckpoints) checkpoints.delete(checkpoints.keys().next().value);
       }
     }
-    const fresh = world.events.filter((e) => e.id > lastEventCount);
-    lastEventCount = lastId();
+    const fresh = world.events.filter((e) => e.id > lastSeenId);
+    lastSeenId = lastId();
     const eraEv = fresh.find((e) => e.type === 'era');
-    if (eraEv && world.eras?.length) openEpilogue(world.eras[world.eras.length - 1]);
+    if (eraEv && world.eras?.length) { const c = world.eras[world.eras.length - 1]; if (catching) pendingEra = c; else openEpilogue(c); }
     const big = fresh.filter((e) => e.weight >= CFG.slowDownWeight);
     if (big.length) {
       toast(big[big.length - 1].text);
@@ -117,7 +117,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     n.id = nextNudge++; n.t = world.tick;
     nudges.push(n);
     applyNudge(world, lens, n);
-    lastEventCount = lastId();
+    lastSeenId = lastId();
     const last = world.events[world.events.length - 1];
     if (last?.nudge === n.id) toast(last.text, true);
     save(); dirty = true;
@@ -131,7 +131,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     for (const [t, cp] of checkpoints) if (t <= n.t && (!from || t > from.tick)) from = cp;
     for (const t of [...checkpoints.keys()]) if (t > n.t) checkpoints.delete(t);
     world = runTo(lens, seed, nudges, target, undefined, from);
-    lastEventCount = lastId();
+    lastSeenId = lastId();
     // the city feels the rewind
     nudge({ type: 'ripple', undo: id });
     toast(`Took back touch #${id}. The city ran again without it.`, true);
@@ -528,13 +528,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
   }
   let confirmNew = false;
+  let catching = false, pendingEra = null; // an era that closes during catch-up waits for the away card
   let wishDraft = '', wishNote = null;
   const eraYears = (c) => `${lens.epoch.year + Math.floor(c.startDay / 7)}–${lens.epoch.year + Math.floor(c.endDay / 7) - 1}`;
   function eraPanel() {
     const era = world.era;
     if (!era) return '';
     const left = Math.max(0, world.tuning.eras.lengthDays - (dayOf(world.tick) - era.startDay));
-    const goals = era.goals.map((g) => { const d = lens.eraGoals.find((x) => x.id === g.id); return `<li>${g.done ? '★' : '☆'} <b>${esc(d.name)}</b> <span class="muted">${esc(d.desc)}</span></li>`; }).join('');
+    const goals = era.goals.map((g) => { const d = lens.eraGoals.find((x) => x.id === g.id); if (!d) return ''; return `<li>${g.done ? '★' : '☆'} <b>${esc(d.name)}</b> <span class="muted">${esc(d.desc)}</span></li>`; }).join('');
     const past = (world.eras ?? []).slice().reverse().map((c) => `<li><b>${esc(eraYears(c))}: ${esc(c.title)}</b> <span class="muted">${'★'.repeat(c.stars)}${'☆'.repeat(c.goals.length - c.stars)} · ${c.births} born, ${c.deaths} buried</span></li>`).join('');
     return `<h3>This era <span class="muted">· closes in ${left} days</span></h3><ul class="plain">${goals}</ul>${past ? `<h3>Past eras</h3><ul class="plain">${past}</ul>` : ''}`;
   }
@@ -676,7 +677,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ boot
   let returning = false;
   try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
-  lastEventCount = lastId();
+  lastSeenId = lastId();
   checkpoints.set(world.tick, structuredClone(world));
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();
@@ -693,7 +694,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const fromId = lastId(), t0 = world.tick;
     const mine = new Set([...follows, ...world.beings.filter((b) => b.possessedTimes).map((b) => b.id)]);
     const lv0 = new Map(world.beings.map((b) => [b.id, totalLevel(b)]));
-    advance(n);
+    catching = true; advance(n); catching = false;
     const evs = world.events.filter((e) => e.id > fromId);
     const picks = evs.filter((e) => e.weight >= 2.5 || e.who?.some((id) => mine.has(id)) && e.weight >= 1).slice(-A.headlines).reverse();
     const grew = [...mine].map(B).filter((b) => b && !b.gone && totalLevel(b) > (lv0.get(b.id) ?? 0)).map((b) => `${esc(b.name)} +${totalLevel(b) - lv0.get(b.id)}`);
@@ -702,11 +703,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const el = $('#modal');
     el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2 class="disp">While you were gone</h2>
       <p class="muted" data-css="margin:0 0 8px">${days >= 1 ? days.toFixed(1) + ' days' : Math.round(days * 24) + ' hours'} passed in the city${births ? ` · ${births} born` : ''}${deaths ? ` · ${deaths} died` : ''}${grew.length ? ` · ${grew.join(', ')} levels` : ''}.</p>
+      ${pendingEra ? `<p><b>A decade closed while you were gone: ${esc(pendingEra.title)}.</b> Its epilogue is next.</p>` : ''}
       ${picks.length ? `<ul class="plain">${picks.map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${esc(e.text)}</li>`).join('')}</ul>` : '<p>A quiet stretch. Nothing made the paper.</p>'}
       <div class="tools"><button class="btn on" id="awayok">Back to the city</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
-    $('#awayok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+    $('#awayok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); if (pendingEra) { const c = pendingEra; pendingEra = null; openEpilogue(c); } }, { once: true });
   }
   $('#go').addEventListener('click', () => { $('#intro').hidden = true; setSpeed(1); });
   // the fastest way in: become a nobody right away

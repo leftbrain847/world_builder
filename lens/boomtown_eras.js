@@ -1,3 +1,5 @@
+// the lens epoch year lives here so the era text and the lens clock can't drift apart
+export const EPOCH_YEAR = 1924;
 // Boomtown's eras: three goals per decade (seeded from this pool), a title from what actually happened,
 // and the words for the epilogue.
 const yours = (st) => st.beings.filter((b) => b.possessedTimes);
@@ -36,7 +38,7 @@ export function eraTitle(c) {
 export const ERA_TEXT = {
   eraGoal: (g) => `Era goal met: ${g.name}. ${g.desc}.`,
   eraClosed: (c, st) => {
-    const y0 = 1924 + Math.floor(c.startDay / 7), y1 = 1924 + Math.floor(c.endDay / 7) - 1;
+    const Y = EPOCH_YEAR, y0 = Y + Math.floor(c.startDay / 7), y1 = Y + Math.floor(c.endDay / 7) - 1;
     return `${y0}–${y1} CLOSES: "${c.title.toUpperCase()}". ${c.births} born, ${c.deaths} buried${c.mayor ? `, ${c.mayor} in City Hall` : ''}. ${'★'.repeat(c.stars)}${'☆'.repeat(c.goals.length - c.stars)}`;
   },
 };
