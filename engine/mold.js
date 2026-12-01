@@ -13,6 +13,8 @@ import { lifeStep, childSafe, setLifeApi } from './life.js';
 import { eraStep } from './eras.js';
 export { die } from './life.js';
 
+// bump whenever the same seed and touches would play out differently (shared links say so when they differ)
+export const HISTORY_VERSION = 1;
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
 
 // ---------------------------------------------------------------- time and chance
@@ -89,6 +91,7 @@ export const DEFAULT_TUNING = {
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
   tidy: { eventMax: 2500, eventTrim: 500, settleDays: 7, deadMemories: 5 }, // keeps long saves small: the dead keep their life story, family, spouse and a few vivid memories
   story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal', 'argue', 'race'], retold: ['birth', 'come_of_age', 'couple', 'friends', 'feud', 'reconcile', 'forgiven', 'boss', 'election', 'levelup', 'perk', 'death', 'possess'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
+  nudges: { maxAmount: 1000, maxStir: 3 }, // the hand's limits, so no touch (or shared link) can break the numbers
   eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
   life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
@@ -933,7 +936,8 @@ export function applyNudge(st, lens, n) {
     case 'fortune': {
       const b = beingById(st, n.being);
       if (!b || b.gone) return;
-      const amt = n.amount ?? 40;
+      const M = st.tuning.nudges.maxAmount;
+      const amt = Number.isFinite(n.amount) ? Math.round(clamp(n.amount, -M, M)) : 40;
       if (amt >= 0) b.cash += amt; else b.cash = Math.max(0, b.cash + amt);
       oddity(st, lens, b, placeById(st, b.at), amt >= 0 ? 'windfall' : 'loss', n);
       logEvent(st, { type: amt >= 0 ? 'windfall' : 'loss', who: [b.id], where: b.at, weight: 1.5, nudge: n.id, text: amt >= 0 ? h.windfall(b, amt) : h.loss(b, -amt) });
@@ -957,7 +961,7 @@ export function applyNudge(st, lens, n) {
       // a wish is a list of ordinary touches, read from words once and stored, so replays never re-read them
       logEvent(st, { type: 'wish', weight: 1.5, hand: true, nudge: n.id, text: lens.hand.wish?.(n.text) ?? n.text });
       const mark = st.meta.appliedNudges.length;
-      (n.steps ?? []).forEach((stp, i) => applyNudge(st, lens, { ...stp, id: `${n.id}.${i}`, t: n.t }));
+      (Array.isArray(n.steps) ? n.steps : []).forEach((stp, i) => { if (stp && typeof stp === 'object' && stp.type !== 'wish') applyNudge(st, lens, { ...stp, id: `${n.id}.${i}`, t: n.t }); }); // no wishes inside wishes
       st.meta.appliedNudges.length = mark; // steps are part of the wish, not touches of their own
       return;
     }
@@ -966,10 +970,11 @@ export function applyNudge(st, lens, n) {
       const p = placeById(st, n.place);
       if (!p) return;
       const mark = st.meta.appliedNudges.length;
-      for (const id of n.beings ?? []) applyNudge(st, lens, { type: 'move', being: id, place: p.id, id: `${n.id}.g${id}`, t: n.t });
+      const crowd = Array.isArray(n.beings) ? n.beings : [];
+      for (const id of crowd) applyNudge(st, lens, { type: 'move', being: id, place: p.id, id: `${n.id}.g${id}`, t: n.t });
       st.meta.appliedNudges.length = mark;
       for (const a of present(st, p.id)) for (const b of present(st, p.id)) if (a.id < b.id) { const bd = bond(st, a.id, b.id); bd.met = Math.max(1, bd.met); bd.trust = clamp(bd.trust + 0.08, -1, 1); }
-      logEvent(st, { type: 'gathering', where: p.id, who: (n.beings ?? []).slice(0, 6), weight: 3, hand: true, nudge: n.id, text: lens.hand.gathering?.(p, (n.beings ?? []).length) ?? `A crowd gathers at the ${p.name}.` });
+      logEvent(st, { type: 'gathering', where: p.id, who: crowd.slice(0, 6), weight: 3, hand: true, nudge: n.id, text: lens.hand.gathering?.(p, crowd.length) ?? `A crowd gathers at the ${p.name}.` });
       return;
     }
     case 'drama': {
@@ -982,7 +987,7 @@ export function applyNudge(st, lens, n) {
       const b = beingById(st, n.being);
       if (!b || b.gone) return;
       oddity(st, lens, b, placeById(st, b.at), 'stirred', n);
-      b.oddities += (n.amount ?? 1.5) - 1;
+      b.oddities += (Number.isFinite(n.amount) ? clamp(n.amount, 0, st.tuning.nudges.maxStir) : 1.5) - 1;
       logEvent(st, { type: 'stir', who: [b.id], where: b.at, weight: 1.2, hand: true, nudge: n.id, text: lens.hand.stir?.(b) ?? `${b.name} looks up, suddenly sure of something.` });
       return;
     }
@@ -1126,16 +1131,34 @@ export function burn(st, lens, p, byHand) {
 }
 
 // ---------------------------------------------------------------- replay (remove a nudge, re-run history)
-export function runTo(lens, seed, nudges, tick, tuning, from) {
+// A replay you can run in slices (so a page can show progress instead of freezing). runTo is the one-shot form.
+export function replayer(lens, seed, nudges, tick, tuning, from) {
   const st = from ? structuredClone(from) : createWorld(lens, seed, tuning);
   const queue = [...nudges].filter((n) => !n.removed).sort((a, b) => a.t - b.t || a.id - b.id);
   let qi = 0;
   while (qi < queue.length && queue[qi].t < st.tick) qi++;
-  while (st.tick < tick) {
-    while (qi < queue.length && queue[qi].t === st.tick) applyNudge(st, lens, queue[qi++]);
-    step(st, lens);
-  }
-  return st;
+  const t0 = st.tick;
+  return {
+    st,
+    get done() { return st.tick >= tick; },
+    get progress() { return tick <= t0 ? 1 : Math.min(1, (st.tick - t0) / (tick - t0)); },
+    run(maxTicks = Infinity) {
+      for (let i = 0; i < maxTicks && st.tick < tick; i++) {
+        while (qi < queue.length && queue[qi].t === st.tick) {
+          const n = queue[qi++];
+          try { applyNudge(st, lens, n); } catch (err) { st.meta.badNudges = (st.meta.badNudges ?? 0) + 1; } // the same touch fails the same way every replay
+        }
+        step(st, lens);
+      }
+      return st.tick >= tick;
+    },
+  };
+}
+
+export function runTo(lens, seed, nudges, tick, tuning, from) {
+  const r = replayer(lens, seed, nudges, tick, tuning, from);
+  r.run();
+  return r.st;
 }
 
 export function fingerprint(st) {
