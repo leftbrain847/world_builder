@@ -61,3 +61,19 @@ test('newborns inherit a head start in their parents\' best skills and are famil
   assert.ok(kid.skills[best].level >= 2);
   assert.ok(st.events.some((e) => e.type === 'birth'));
 });
+
+test('dynasty trophies: an heir is born to someone you ran, then you run the heir', () => {
+  const st = createWorld(lens, 'dyn');
+  const [a, b] = st.beings.filter((x) => x.age >= 20 && x.age <= 42);
+  applyNudge(st, lens, { id: 1, t: st.tick, type: 'possess', being: a.id });
+  const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+  st.bonds[k] = { trust: 0.9, grudge: 0, met: 5, kin: 0, romance: 1, couple: true };
+  st.tuning.life.birthChancePerDay = 1;
+  run(st, TICKS_PER_DAY + 6);
+  const kid = st.beings.find((x) => x.parents?.includes(a.id));
+  assert.ok(kid);
+  assert.ok(st.meta.milestones.heir_born);
+  applyNudge(st, lens, { id: 2, t: st.tick, type: 'possess', being: kid.id });
+  run(st, 7);
+  assert.ok(st.meta.milestones.dynasty);
+});

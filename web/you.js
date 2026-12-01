@@ -171,6 +171,7 @@ export function makeYou(h) {
     if (a === 'tree') { openSkill = openSkill === t.dataset.skill ? null : t.dataset.skill; return true; }
     if (a === 'choose') { const b0 = me(); const before = Object.fromEntries(Object.entries(b0.skills).map(([k, v]) => [k, v.xp])); h.nudge({ type: 'choose', option: t.dataset.opt }); showOutcome(me(), before); return true; }
     if (a === 'close') { closeModal(); return true; }
+    if (a === 'succeed') { closeModal(); possess(Number(t.dataset.id)); return true; }
     if (a === 'road') { h.nudge({ type: 'ambition', arc: t.dataset.arc || null }); return true; }
     if (a === 'perk') { h.nudge({ type: 'perk', skill: t.dataset.skill, level: Number(t.dataset.level), option: t.dataset.opt }); closeModal(); return true; }
     if (a === 'act') { h.nudge({ type: 'act', kind: t.dataset.kind, target: Number(t.dataset.target) }); reportAct(); return true; }
@@ -208,7 +209,12 @@ export function makeYou(h) {
   // called every frame: spot XP gains, level-ups and pending perk choices for the possessed
   function tick(now) {
     const b = me();
-    if (!b) { lastXp = null; lastPossessed = null; return; }
+    if (!b) {
+      // the person you ran has died: offer to carry on as someone in their line
+      const gone = lastPossessed != null ? h.B(lastPossessed) : null;
+      if (gone?.gone) { if (modalOpen && modalOpen !== 'succession') closeModal(); if (!modalOpen) openSuccession(gone); }
+      lastXp = null; lastPossessed = null; return;
+    }
     if (lastPossessed !== b.id) { lastPossessed = b.id; lastXp = null; }
     const xs = Object.fromEntries(Object.entries(b.skills).map(([k, v]) => [k, v.xp]));
     const ls = Object.fromEntries(Object.entries(b.skills).map(([k, v]) => [k, v.level]));
@@ -251,6 +257,23 @@ export function makeYou(h) {
     el.hidden = false; modalOpen = true;
     h.pause(true);
   }
+  function heirsOf(b) {
+    const w = h.world;
+    const ids = new Set([...(b.children ?? []), ...(b.parents ?? [])]);
+    for (const k in w.bonds) { const bd = w.bonds[k]; if (!bd.couple && !bd.kin) continue; const [x, y] = k.split('|').map(Number); if (x === b.id) ids.add(y); if (y === b.id) ids.add(x); }
+    return [...ids].map(h.B).filter((o) => o && !o.gone).sort((x, y) => (b.children?.includes(y.id) ? 1 : 0) - (b.children?.includes(x.id) ? 1 : 0) || totalLevel(y) - totalLevel(x));
+  }
+  function openSuccession(b) {
+    const heirs = heirsOf(b);
+    const el = document.querySelector('#modal');
+    el.querySelector('.card').innerHTML = `<p class="muted" style="margin:0">Day ${Math.floor((b.died ?? h.world.tick) / TICKS_PER_DAY) + 1}</p><h2 class="disp">${esc(b.name)} has died</h2>
+      <p class="mtext">${esc(b.name)} was ${b.age}. ${esc(lens.rankOf(totalLevel(b)))}, total level ${totalLevel(b)}. Everything you built in them is gone with them, except what they left behind.</p>
+      ${heirs.length ? `<p class="muted" style="margin:0 0 6px">Carry on as someone in their family:</p><div class="mopts">${heirs.slice(0, 4).map((o) => `<button class="perk pick" data-you="succeed" data-id="${o.id}"><b>${esc(o.name)}</b><span>${b.children?.includes(o.id) ? 'Their child' : b.parents?.includes(o.id) ? 'Their parent' : 'Family'} · age ${o.age} · total ${totalLevel(o)}</span></button>`).join('')}</div>` : '<p class="muted">They left no family.</p>'}
+      <div class="tools"><button class="btn" data-you="close">Let them rest</button></div>`;
+    el.hidden = false; modalOpen = 'succession';
+    h.pause(true);
+  }
+
   function openMoment(b, m) {
     const el = document.querySelector('#modal');
     el.querySelector('.card').innerHTML = `<p class="muted" style="margin:0">${esc(b.name)} · ${esc(h.whereNow(b))}</p><h2 class="disp">${esc(m.title)}</h2>
