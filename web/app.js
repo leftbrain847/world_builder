@@ -191,18 +191,19 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const ALLOW_3D = !(import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET === 'play');
   // the drop-in street needs its asset folder (public/street), which only the hosted build serves
   const STREET_OK = CFG.street && ALLOW_3D && import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET !== 'play';
-  let street = null;
+  let street = null, streetSeq = 0;
   function openStreet(b) {
-    if (!b || street) return;
+    if (!b || !$('#street').hidden) return;
+    const tok = ++streetSeq;
     const el = $('#street'); el.hidden = false; $('#streetname').textContent = b.name; $('#streetwait').hidden = false;
     const wasSpeed = speed; setSpeed(0);
-    const close = () => { street?.dispose(); street = null; el.hidden = true; setSpeed(wasSpeed); };
+    const close = () => { streetSeq++; street?.dispose(); street = null; el.hidden = true; setSpeed(wasSpeed); };
     $('#streetclose').onclick = close;
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
-      import('./street3d.js').then(({ mountStreet }) => mountStreet(el, { base: `${import.meta.env.BASE_URL}street/`, being: b, onReady: () => { $('#streetwait').hidden = true; } }))
-        .then((s) => { if (el.hidden) s.dispose(); else street = s; })
-        .catch((err) => { console.warn('street view unavailable', err); close(); toast("This device can't open the street view."); });
+      import('./street3d.js').then(({ mountStreet }) => mountStreet(el, { base: `${import.meta.env.BASE_URL}street/`, being: b, onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; } }))
+        .then((s) => { if (tok !== streetSeq || el.hidden) s.dispose(); else street = s; })
+        .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; close(); toast("This device can't open the street view."); });
     }
   }
   function layout() {
@@ -768,7 +769,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (world.possessed != null) $('#hint').hidden = true;
     if (tab === 'you' && world.possessed != null) dirty = true;
     $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
-    draw(speed > 0 ? Math.min(1, acc) : 1, now);
+    if ($('#street').hidden) draw(speed > 0 ? Math.min(1, acc) : 1, now); // the full-screen street covers the city: don't paint both
     const interacting = ['q', 'sort', 'wish'].includes(document.activeElement?.id);
     if (dirty && !interacting && !you.isModal() && now - lastRender > (tab === 'look' || tab === 'you' ? 700 : 1200)) { dirty = false; render(); }
     if (now - saveAt > 10000) { saveAt = now; save(); }

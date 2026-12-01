@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { lookFor, LOOKS } from '../web/street_cast.js';
 
 const DIR = new URL('../public/street/', import.meta.url).pathname;
-const BUDGET_MB = 40;
+const BUDGET_MB = 50;
 const manifest = JSON.parse(readFileSync(join(DIR, 'manifest.json'), 'utf8'));
 const credits = readFileSync(join(DIR, 'CREDITS.md'), 'utf8');
 
@@ -22,7 +22,11 @@ test('every file the street loads exists', () => {
     for (const u of [...(gltf.buffers ?? []), ...(gltf.images ?? [])].map((x) => x.uri).filter(Boolean)) assert.ok(existsSync(join(DIR, 'models', p, u)), `${p}: ${u}`);
   }
   for (const c of manifest.people) {
-    assert.ok(existsSync(join(DIR, 'people', `${c}.glb`)), c);
+    const g = join(DIR, 'people', c, `${c}.gltf`); assert.ok(existsSync(g), c);
+    const gltf = JSON.parse(readFileSync(g, 'utf8'));
+    // the host CSP has no 'wasm-unsafe-eval' and no blob:, so no meshopt/draco and no images embedded in buffers
+    for (const ext of ['EXT_meshopt_compression', 'KHR_draco_mesh_compression']) assert.ok(!(gltf.extensionsUsed ?? []).includes(ext), `${c} uses ${ext}`);
+    for (const im of gltf.images ?? []) { assert.ok(im.uri && !im.uri.startsWith('data:'), `${c} has an embedded image`); assert.ok(existsSync(join(DIR, 'people', c, im.uri)), `${c}: ${im.uri}`); }
     const meta = JSON.parse(readFileSync(join(DIR, 'people', `${c}.json`), 'utf8'));
     for (const clip of ['walk', 'walk2', 'idle', 'talk']) assert.ok(meta.clips[clip], `${c} has ${clip}`);
     assert.ok(meta.clips.walk2.speed > 0.3 && meta.clips.walk2.speed < 2, `${c} walks at a human pace`);
@@ -36,6 +40,8 @@ test(`the asset folder stays under ${BUDGET_MB} MB`, () => {
 
 test('every asset is credited', () => {
   for (const name of [...manifest.tex, ...manifest.props]) assert.ok(credits.includes(name), `${name} missing from CREDITS.md`);
+  const cast = readFileSync(new URL('../tools/street/cast.py', import.meta.url), 'utf8');
+  for (const m of cast.matchAll(/(?:W|HAIR)\('([a-z0-9_]+\/)[a-z]+\/([A-Za-z0-9_-]+)\//g)) assert.ok(credits.includes(m[1] + m[2]), `${m[1]}${m[2]} missing from CREDITS.md`);
   assert.match(credits, /mocap\.cs\.cmu\.edu/);
 });
 

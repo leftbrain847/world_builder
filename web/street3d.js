@@ -16,7 +16,6 @@ import { CSM } from 'three/addons/csm/CSM.js';
 import { makeTruck } from './street_truck.js';
 import { lookFor } from './street_cast.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 export const CFG = {
   sky: 'kloofendal_48d_partly_cloudy_puresky_2k',
@@ -406,7 +405,7 @@ export async function buildStreet(renderer, opts = {}) {
     const plain = new THREE.Mesh(new THREE.CircleGeometry(430, 48), M.ground); plain.rotation.x = -Math.PI / 2; plain.position.y = -0.03; plain.receiveShadow = true; scene.add(plain);
   }
   // props
-  const gl = new GLTFLoader(); gl.setMeshoptDecoder(MeshoptDecoder);
+  const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
   const load = async (n) => (await gl.loadAsync(`${A}models/${n}/${n}_1k.gltf`)).scene;
   const P = {};
   await Promise.all((opts.props || ['street_lamp_01', 'fire_hydrant', 'metal_trash_can', 'wooden_barrels_01', 'wooden_crate_01', 'painted_wooden_bench', 'cardboard_box_01', 'trashbag', 'hand_truck', 'water_manhole_cover', 'barrel_03', 'barrel_stove', 'folding_wooden_stool', 'ladder_sectioned_01', 'wooden_crate_02']).map(async (k) => { P[k] = await load(k); }));
@@ -464,7 +463,7 @@ export async function buildStreet(renderer, opts = {}) {
   // people
   const people = [];
   const mixers = [];
-  const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(`${A}people/${m}.glb`)));
+  const models = await Promise.all((opts.models || ['walter']).map((m) => gl.loadAsync(`${A}people/${m}/${m}.gltf`)));
   models.forEach((g, i) => { g.userData.name = (opts.models || ['walter'])[i]; });
   const meta = await Promise.all((opts.models || ['walter']).map((m) => fetch(`${A}people/${m}.json`).then((x) => x.json())));
   const prep = (root) => root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
@@ -562,6 +561,7 @@ export async function mountStreet(host, { base, being, onReady } = {}) {
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = CFG.exposure;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.domElement.className = 'street3d'; host.appendChild(renderer.domElement);
+  try {
   const heroModel = lookFor(being || {}, manifest.people);
   const models = [heroModel, ...manifest.people.filter((m) => m !== heroModel)];
   const st = await buildStreet(renderer, { base, models, props: manifest.props, people: small ? 28 : 50, keepOut: [[CFG.street.half + 1.6, 0, 6]] });
@@ -600,4 +600,5 @@ export async function mountStreet(host, { base, being, onReady } = {}) {
     hero: heroModel,
     dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); comp.dispose?.(); renderer.dispose(); renderer.forceContextLoss?.(); },
   };
+  } catch (err) { renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
 }

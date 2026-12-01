@@ -10,10 +10,13 @@ run it by hand when the cast, clips or materials change, then commit the packed 
 3. `cast.py [names]`: builds each townsperson with `build_human.py` in headless Blender (`pip install bpy`):
    MakeHuman body + targets + clothes, the cmu_mb rig, mocap retargeted with full bone-frame alignment, loops found
    automatically, planted feet locked with two-bone IK, knee bend relaxed, per-frame grounding.
-4. `pack.py <out>`: 1k JPG materials, a 1k HDRI, props, the cast; then compress people with
-   `gltf-transform optimize --compress meshopt --texture-compress webp --texture-size 512`.
+4. `pack.py <out>`: 1k JPG materials, a 1k HDRI, props, the cast; then write each person as a folder with
+   `gltf-transform optimize in.glb people/<name>/<name>.gltf --compress quantize --texture-compress webp --texture-size 512`.
+   Never meshopt or draco (their decoders need WebAssembly) and never images inside a .glb (three loads those as
+   blob: URLs): the host CSP allows neither, and the street would fail only on the real host.
 
 ## Tests
+- `csp_smoke.cjs [phone]` after `npm run build`: serves dist/friends with the platform's real CSP and opens the street; fails on any violation.
 - `tests/street_assets.test.mjs` (runs with `npm test`): files present, size budget, credits, casting.
 - `slide.sh`: foot-slide test on the animation (serve the work folder, open `lab/char.html`); pass = median slide < 0.05 m/s.
 - `metrics.py ref shots...`: image statistics against reference frames; `blind.py`: a shuffled, HUD-masked set for a
