@@ -21,6 +21,40 @@ def tb(v): return v @ C.T
 
 # ---------------- human + rig
 H = Human(spec['mpfb_data'], spec['targets'])
+
+# ---------------- relaxed hands: MakeHuman's rest hand is flat with the fingers spread, and the CMU rig has a single
+# finger bone, so a curl reads as a claw. Pose each finger joint into a soft rest curl with the full-hand
+# game_engine rig and bake it into the base mesh before anything else is fitted to it.
+HR = spec.get('relax_hands')
+if HR:
+    from scipy.spatial.transform import Rotation as Rr
+    gb, gw = H.rig('game_engine')
+    V0 = H.v.copy(); acc = np.zeros_like(V0); wsum = np.zeros(len(V0))
+    for sd, sg in (('l', 1), ('r', -1)):
+        idx_h, pin_h = gb[f'index_01_{sd}']['head'], gb[f'pinky_01_{sd}']['head']
+        along = gb[f'middle_01_{sd}']['tail'] - gb[f'middle_01_{sd}']['head']; along /= np.linalg.norm(along)
+        across = idx_h - pin_h; across -= (across @ along) * along; across /= np.linalg.norm(across)
+        for fing, angs in HR.items():
+            T = (np.eye(3), np.zeros(3))  # cumulative world transform x -> R x + t
+            ad = spec.get('relax_spread', {}).get(fing, 0.0)
+            if ad:  # close the fan: turn the finger root toward the middle finger, sign picked by geometry
+                pn = np.cross(along, across); pn /= np.linalg.norm(pn)
+                h0 = gb[f'{fing}_01_{sd}']['head']; tip = gb[f'{fing}_03_{sd}']['tail']; mt = gb[f'middle_03_{sd}']['tail']
+                if fing == 'thumb': mt = gb[f'index_02_{sd}']['head']
+                best = min((1, -1), key=lambda z: np.linalg.norm(Rr.from_rotvec(np.radians(ad) * z * pn).as_matrix() @ (tip - h0) + h0 - mt))
+                R0 = Rr.from_rotvec(np.radians(ad) * best * pn).as_matrix(); T = (R0, h0 - R0 @ h0)
+            for k, a in enumerate(angs):
+                b = gb[f'{fing}_0{k + 1}_{sd}']; h = T[0] @ b['head'] + T[1]
+                axis = across if fing != 'thumb' else along
+                R = Rr.from_rotvec(np.radians(a) * sg * spec.get('relax_sign', 1) * axis).as_matrix()
+                T = (R @ T[0], R @ (T[1] - h) + h)
+                w = np.zeros(len(V0))
+                vw = gw.get(b.__class__ and f'{fing}_0{k + 1}_{sd}')
+                if vw is None: continue
+                w[vw[:, 0].astype(int)] = vw[:, 1]
+                acc += w[:, None] * (V0 @ T[0].T + T[1]); wsum += w
+    H.v = acc + (1 - wsum)[:, None] * V0
+    print('relaxed hands; moved verts', int((wsum > 1e-3).sum()))
 bones, weights = H.rig('cmu_mb')
 proxies = [Proxy(os.path.join(spec['assets'], p['file']), H) for p in spec['proxies']]
 deleted = set().union(*[p.delete for p in proxies]) if proxies else set()
@@ -122,6 +156,36 @@ for n in order:
 bpy.ops.object.mode_set(mode='OBJECT')
 for ob in objs:
     ob.parent = rig; md = ob.modifiers.new('arm', 'ARMATURE'); md.object = rig
+
+# ---------------- relaxed rest pose: MakeHuman binds in an A-pose, and linear-blend skinning then bunches the
+# shoulder into a raised shelf when the arms hang. Re-pose the arms down (and the clavicles a touch) with
+# volume-preserving (dual-quaternion) skinning, bake that into the meshes, and make it the new rest pose.
+RA = spec.get('rest_arms')  # target degrees below horizontal for the upper arm
+if RA is not None:
+    from mathutils import Matrix as M_, Vector as V_
+    import math as m_
+    bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode='POSE')
+    def turn(pb, deg, sg):
+        h = rig.matrix_world.inverted() @ (rig.matrix_world @ pb.head)
+        R = M_.Translation(h) @ M_.Rotation(m_.radians(sg * deg), 4, 'Y') @ M_.Translation(-h)
+        pb.matrix = R @ pb.matrix; bpy.context.view_layer.update()
+    for side, sg in (('Left', 1), ('Right', -1)):
+        cl = rig.pose.bones[side + 'Shoulder']; turn(cl, spec.get('rest_clav', 0.0), sg)
+        ua = rig.pose.bones[side + 'Arm']; d = ua.tail - ua.head
+        cur = m_.degrees(m_.atan2(-d.z, abs(d.x)))
+        turn(ua, RA - cur, sg)
+        print('rest arm', side, round(cur, 1), '->', RA)
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for ob in objs:
+        ob.modifiers['arm'].use_deform_preserve_volume = True
+        bpy.context.view_layer.objects.active = ob; bpy.ops.object.modifier_apply(modifier='arm')
+    bpy.context.view_layer.objects.active = rig; bpy.ops.object.mode_set(mode='POSE')
+    bpy.ops.pose.armature_apply(selected=False); bpy.ops.object.mode_set(mode='EDIT')
+    for n in order:
+        eb = arm.edit_bones[n]; bones[n]['head'] = np.array(eb.head) @ C; bones[n]['tail'] = np.array(eb.tail) @ C
+    bpy.ops.object.mode_set(mode='OBJECT')
+    for ob in objs:
+        md = ob.modifiers.new('arm', 'ARMATURE'); md.object = rig
 
 REST = {n: Matrix(arm.bones[n].matrix_local) for n in order}
 

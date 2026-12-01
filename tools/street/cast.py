@@ -11,16 +11,16 @@ CLIPS = {
 SHAPE = [['torso/measure-shoulder-dist-decr.target.gz', 0.8], ['torso/torso-vshape-decr.target.gz', 0.4], ['neck/measure-neck-height-incr.target.gz', 0.25]]
 for sd in 'lr':
     SHAPE += [[f'hands/{sd}-hand-scale-decr.target.gz', 0.55], [f'arms/{sd}-upperarm-shoulder-muscle-decr.target.gz', 0.6], [f'arms/{sd}-upperarm-scale-horiz-decr.target.gz', 0.3], [f'arms/{sd}-upperarm-fat-decr.target.gz', 0.3]]
-SEXSHAPE = {'m': [['torso/torso-muscle-pectoral-decr.target.gz', 0.4]], 'f': [['breast/breast-point-decr.target.gz', 1.0], ['breast/nipple-point-decr.target.gz', 1.0]]}
+SEXSHAPE = {'m': [['torso/torso-muscle-pectoral-incr.target.gz', 0.35], ['torso/measure-frontchest-dist-decr.target.gz', 0.3]], 'f': [['breast/breast-point-decr.target.gz', 1.0], ['breast/nipple-point-decr.target.gz', 1.0]]}
 STYLE_CLIPS = {
   'm': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
-        'idle': {'file': '137/137_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
+        'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
   'f': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
-        'idle': {'file': '137/137_23.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
+        'idle': {'file': '111/111_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
   'o': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
-        'idle': {'file': '137/137_28.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
+        'idle': {'file': '077/77_02.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}},
 }
-CURL = {"LeftHandFinger1": [[0, 0, 1], 62], "RightHandFinger1": [[0, 0, 1], -62]}
+CURL = {"LeftHandFinger1": [[0, 0, 1], 12], "RightHandFinger1": [[0, 0, 1], -12]}
 def face(sex):
     return [{"file": f"eyebrows/{'eyebrow001' if sex == 'm' else 'eyebrow010'}/{'eyebrow001' if sex == 'm' else 'eyebrow010'}.mhclo", "name": "brows", "alpha": True},
             {"file": "eyelashes/eyelashes01/eyelashes01.mhclo", "name": "lashes", "alpha": True},
@@ -29,6 +29,8 @@ def C(file, name, **k): return {"file": file, "name": name, **k}
 CAST = {
   'mannequin': dict(t=[[M + 'universal-male-young-averagemuscle-averageweight.target.gz', 1], [M + 'caucasian-male-young.target.gz', 1]],
                     skin='skins/young_caucasian_male/young_caucasian_male.mhmat', sex='m', p=[]),
+  'mannequin_f': dict(t=[[M + 'universal-female-young-averagemuscle-averageweight.target.gz', 1], [M + 'caucasian-female-young.target.gz', 1]],
+                    skin='skins/young_caucasian_female/young_caucasian_female.mhmat', sex='f', p=[]),
   'walter': dict(t=[[M + 'universal-male-young-averagemuscle-averageweight.target.gz', 1], [M + 'caucasian-male-young.target.gz', 1]],
                  skin='skins/young_caucasian_male/young_caucasian_male.mhmat', sex='m',
                  p=[C('clothes/male_worksuit01/male_worksuit01.mhclo', 'suit', rough=0.85), C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True),
@@ -111,9 +113,12 @@ CAST.update({
 def spec(name, c):
     return {"mpfb_data": f"{S}/mh/mpfb2/src/mpfb/data", "assets": f"{S}/mh/assets", "mocap": f"{S}/mocap/cmu-mocap/data",
             "out": f"{S}/ps4/build/{name}.glb", "skin": c['skin'], "proxies": c['p'] + face(c['sex']),
-            "clips": STYLE_CLIPS[c.get('style', c['sex'])], "curl": CURL, "splay": 1.2, "knee_relax": 14.0, "ground_each_frame": True, "hat_clip": 0.04, "tex_max": int(os.environ.get("TEXMAX", "1024")), "damp": {"LHipJoint": 0.0, "RHipJoint": 0.0, "LeftShoulder": 0.35, "RightShoulder": 0.35, "LThumb": 0.3, "RThumb": 0.3},
+            "clips": STYLE_CLIPS[c.get('style', c['sex'])], "curl": CURL, "splay": 1.2, "knee_relax": 14.0, "ground_each_frame": True, "hat_clip": 0.04, "tex_max": int(os.environ.get("TEXMAX", "1024")), "damp": {"LHipJoint": 0.0, "RHipJoint": 0.0, "LeftShoulder": 0.0, "RightShoulder": 0.0, "LThumb": 0.3, "RThumb": 0.3},
             "follow": {"LeftHand": "LeftForeArm", "RightHand": "RightForeArm", "LeftFingerBase": "LeftForeArm", "RightFingerBase": "RightForeArm", "LeftHandFinger1": "LeftForeArm", "RightHandFinger1": "RightForeArm"},
-            "targets": c['t'] + SHAPE + SEXSHAPE[c['sex']]}
+            "targets": c['t'] + SHAPE + SEXSHAPE[c['sex']],
+            "rest_arms": 70, "rest_clav": 4, "relax_sign": -1,
+            "relax_hands": {"index": [14, 24, 14], "middle": [16, 26, 16], "ring": [20, 30, 16], "pinky": [24, 32, 16], "thumb": [0, 0, 0]},
+            "relax_spread": {"index": 4, "ring": 4, "pinky": 8, "thumb": 18}}
 
 if __name__ == '__main__':
     names = sys.argv[1:] or list(CAST)

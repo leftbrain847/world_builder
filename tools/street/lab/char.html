@@ -17,7 +17,7 @@ Object.assign(sun.shadow.camera, { left: -5, right: 5, top: 5, bottom: -5 }); sc
 const g = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.MeshStandardMaterial({ color: 0x777066, roughness: 0.9 }));
 g.rotation.x = -Math.PI / 2; g.receiveShadow = true; scene.add(g);
 const names = (q.get('m') || 'walter').split(',');
-const gls = await Promise.all(names.map((n) => new GLTFLoader().loadAsync('/build/' + n + '.glb')));
+const gls = await Promise.all(names.map((n) => new GLTFLoader().loadAsync((q.get('src') ? '/pubstreet/people/' + n + '/' + n + '.gltf' : '/' + (q.get('dir') || 'build') + '/' + n + '.glb'))));
 const mixers = [];
 gls.forEach((g2, i) => { g2.scene.position.x = (i - (gls.length - 1) / 2) * 0.85; if (i) { scene.add(g2.scene); const mx = new THREE.AnimationMixer(g2.scene); mx.clipAction(g2.animations.find((a) => a.name === (q.get('clip') || 'walk'))).play(); mixers.push(mx);
   g2.scene.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.frustumCulled = false; if (/hair|brows|lashes/.test(o.name)) { o.material.alphaTest = 0.5; o.material.side = THREE.DoubleSide; } } }); } });
@@ -31,10 +31,14 @@ const clip = gl.animations.find((a) => a.name === (q.get('clip') || 'walk')) || 
 const act = mixer.clipAction(clip); if (!q.has('rest')) act.play();
 const cam = new THREE.PerspectiveCamera(+q.get('fov') || 30, W / H, 0.05, 100);
 const view = q.get('view') || 'front';
-const P = { front: [0, 1.0, 4.2], side: [4.2, 1.0, 0], back: [0, 1.6, -3.5], face: [0, 1.62, 0.9], hat: [0.9, 1.95, 0.9], hand: [0.45, 1.1, 0.75], q34: [2.2, 1.3, 3.0] }[view];
-cam.position.set(...P); cam.lookAt(0, /face|hat/.test(view) ? 1.62 : view === 'hand' ? 1.0 : 0.95, 0);
+const P = { front: [0, 1.0, 4.2], side: [4.2, 1.0, 0], back: [0, 1.6, -3.5], face: [0, 1.62, 0.9], hat: [0.9, 1.95, 0.9], chest: [0, 1.4, 2.2], chest34: [1.3, 1.45, 1.8], hand: [0.45, 1.1, 0.75], q34: [2.2, 1.3, 3.0] }[view];
+cam.position.set(...P); cam.lookAt(0, /chest/.test(view) ? 1.3 : /face|hat/.test(view) ? 1.62 : view === 'hand' ? 1.0 : 0.95, 0);
 window.__info = { clips: gl.animations.map((a) => [a.name, a.duration, a.tracks.length]) };
-window.renderAt = (t) => { mixer.setTime(t); mixers.forEach((m) => m.setTime(t)); r.render(scene, cam); return true; };
+const LY = /chest/.test(view) ? 1.3 : /face|hat/.test(view) ? 1.62 : view === 'hand' ? 1.0 : 0.95;
+window.renderAt = (t) => { mixer.setTime(t); mixers.forEach((m) => m.setTime(t));
+  if (q.has('track')) { man.updateMatrixWorld(true); let hp = null; man.traverse((o) => { if (o.isBone && o.name === (q.get('tb') || 'Hips')) { hp = new THREE.Vector3(); o.getWorldPosition(hp); } });
+    if (hp && q.get('tb')) { const o = (q.get('off') || '0.3,0,0.5').split(',').map(Number); cam.position.set(hp.x + o[0], hp.y + o[1], hp.z + o[2]); cam.lookAt(hp); } else if (hp) { cam.position.set(P[0] + hp.x, P[1], P[2] + hp.z); cam.lookAt(hp.x, LY, hp.z); } }
+  r.render(scene, cam); return true; };
 window.footY = (t) => { mixer.setTime(t); man.updateMatrixWorld(true); const out = {}; man.traverse((o) => { if (o.isBone && new RegExp(q.get("bones") || "ToeBase|Foot$|Hips").test(o.name)) { const v = new THREE.Vector3(); o.getWorldPosition(v); out[o.name] = v.toArray(); } }); return out; };
 window.__ready = true;
 </script>
