@@ -922,7 +922,8 @@ export function applyNudge(st, lens, n) {
     }
     case 'ambition': {
       const b = beingById(st, st.possessed);
-      if (b) setAmbition(st, lens, b, n.arc);
+      if (b && n.arc == null) b.ambition = null; // back to choosing; progress on every road is kept
+      else if (b) setAmbition(st, lens, b, n.arc);
       return;
     }
     case 'choose': {

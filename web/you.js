@@ -167,7 +167,7 @@ export function makeYou(h) {
     if (a === 'tree') { openSkill = openSkill === t.dataset.skill ? null : t.dataset.skill; return true; }
     if (a === 'choose') { const b0 = me(); const before = Object.fromEntries(Object.entries(b0.skills).map(([k, v]) => [k, v.xp])); h.nudge({ type: 'choose', option: t.dataset.opt }); showOutcome(me(), before); return true; }
     if (a === 'close') { closeModal(); return true; }
-    if (a === 'road') { if (t.dataset.arc) h.nudge({ type: 'ambition', arc: t.dataset.arc }); else { const b = me(); if (b) b.ambition = null; } return true; }
+    if (a === 'road') { h.nudge({ type: 'ambition', arc: t.dataset.arc || null }); return true; }
     if (a === 'perk') { h.nudge({ type: 'perk', skill: t.dataset.skill, level: Number(t.dataset.level), option: t.dataset.opt }); closeModal(); return true; }
     if (a === 'act') { h.nudge({ type: 'act', kind: t.dataset.kind, target: Number(t.dataset.target) }); reportAct(); return true; }
     if (a === 'solo') { h.nudge({ type: 'solo', act: t.dataset.act }); reportAct(); return true; }

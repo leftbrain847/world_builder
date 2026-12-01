@@ -133,3 +133,13 @@ test('ambitions: choose a road, steps pay out as they are met, and a finished ro
   assert.ok(st.events.some((e) => e.type === 'arc_done'));
   assert.equal(me.ambition, null);
 });
+
+test('changing roads is a replayable touch too', () => {
+  const start = lens.startHour * 6;
+  const me = createWorld(lens, 'road').beings[3].id;
+  const ns = [{ id: 1, t: start + 1, type: 'possess', being: me }, { id: 2, t: start + 2, type: 'ambition', arc: 'saint' }, { id: 3, t: start + 3, type: 'ambition', arc: null }];
+  const st = runTo(lens, 'road', ns, start + 10);
+  const b = st.beings.find((x) => x.id === me);
+  assert.equal(b.ambition, null);
+  assert.equal(b.arcs.saint, 0);
+});

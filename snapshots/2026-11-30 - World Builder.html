@@ -1441,7 +1441,8 @@ body{margin:0}
       }
       case "ambition": {
         const b = beingById(st, st.possessed);
-        if (b) setAmbition(st, lens, b, n.arc);
+        if (b && n.arc == null) b.ambition = null;
+        else if (b) setAmbition(st, lens, b, n.arc);
         return;
       }
       case "choose": {
@@ -1736,11 +1737,7 @@ body{margin:0}
         return true;
       }
       if (a === "road") {
-        if (t3.dataset.arc) h.nudge({ type: "ambition", arc: t3.dataset.arc });
-        else {
-          const b = me();
-          if (b) b.ambition = null;
-        }
+        h.nudge({ type: "ambition", arc: t3.dataset.arc || null });
         return true;
       }
       if (a === "perk") {
