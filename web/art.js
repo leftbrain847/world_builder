@@ -10,7 +10,7 @@ export const ART = {
   noWindows: ['park', 'docks', 'railyard'],
   rainDrops: 110,
   rainSpeed: 0.9, // screen heights per second
-  night: { from: 18, to: 7, full: 20, dawn: 5, max: 0.32 },
+  night: { from: 18, to: 7, full: 20, dawn: 5, max: 0.38 },
 };
 
 // how dark the sky is at a fractional hour (0..ART.night.max)
