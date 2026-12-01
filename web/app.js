@@ -569,7 +569,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn on" id="eraok">The next decade</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
-    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
   }
   // a life, start to now, as a card you can copy and send to someone
   function openStory(b) {
@@ -582,7 +582,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn on" id="storyok">Close</button><button class="btn" id="storycopy">Copy as text</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
-    $('#storyok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+    $('#storyok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
     $('#storycopy').addEventListener('click', (ev) => {
       const btn = ev.currentTarget;
       Promise.resolve().then(() => navigator.clipboard.writeText(s.text)).then(() => { btn.textContent = 'Copied'; }, () => { btn.textContent = "Couldn't copy here"; });

@@ -64,3 +64,21 @@ test('taking someone over goes into their story', async () => {
   applyNudge(st, lens, { id: 1, t: st.tick, type: 'possess', being: me.id });
   assert.ok(lens.lifeStory(st, me).chapters.some((c) => c.text === 'You took them over for a while.'));
 });
+
+test('debts and estates read from the right side', () => {
+  const st = createWorld(lens, 'sides');
+  const [a, b] = st.beings;
+  a.life = [{ t: 0, id: 1, type: 'forgiven', age: 30, w: 2, lead: true, with: [b.id] }];
+  b.life = [{ t: 0, id: 1, type: 'forgiven', age: 30, w: 2, lead: false, with: [a.id] }, { t: 1, id: 2, type: 'death', age: 30, w: 2.5, lead: false, with: [a.id], estate: 0 }];
+  assert.equal(lens.lifeStory(st, a).chapters[0].text, `Forgave ${b.name} a debt.`);
+  assert.equal(lens.lifeStory(st, b).chapters[0].text, `Was let off a debt by ${a.name}.`);
+  assert.equal(lens.lifeStory(st, b).chapters[1].text, `Said goodbye to ${a.name}.`);
+});
+
+test('life notes stay small: retold beats carry no copy of the headline', () => {
+  const T = city.tuning.story;
+  for (const b of city.beings) for (const n of b.life) {
+    assert.ok(!T.skip.includes(n.type), n.type);
+    if (T.retold.includes(n.type)) assert.equal(n.text, undefined);
+  }
+});
