@@ -26,6 +26,8 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #mapwrap{position:relative;min-height:0;background:var(--jade)}
 #map{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:pointer;z-index:1}
 #mapwrap .city3d{position:absolute;inset:0;display:block}
+#zoom{position:absolute;right:10px;bottom:10px;z-index:2;display:flex;flex-direction:column;gap:6px}
+#zoom button{width:40px;height:40px;border-radius:10px;border:1px solid var(--brass);background:#1d1b17d9;color:#f4efe3;font:700 22px/1 system-ui;cursor:pointer}
 #hint{position:absolute;left:50%;top:10px;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);pointer-events:none;background:#0e3a34e8;color:#f4efe3;border:1px solid var(--brass);border-radius:6px;padding:6px 10px;font-size:13px}
 #coach{display:flex;align-items:center;gap:8px;background:#1d1b17;color:#f4efe3;border-bottom:1px solid var(--coral);padding:4px 4px 4px 12px;font-size:13px;line-height:1.3}
 #coach span{flex:1}

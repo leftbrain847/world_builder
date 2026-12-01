@@ -3,7 +3,6 @@ import { makeYou } from './you.js';
 import { awayTicks } from './away.js';
 import { coachState } from './coach.js';
 import * as art from './art.js';
-import { createCity3D } from './city3d.js';
 import { encodeCity, decodeCity } from './share.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
@@ -14,6 +13,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
+    zoom3d: { start: 2.0, min: 1, max: 4.5, step: 1.35 }, // street view zoom: 1 shows the whole city
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
     sheetDefault: 2, // phones open with the panel at its middle height (1 small, 2 middle, 3 tall)
@@ -185,6 +185,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
   let city = null; // the 3D street view, when the device can draw it
+  const cam3 = { cx: null, cy: null, z: CFG.zoom3d.start }; // where the street view looks, in map cells
+  // the offline Play client stays 2D (the guard checks it has no URL text); web, friends and the sprint demo get 3D
+  const ALLOW_3D = !(import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET === 'play');
   function layout() {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
     cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
@@ -194,7 +197,16 @@ import { boomtown as lens } from '../lens/boomtown.js';
     let s = Math.min((r.width - pad * 2) / L.w, (r.height - pad * 2) / (L.h * k + roof));
     let ox = (r.width - L.w * s) / 2, oy = (r.height - L.h * s * k + roof * s) / 2;
     const rideId = world.possessed ?? (ride && sel?.kind === 'being' ? sel.id : null);
-    if (rideId != null && B(rideId)) {
+    if (city && (rideId == null || !B(rideId))) {
+      const fitW = (r.width - pad * 2) / L.w;
+      s = Math.max(s, fitW) * cam3.z;
+      if (cam3.cx == null) { cam3.cx = L.w / 2; cam3.cy = L.h * 0.38; } // open on downtown
+      ox = r.width / 2 - cam3.cx * s; oy = r.height / 2 - cam3.cy * s * k;
+      const cw = L.w * s, ch = L.h * s * k;
+      ox = cw > r.width ? Math.min(0, Math.max(r.width - cw, ox)) : (r.width - cw) / 2;
+      oy = ch > r.height ? Math.min(roof * s, Math.max(r.height - ch, oy)) : (r.height - ch + roof * s) / 2;
+      cam3.cx = (r.width / 2 - ox) / s; cam3.cy = (r.height / 2 - oy) / (s * k); // keep the centre honest after clamping
+    } else if (rideId != null && B(rideId)) {
       const b = B(rideId), z = world.possessed != null ? 2.1 : 2.4;
       s *= z;
       ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s * k;
@@ -380,25 +392,38 @@ import { boomtown as lens } from '../lens/boomtown.js';
     return world.places.find((p) => x >= p.x && x <= p.x + p.w && y >= p.y && y <= p.y + p.h);
   }
   const pt = (e) => { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const touches = new Map();
+  let pinch = null;
   cv.addEventListener('pointerdown', (e) => {
     $('#hint').hidden = true;
     const [x, y] = pt(e);
+    touches.set(e.pointerId, [x, y]);
+    if (city && touches.size === 2) { const [a, c] = [...touches.values()]; pinch = { d: Math.hypot(a[0] - c[0], a[1] - c[1]), z: cam3.z }; if (drag) clearTimeout(drag.timer); drag = null; return; }
     const b = hitBeing(x, y);
-    drag = { id: b?.id ?? null, x0: x, y0: y, x, y, lifted: false, over: null };
+    drag = { id: b?.id ?? null, x0: x, y0: y, x, y, lifted: false, over: null, pan: !b && !!city && world.possessed == null, panned: false };
     if (b) drag.timer = setTimeout(() => { if (drag && !drag.lifted) { drag.lifted = true; navigator.vibrate?.(15); dirty = true; } }, 320);
     cv.setPointerCapture(e.pointerId);
   });
   cv.addEventListener('pointermove', (e) => {
-    if (!drag) return;
     const [x, y] = pt(e);
+    if (touches.has(e.pointerId)) touches.set(e.pointerId, [x, y]);
+    if (pinch && touches.size === 2) { const [a, c] = [...touches.values()]; zoom3d(pinch.z * Math.hypot(a[0] - c[0], a[1] - c[1]) / Math.max(1, pinch.d)); return; }
+    if (!drag) return;
+    if (drag.pan && (drag.panned || Math.hypot(x - drag.x0, y - drag.y0) > 6)) {
+      drag.panned = true; ride = false;
+      cam3.cx -= (x - drag.x) / view.s; cam3.cy -= (y - drag.y) / (view.s * view.k);
+      drag.x = x; drag.y = y; layout(); return;
+    }
     drag.x = x; drag.y = y;
     if (drag.id && !drag.lifted && Math.hypot(x - drag.x0, y - drag.y0) > 10) drag.lifted = true;
     if (drag.lifted) { drag.over = hitPlace(x, y)?.id ?? null; dirty = true; }
   });
   cv.addEventListener('pointerup', (e) => {
+    touches.delete(e.pointerId); if (touches.size < 2) pinch = null;
     if (!drag) return;
     clearTimeout(drag.timer);
     const d = drag; drag = null;
+    if (d.panned) { dirty = true; return; }
     if (d.lifted) {
       if (d.over) { nudge({ type: 'move', being: d.id, place: d.over }); select('being', d.id); }
     } else {
@@ -413,7 +438,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     dirty = true;
   });
-  cv.addEventListener('pointercancel', () => { if (drag) clearTimeout(drag.timer); drag = null; dirty = true; });
+  cv.addEventListener('pointercancel', (e) => { touches.delete(e.pointerId); pinch = null; if (drag) clearTimeout(drag.timer); drag = null; dirty = true; });
+  function zoom3d(z) { cam3.z = Math.min(CFG.zoom3d.max, Math.max(CFG.zoom3d.min, z)); layout(); }
+  cv.addEventListener('wheel', (e) => { if (!city) return; e.preventDefault(); zoom3d(cam3.z * (e.deltaY < 0 ? 1.12 : 1 / 1.12)); }, { passive: false });
+  $('#zin').addEventListener('click', () => zoom3d(cam3.z * CFG.zoom3d.step));
+  $('#zout').addEventListener('click', () => zoom3d(cam3.z / CFG.zoom3d.step));
 
   function select(kind, id) {
     sel = { kind, id };
@@ -816,8 +845,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   }
 
   // ------------------------------------------------------------ the phone sheet: three heights, tap or swipe the grip
-  let sheet = CFG.sheetDefault;
-  try { sheet = Math.min(3, Math.max(1, Number(localStorage.getItem(CFG.storageKey + '.sheet')) || CFG.sheetDefault)); } catch {}
+  let sheet = CFG.view3d ? 1 : CFG.sheetDefault; // the street view gets the screen; the panel opens small
+  try { sheet = Math.min(3, Math.max(1, Number(localStorage.getItem(CFG.storageKey + '.sheet')) || sheet)); } catch {}
   function setSheet(n) {
     sheet = Math.min(3, Math.max(1, n));
     const g = $('#game'); g.classList.toggle('sheet-2', sheet === 2); g.classList.toggle('sheet-3', sheet === 3);
@@ -832,18 +861,19 @@ import { boomtown as lens } from '../lens/boomtown.js';
     setSheet(dy < -CFG.gripSwipe ? sheet + 1 : dy > CFG.gripSwipe ? sheet - 1 : sheet % 3 + 1);
   });
   // inside a page frame that already pads for the notch, the header doesn't pad again
-  try { if (parseFloat(getComputedStyle(document.documentElement).paddingTop) > 0) $('#game').classList.add('inset'); } catch {}
+  try { if (window.self !== window.top || parseFloat(getComputedStyle(document.documentElement).paddingTop) > 0 || parseFloat(getComputedStyle(document.body).paddingTop) > 0) $('#game').classList.add('inset'); } catch { $('#game').classList.add('inset'); }
 
   // ------------------------------------------------------------ boot
   let returning = false;
   try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
   lastSeenId = lastId();
   checkpoints.set(world.tick, structuredClone(world));
-  if (CFG.view3d) {
-    try {
+  if (CFG.view3d && ALLOW_3D) {
+    import('./city3d.js').then(({ createCity3D }) => {
       city = createCity3D($('#mapwrap'), world, { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] });
-      $('#mapwrap').classList.add('three');
-    } catch (err) { console.warn('3D view unavailable, using the map', err); city = null; }
+      $('#mapwrap').classList.add('three'); $('#zoom').hidden = false;
+      layout();
+    }).catch((err) => { console.warn('3D view unavailable, using the map', err); city = null; });
   }
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();

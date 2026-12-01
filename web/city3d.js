@@ -8,8 +8,8 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 
 export const CITY3D = {
-  pitchDeg: 52, // camera tilt: 90 is straight down
-  personHeight: 0.8, // in map cells; a little big, like a model railway figure, so people read on a phone
+  pitchDeg: 38, // camera tilt: 90 is straight down; low enough that facades, not roofs, fill the view
+  personHeight: 1.05, // in map cells; a little big, like a model railway figure, so people read on a phone
   heights: { home: 1.5, work: 2.1, civic: 3.0, tall: 2.6 }, // building heights in cells
   tilt: { band: 0.16, amount: 2.6 }, // tilt-shift: sharp band half-height (0..1 of screen) and blur strength
   shadowMap: 2048,
@@ -168,7 +168,9 @@ export function createCity3D(host, world, opts) {
       const side = new THREE.MeshStandardMaterial({ color: shade(civic ? '#b8ac94' : col, -0.08), roughness: 0.9 });
       const body = new THREE.Mesh(new THREE.BoxGeometry(p.w - 0.3, h, p.h - 0.3), [side, side, roofM, roofM, fm, side]);
       body.position.set(cx, h / 2, cz); body.castShadow = body.receiveShadow = true; g.add(body);
-      addBox(p.w - 0.1, 0.12, p.h - 0.1, trimM, cx, h, cz, g); // cornice
+      // roof: dark tar with a pale cornice only along the street front
+      addBox(p.w - 0.3, 0.06, p.h - 0.3, roofM, cx, h, cz, g);
+      addBox(p.w - 0.1, 0.16, 0.22, trimM, cx, h - 0.02, p.y + p.h - 0.18, g);
       if (home) for (let i = 0; i < p.w - 1; i++) addBox(0.25, 0.35, 0.25, new THREE.MeshStandardMaterial({ color: '#6a3a2a' }), p.x + 0.8 + i, h + 0.12, p.y + 0.8, g); // chimneys
       if (civic) { for (let i = 0; i < 3; i++) addBox((p.w - 0.3) * (0.55 - i * 0.14), 0.22, 0.6, trimM, cx, h + 0.12 + i * 0.22, p.y + p.h - 0.6, g); }
       if (p.key === 'church') { addBox(1.1, 2.2, 1.1, trimM, cx, h, cz, g); const spire = new THREE.Mesh(new THREE.ConeGeometry(0.75, 1.8, 4), new THREE.MeshStandardMaterial({ color: '#5e3b55' })); spire.position.set(cx, h + 3.1, cz); spire.rotation.y = Math.PI / 4; spire.castShadow = true; g.add(spire); }
@@ -242,8 +244,9 @@ export function createCity3D(host, world, opts) {
       const day = Math.max(0, Math.sin(((hour - 6) / 12) * Math.PI));
       const ang = ((hour - 6) / 12) * Math.PI;
       sun.position.set(W / 2 - Math.cos(ang) * 40, 8 + day * 40, H / 2 + 24);
-      sun.intensity = 0.25 + day * 2.6; sun.color.set(day < 0.35 ? '#ffb27a' : '#ffe8c8');
-      hemi.intensity = 0.35 + day * 0.85; hemi.color.set(day < 0.2 ? '#6070a0' : '#cfe0ff');
+      // night stays readable: blue moonlight and sky fill instead of black
+      sun.intensity = 0.7 + day * 2.2; sun.color.set(day < 0.15 ? '#9fb4e8' : day < 0.35 ? '#ffb27a' : '#ffe8c8');
+      hemi.intensity = 0.9 + day * 0.4; hemi.color.set(day < 0.2 ? '#8aa0d8' : '#cfe0ff');
       scene.background.set(day < 0.2 ? '#0b1d1a' : '#0e3a34');
       const night = 1 - Math.min(1, day * 3);
       for (const b of buildings) {
