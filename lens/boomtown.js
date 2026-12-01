@@ -6,6 +6,7 @@ import { TICKS_PER_DAY } from '../engine/mold.js';
 import { SKILLS, XP_TABLE, placeXp, dailyXp, SOLO, QUESTS, MILESTONES, SKILL_TEXT, SKILL_HAND, RANKS, rankOf, PERK_INDEX, HAND_LEVELS } from './boomtown_skills.js';
 import { MOMENTS, MOMENT_TEXT, AMBITIONS, AMBITION_TEXT, ambitionFor } from './boomtown_moments.js';
 import { applyTone } from './boomtown_tone.js';
+import { readWish, wishExamples } from './boomtown_wishes.js';
 
 const FIRST = ['Agnes','Albert','Alma','Amos','Anna','Arthur','Bea','Benny','Bessie','Calvin','Carmela','Clara','Clyde','Cora','Dolores','Dominic','Edna','Elijah','Esther','Ezra','Fannie','Floyd','Frances','Frank','Gus','Hattie','Hazel','Henry','Hiram','Ida','Ira','Irene','Jack','Josephine','Leon','Lillian','Lou','Mabel','Mae','Marvin','Maude','Milton','Minnie','Myrtle','Nell','Nora','Opal','Otis','Pearl','Ray','Rosa','Ruby','Sadie','Saul','Silas','Stella','Teddy','Thelma','Vera','Viola','Walter','Willa','Wilbur','Zelda'];
 const LAST = ['Abernathy','Baker','Bianchi','Brennan','Castellano','Coleman','Dawson','DeLuca','Doyle','Esposito','Fitzgerald','Greenberg','Hale','Hartley','Jablonski','Kaminski','Keller','Kowalski','Lindqvist','Marchetti','McCarthy','Morrow','Novak','O\'Hara','Pruitt','Quinlan','Reyes','Rosen','Schultz','Sorensen','Sullivan','Tate','Thibodeaux','Vance','Washington','Weiss','Whitfield','Young'];
@@ -173,6 +174,7 @@ export const boomtown = {
       windfall: 'Money where there was none',
       loss: 'Money gone from a buttoned pocket',
       boom: 'Good fortune fell on the whole shop at once',
+      stirred: 'A feeling of being watched, out of nowhere',
     }[kind] ?? 'Something strange';
     if (b.awareness >= 3) return { key: 'sky', claim: SKY.above, strength: 0.5, valence: 0.2, memory: `${what}. It's happening again. Something moves us.` };
     if (t.piety > 0.62) return { key: 'sky', claim: SKY.providence, strength: 0.4, valence: 0.5, memory: `${what}. Providence, surely.` };
@@ -309,6 +311,9 @@ export const boomtown = {
     boom: (p) => `Orders flood into the ${p.name} out of nowhere. Bonuses all round.`,
     ripple: (st) => st.meta.ripples > 1 ? 'The city shivers again. A few people stop mid-sentence, sure they\'ve said all this before.' : 'For a moment the whole city feels like a song heard twice. A few people stop mid-sentence.',
     dejavuMemory: () => 'Déjà vu, strong enough to make me sit down',
+    wish: (text) => `Something changes in the air over the city. (You wished: "${text}")`,
+    gathering: (p, n) => `Nobody planned it, but ${n} people turn up at the ${p.name} at once. It becomes a party.`,
+    stir: (b) => `${b.name} stops in the street and looks straight up, for no reason they could name.`,
   },
 
   text: {
@@ -377,7 +382,7 @@ boomtown.tick = function (st, api) {
 
 // ---------------------------------------------------------------- skills, take-over, quests
 Object.assign(boomtown, {
-  skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX, handLevels: HAND_LEVELS, moments: MOMENTS, ambitions: AMBITIONS, ambitionFor,
+  skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX, handLevels: HAND_LEVELS, moments: MOMENTS, ambitions: AMBITIONS, ambitionFor, readWish, wishExamples,
 });
 Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT);
 Object.assign(boomtown.hand, SKILL_HAND);

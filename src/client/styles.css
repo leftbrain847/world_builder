@@ -29,6 +29,10 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #coach{position:absolute;left:50%;top:10px;transform:translateX(-50%);display:flex;align-items:center;gap:8px;width:max-content;max-width:calc(100% - 24px);background:#1d1b17f0;color:#f4efe3;border:1px solid var(--coral);border-radius:8px;padding:6px 6px 6px 12px;font-size:13.5px;z-index:2}
 #coach b{color:var(--brass)}
 #coachx{border:0;background:none;color:#f4efe3;font-size:18px;width:32px;height:32px;cursor:pointer}
+.wishnote{margin:0 0 8px;font-size:14px;padding:6px 10px;border-radius:6px}
+.wishnote.ok{background:var(--card);border-left:4px solid var(--jade2)}
+.wishnote.no{background:var(--card);border-left:4px solid var(--coral)}
+#wishform input{flex:1 1 160px}
 #toast{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);max-width:min(92%,520px);background:#1d1b17ee;color:#f4efe3;border:1px solid var(--brass);border-radius:8px;padding:10px 14px;font-size:14px;line-height:1.35;pointer-events:none;transition:opacity .3s;opacity:0}
 #toast.on{opacity:1}
 
