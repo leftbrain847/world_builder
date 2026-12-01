@@ -1,5 +1,6 @@
 import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
 import { makeYou } from './you.js';
+import { awayTicks } from './away.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 
@@ -14,6 +15,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     storageKey: 'world_builder.v1',
     saveVersion: SAVE_SHAPE.saveVersion, // from web/save_shape.json; a test fails if the world's shape changes without a bump
     fortune: 40,
+    away: { minSeconds: 90, ticksPerSecond: 0.5, maxDays: 3, headlines: 6 }, // catch-up when you come back
     misfortune: -25,
   };
   const RUNGS = ['Looping', 'Remembering', 'Reflecting', 'Noticing', 'Resisting'];
@@ -32,6 +34,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const SHORT = { docks: 'Docks', warehouse: 'Warehouse', railyard: 'Rail Yard', ironworks: 'Ironworks', cityhall: 'City Hall', bank: 'Bank', clarion: 'Clarion', precinct: 'Precinct', diner: 'Diner', jazz: 'Blue Note', backroom: 'Back Room', church: "St. Brigid's", park: 'Park', market: 'Market', board1: 'Canal St.', board2: 'Water St.', tenA: 'Tenements E', tenB: 'Tenements W', elm1: 'Elm Flats', elm2: 'Elm Houses', hill: 'Hilltop' };
 
   // ------------------------------------------------------------ state
+  let savedAt = null, awayOpen = false;
   let seed, world, nudges, nextNudge, follows, speed = 1, acc = 0, checkpoints = new Map();
   let sel = null; // {kind:'being'|'place', id}
   let tab = 'paper', ride = false, peopleSort = 'watch', peopleQuery = '', paperMine = false;
@@ -45,6 +48,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     let saved = null;
     try { saved = window.claude?.hot?.data?.seed ? window.claude.hot.data : JSON.parse(localStorage.getItem(CFG.storageKey) || 'null'); } catch { saved = null; }
     if (saved?.seed) {
+      savedAt = saved.savedAt ?? null;
       seed = saved.seed; nudges = saved.nudges ?? []; follows = new Set(saved.follows ?? []);
       nextNudge = nudges.reduce((m, n) => Math.max(m, n.id), 0) + 1;
       // fast path: a saved copy of the whole world at the same tick; otherwise replay history from the seed
@@ -63,7 +67,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     checkpoints.set(world.tick, structuredClone(world));
   }
   function save() {
-    const data = { seed, nudges, tick: world.tick, follows: [...follows] };
+    const data = { seed, nudges, tick: world.tick, follows: [...follows], savedAt: Date.now() };
     try { localStorage.setItem(CFG.storageKey, JSON.stringify(data)); } catch {}
     try { localStorage.setItem(CFG.storageKey + '.world', JSON.stringify({ ...world, saveVersion: CFG.saveVersion })); } catch { try { localStorage.removeItem(CFG.storageKey + '.world'); } catch {} }
     return data;
@@ -590,6 +594,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const you = makeYou({
     get world() { return world; }, lens, nudge, esc, B, P, stamp, toast, setTab, select, linkNames, jobName, whereNow, SHORT,
     onPossess(id) { if (id != null) { sel = { kind: 'being', id }; setTab('you'); if (speed === 0) setSpeed(1); } else { setTab('look'); } layout(); },
+    busy: () => awayOpen,
     pause(on) { if (on) { pausedBy = speed; setSpeed(0); } else if (pausedBy != null) { setSpeed(pausedBy || 1); pausedBy = null; } },
   });
   $('#modal').addEventListener('click', (e) => { const t = e.target.closest('[data-you]'); if (t && you.handleClick(t)) { render(); dirty = true; } });
@@ -602,6 +607,33 @@ import { boomtown as lens } from '../lens/boomtown.js';
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();
   if (!returning) { $('#intro').hidden = false; setSpeed(0); }
+  else catchUp();
+
+  // While you were gone: the city keeps living at a slower pace (capped), then the paper tells you what happened.
+  function catchUp() {
+    const A = CFG.away;
+    if (!savedAt) return;
+    const secs = (Date.now() - savedAt) / 1000;
+    const n = awayTicks(secs, A, TICKS_PER_DAY);
+    if (!n) return;
+    const from = world.events.length, t0 = world.tick;
+    const mine = new Set([...follows, ...world.beings.filter((b) => b.possessedTimes).map((b) => b.id)]);
+    const lv0 = new Map(world.beings.map((b) => [b.id, totalLevel(b)]));
+    advance(n);
+    const evs = world.events.slice(from);
+    const picks = evs.filter((e) => e.weight >= 2.5 || e.who?.some((id) => mine.has(id)) && e.weight >= 1).slice(-A.headlines).reverse();
+    const grew = [...mine].map(B).filter((b) => b && !b.gone && totalLevel(b) > (lv0.get(b.id) ?? 0)).map((b) => `${esc(b.name)} +${totalLevel(b) - lv0.get(b.id)}`);
+    const births = evs.filter((e) => e.type === 'birth').length, deaths = evs.filter((e) => e.type === 'death').length;
+    const days = (world.tick - t0) / TICKS_PER_DAY;
+    const el = $('#modal');
+    el.querySelector('.card').innerHTML = `<p class="muted" style="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2 class="disp">While you were gone</h2>
+      <p class="muted" style="margin:0 0 8px">${days >= 1 ? days.toFixed(1) + ' days' : Math.round(days * 24) + ' hours'} passed in the city${births ? ` · ${births} born` : ''}${deaths ? ` · ${deaths} died` : ''}${grew.length ? ` · ${grew.join(', ')} levels` : ''}.</p>
+      ${picks.length ? `<ul class="plain">${picks.map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${esc(e.text)}</li>`).join('')}</ul>` : '<p>A quiet stretch. Nothing made the paper.</p>'}
+      <div class="tools"><button class="btn on" id="awayok">Back to the city</button></div>`;
+    el.hidden = false; awayOpen = true;
+    const prev = speed; setSpeed(0);
+    $('#awayok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+  }
   $('#go').addEventListener('click', () => { $('#intro').hidden = true; setSpeed(1); });
   // the fastest way in: become a nobody right away
   $('#become').addEventListener('click', () => {
