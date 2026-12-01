@@ -87,7 +87,7 @@ export const DEFAULT_TUNING = {
     comboMax: 11, // up to double XP
   },
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
-  story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
+  story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal', 'argue', 'race'], retold: ['birth', 'come_of_age', 'couple', 'friends', 'feud', 'reconcile', 'forgiven', 'boss', 'election', 'levelup', 'perk', 'death', 'possess'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
   eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
   life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
@@ -234,7 +234,8 @@ function lifeNote(st, ev) {
     const b = beingById(st, id);
     if (!b) continue;
     b.life ??= [];
-    const note = { t: ev.t, id: ev.id, type: ev.type, age: b.age, w: ev.weight, lead: ev.who[0] === id, with: ev.who.filter((x) => x !== id), where: ev.where ?? null, text: ev.text };
+    const note = { t: ev.t, id: ev.id, type: ev.type, age: b.age, w: ev.weight, lead: ev.who[0] === id, with: ev.who.filter((x) => x !== id), where: ev.where ?? null };
+    if (!T.retold.includes(ev.type)) note.text = ev.text; // mold events with enough fields to retell drop their text, keeping saves small
     for (const k of T.keep) if (ev[k] != null) note[k] = ev[k];
     b.life.push(note);
     if (b.life.length > T.cap) b.life.splice(T.keepFirst, 1); // keep how it began and the latest
