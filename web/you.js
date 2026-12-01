@@ -1,5 +1,5 @@
 // "You" mode: taking someone over. Skills, perk trees, quests, actions, floaters, level-up moments.
-import { ACTS, actAvailable, actOdds, xpForLevel, totalLevel, TICKS_PER_DAY, peekBond } from '../engine/mold.js';
+import { ACTS, actAvailable, actOdds, xpForLevel, totalLevel, TICKS_PER_DAY, peekBond, handLevelOf, handXpFor } from '../engine/mold.js';
 
 export const ACT_INFO = {
   chat: { name: 'Chat', tone: 'good' }, gossip: { name: 'Spread word', tone: 'good' }, court: { name: 'Flirt', tone: 'good' },
@@ -37,9 +37,26 @@ export function makeYou(h) {
       const k = b.skills[s.id];
       const pend = b.pending?.some((p) => p.skill === s.id);
       return `<button class="sk ${pend ? 'pend' : ''} ${openSkill === s.id ? 'open' : ''}" ${interactive ? `data-you="tree" data-skill="${s.id}"` : 'disabled'}>
-        <span class="ic">${s.icon}</span><span class="nm">${s.name}</span><b class="lv">${k.level}</b>
+        <span class="ic">${esc(s.icon)}</span><span class="nm">${esc(s.name)}</span><b class="lv">${k.level}</b>
         <span class="xpbar"><i style="width:${pct(b, s.id).toFixed(1)}%"></i></span></button>`;
     }).join('')}</div>`;
+  }
+
+  function handBar(w) {
+    const lvl = handLevelOf(w), lo = handXpFor(w, lvl), hi = handXpFor(w, lvl + 1);
+    const p = lvl >= w.tuning.hand.maxLevel ? 100 : ((w.meta.handXp ?? 0) - lo) / (hi - lo) * 100;
+    const next = lens.handLevels.find((l) => l.level === lvl + 1);
+    return `<div class="handbar"><span>Your Hand <b>${lvl}</b></span><span class="xpbar"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></span><span class="muted">${next ? esc(next.name) + ' next' : 'Max'}</span></div>`;
+  }
+  // the closest level-up and where they stand in the city: two small reasons to do one more thing
+  function nextUp(b) {
+    const w = h.world;
+    const close = lens.skills.filter((s) => b.skills[s.id].level < w.tuning.skills.maxLevel).map((s) => ({ s, need: Math.ceil(nextXp(b, s.id) - b.skills[s.id].xp) })).sort((x, y) => x.need - y.need)[0];
+    const best = lens.skills.map((s) => s.id).sort((x, y) => b.skills[y].xp - b.skills[x].xp)[0];
+    const ranked = w.beings.filter((o) => !o.gone).sort((x, y) => y.skills[best].xp - x.skills[best].xp || x.id - y.id);
+    const pos = ranked.indexOf(b) + 1;
+    const above = pos > 1 ? ranked[pos - 2] : null;
+    return `<p class="nextup">${close ? `<b>${close.need} XP</b> to ${esc(close.s.name)} ${b.skills[close.s.id].level + 1}` : ''}${close ? ' · ' : ''}#${pos} in the city at ${esc(SK[best].name)}${above ? `, behind <a class="who" data-id="${above.id}">${esc(above.name)}</a> (${above.skills[best].level})` : ' 👑'.replace('👑', '(top)')}</p>`;
   }
 
   function tree(b, id, interactive) {
@@ -94,6 +111,8 @@ export function makeYou(h) {
     const rival = (b.quests ?? []).find((q) => q.kind === 'rival' && !q.done && !q.failed);
     return `<div class="youhead"><div><h2 class="disp">${esc(b.name)}</h2><p class="muted" style="margin:0">${esc(rank(b))} · total level ${totalLevel(b)} · $${b.cash}</p></div>
         <button class="btn" data-you="release">Let go</button></div>
+      ${handBar(w)}
+      ${nextUp(b)}
       <p style="margin:6px 0 0"><b>${esc(h.whereNow(b)[0].toUpperCase() + h.whereNow(b).slice(1))}.</b> ${combo > 1 ? `<span class="combo">Streak ×${(1 + (combo - 1) * w.tuning.skills.comboStep).toFixed(1)}</span>` : '<span class="muted">Act quickly to build a streak.</span>'}</p>
       <div class="needs">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? 'hot' : ''}" style="width:${Math.round(v * 100)}%"></i></span>`).join('')}</div>
       ${skillGrid(b, true)}
@@ -173,12 +192,12 @@ export function makeYou(h) {
     const xs = Object.fromEntries(Object.entries(b.skills).map(([k, v]) => [k, v.xp]));
     const ls = Object.fromEntries(Object.entries(b.skills).map(([k, v]) => [k, v.level]));
     if (lastXp) {
-      let dy = 0;
+      let lane = floaters.filter((f) => now - f.t0 < 700).length;
       for (const k in xs) {
         const d = xs[k] - lastXp[k];
-        if (d >= 0.5) { floaters.push({ text: `+${Math.round(d)} ${SK[k].name}`, t0: now, color: '#d9b45b', dy: dy -= 16 }); }
+        if (d >= 0.5) { floaters.push({ text: `+${Math.round(d)} ${SK[k].name}`, t0: now, color: '#d9b45b', dy: -16 * (lane++ % 5) }); }
         if (ls[k] > lastLevels[k]) {
-          floaters.push({ text: `${SK[k].name} ${ls[k]}!`, t0: now, color: '#e4573d', big: true, dy: -40 });
+          floaters.push({ text: `${SK[k].name} ${ls[k]}!`, t0: now, color: '#e4573d', big: true, dy: -90 });
           h.toast(`LEVEL UP · ${SK[k].name} ${ls[k]}${lens.skills.find((s) => s.id === k).perks.some((t) => t.level === ls[k]) ? ' · choose a perk' : ''}`, true);
           h.burst?.();
         }
@@ -218,12 +237,15 @@ export function makeYou(h) {
     ctx.restore();
     const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     floaters = floaters.filter((f) => now - f.t0 < 1600);
-    for (const f of floaters) {
+    // newest small floater sits lowest; older ones are pushed up a line each, at most five shown
+    const small = floaters.filter((f) => !f.big).sort((p, q) => q.t0 - p.t0).slice(0, 5);
+    small.forEach((f, i) => { f.dy = -18 * i; });
+    for (const f of [...small, ...floaters.filter((x) => x.big)]) {
       const k = (now - f.t0) / 1600;
-      ctx.globalAlpha = 1 - k;
+      ctx.globalAlpha = k < 0.6 ? 1 : (1 - k) / 0.4;
       ctx.font = `${f.big ? 800 : 700} ${f.big ? 18 : 14}px "Futura","Avenir Next",system-ui,sans-serif`;
       ctx.textAlign = 'center';
-      ctx.lineWidth = 4; ctx.strokeStyle = '#1d1b17';
+      ctx.lineWidth = 3; ctx.strokeStyle = '#1d1b17';
       const yy = y - 30 + (f.dy ?? 0) - (reduce ? 0 : k * 30);
       ctx.strokeText(f.text, x, yy); ctx.fillStyle = f.color; ctx.fillText(f.text, x, yy);
     }
