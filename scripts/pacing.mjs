@@ -2,7 +2,7 @@
 // A bot "player" takes someone over and plays greedily at 1x speed (1 tick = 1 real second), acting at most
 // once per tick like a person tapping. We measure the reward rhythm a real player would feel.
 //   node scripts/pacing.mjs [seed] [minutes]
-import { createWorld, step, applyNudge, TICKS_PER_DAY, hourOf, ACTS, actAvailable, actOdds, totalLevel, peekBond } from '../engine/mold.js';
+import { createWorld, step, applyNudge, TICKS_PER_DAY, hourOf, ACTS, actAvailable, actOdds, totalLevel, peekBond, momentOdds } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 
 export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 'median' } = {}) {
@@ -18,7 +18,8 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
   const rewards = [];
   const seen = new Set();
   const social = ['jazz', 'diner', 'market', 'backroom', 'park', 'church'];
-  for (let s = 0; s < minutes * 60; s++) {
+  let s = 0;
+  for (s = 0; s < minutes * 60; s++) {
     const evFrom = st.events.length;
     if (s % tapEvery === 0) botTurn();
     step(st, lens);
@@ -32,6 +33,15 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
     }
   }
   function botTurn() {
+    if (st.moment) {
+      // a player reads the card and takes the best odds among the checks, else the first option
+      const opts = st.moment.options;
+      const best = opts.filter((o) => o.check).sort((a, b) => momentOdds(st, me, b.check) - momentOdds(st, me, a.check))[0] ?? opts[0];
+      const ev0 = st.events.length;
+      nudge({ type: 'choose', option: best.id });
+      rewards.push({ s, type: 'moment', text: st.events.slice(ev0).find((e) => e.type === 'moment')?.text ?? '' });
+      return;
+    }
     if (me.jailedUntil > st.tick) return;
     const here = st.places.find((p) => p.id === me.at);
     if (!here) return; // walking
@@ -72,6 +82,7 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
     quests: rewards.filter((r) => r.type === 'quest_done').length,
     perks: rewards.filter((r) => r.type === 'perk').length,
     milestones: rewards.filter((r) => r.type === 'milestone').length,
+    moments: rewards.filter((r) => r.type === 'moment').length,
     perMinute: rewards.length / minutes,
     longestDrought: Math.max(0, ...gaps, minutes * 60 - (rewards.at(-1)?.s ?? 0)),
     medianGap: gaps.length ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : null,

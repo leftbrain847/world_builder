@@ -6,8 +6,8 @@
 // Everything else (leaders, feuds, movements, enterprises) is a combination of these.
 // The whole world is one plain, serialisable object. Same seed + same nudges = same history.
 
-import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending, handBonus } from './skills.js';
-export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS, handLevelOf, handXpFor, handBonus } from './skills.js';
+import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending, handBonus, tickMoments, chooseMoment } from './skills.js';
+export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS, handLevelOf, handXpFor, handBonus, momentOdds } from './skills.js';
 
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
 
@@ -82,7 +82,8 @@ export const DEFAULT_TUNING = {
     comboStep: 0.1, // +10% XP per streak step
     comboMax: 11, // up to double XP
   },
-  hand: { base: 600, growth: 1.8, maxLevel: 10 }, // the player's own level, fed by XP earned under the hand
+  hand: { base: 600, growth: 1.8, maxLevel: 10 },
+  moments: { firstAfter: 12, gapMin: 45, gapMax: 100, ttl: 24, perLevel: 0.07, floor: 0.05, ceil: 0.95 }, // choice cards while you run someone // the player's own level, fed by XP earned under the hand
 };
 
 // ---------------------------------------------------------------- world creation
@@ -272,6 +273,7 @@ export function step(st, lens) {
 
   lens.tick?.(st, api);
   if (st.possessed != null && st.tick % 3 === 0) tickQuests(st, lens, api);
+  if (st.possessed != null) tickMoments(st, lens, api);
   if (st.tick % 6 === 0) checkMilestones(st, lens, api);
 
   // daily rhythms: wages, ladder, roles, movements, elections
@@ -763,6 +765,14 @@ function endOfDay(st, lens) {
   if (isElection(day + 1)) announceRace(st, lens, day + 1);
   if (isElection(day)) election(st, lens);
   checkMilestones(st, lens, api);
+  if (day % 7 === 6 && lens.text.week) {
+    const m = st.meta, prev = m.weeks?.at(-1) ?? { handXp: 0, levelUps: 0, handLevelUps: 0, questsDone: 0, momentsDone: 0 };
+    const now = { day, handXp: m.handXp ?? 0, levelUps: m.levelUps ?? 0, handLevelUps: m.handLevelUps ?? 0, questsDone: m.questsDone ?? 0, momentsDone: m.momentsDone ?? 0 };
+    const diff = Object.fromEntries(Object.keys(now).map((k) => [k, now[k] - (prev[k] ?? 0)]));
+    (m.weeks ??= []).push(now);
+    const top = [...st.beings].filter((b) => !b.gone).sort((x, y) => totalLevel(y) - totalLevel(x) || x.id - y.id)[0];
+    logEvent(st, { type: 'week', who: top ? [top.id] : [], weight: 3.5, week: m.weeks.length, text: lens.text.week(m.weeks.length, diff, top, st) });
+  }
 }
 
 export function standing(st, b) {
@@ -901,13 +911,20 @@ export function applyNudge(st, lens, n) {
       const prev = beingById(st, st.possessed);
       if (prev && prev !== b) release(st, lens, prev);
       st.possessed = b.id;
+      st.moment = null;
+      st.meta.nextMoment = st.tick + st.tuning.moments.firstAfter;
       b.possessedTimes = (b.possessedTimes ?? 0) + 1;
       b.goal = b.at ?? b.goal; b.lockUntil = 0;
       if (b.awareness >= 3) { b.oddities += 0.5; remember(st, b, { kind: 'possessed', valence: 0.2, text: lens.hand.possessedMemory() }); }
       logEvent(st, { type: 'possess', who: [b.id], where: b.at, weight: 1, hand: true, nudge: n.id, text: lens.hand.possess(b) });
       return;
     }
+    case 'choose': {
+      chooseMoment(st, lens, api, n.option);
+      return;
+    }
     case 'release': {
+      st.moment = null;
       const b = beingById(st, st.possessed);
       if (b) release(st, lens, b, n.id);
       return;

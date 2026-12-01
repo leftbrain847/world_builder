@@ -1,5 +1,5 @@
 // "You" mode: taking someone over. Skills, perk trees, quests, actions, floaters, level-up moments.
-import { ACTS, actAvailable, actOdds, xpForLevel, totalLevel, TICKS_PER_DAY, peekBond, handLevelOf, handXpFor } from '../engine/mold.js';
+import { ACTS, actAvailable, actOdds, xpForLevel, totalLevel, TICKS_PER_DAY, peekBond, handLevelOf, handXpFor, momentOdds } from '../engine/mold.js';
 
 export const ACT_INFO = {
   chat: { name: 'Chat', tone: 'good' }, gossip: { name: 'Spread word', tone: 'good' }, court: { name: 'Flirt', tone: 'good' },
@@ -151,6 +151,8 @@ export function makeYou(h) {
     const a = t.dataset.you;
     const w = h.world;
     if (a === 'tree') { openSkill = openSkill === t.dataset.skill ? null : t.dataset.skill; return true; }
+    if (a === 'choose') { const b0 = me(); const before = Object.fromEntries(Object.entries(b0.skills).map(([k, v]) => [k, v.xp])); h.nudge({ type: 'choose', option: t.dataset.opt }); showOutcome(me(), before); return true; }
+    if (a === 'close') { closeModal(); return true; }
     if (a === 'perk') { h.nudge({ type: 'perk', skill: t.dataset.skill, level: Number(t.dataset.level), option: t.dataset.opt }); closeModal(); return true; }
     if (a === 'act') { h.nudge({ type: 'act', kind: t.dataset.kind, target: Number(t.dataset.target) }); reportAct(); return true; }
     if (a === 'solo') { h.nudge({ type: 'solo', act: t.dataset.act }); reportAct(); return true; }
@@ -195,7 +197,7 @@ export function makeYou(h) {
       let lane = floaters.filter((f) => now - f.t0 < 700).length;
       for (const k in xs) {
         const d = xs[k] - lastXp[k];
-        if (d >= 0.5) { floaters.push({ text: `+${Math.round(d)} ${SK[k].name}`, t0: now, color: '#d9b45b', dy: -16 * (lane++ % 5) }); }
+        if (d >= 2) { floaters.push({ text: `+${Math.round(d)} ${SK[k].name}`, t0: now, color: '#d9b45b', dy: -16 * (lane++ % 5) }); }
         if (ls[k] > lastLevels[k]) {
           floaters.push({ text: `${SK[k].name} ${ls[k]}!`, t0: now, color: '#e4573d', big: true, dy: -90 });
           h.toast(`LEVEL UP · ${SK[k].name} ${ls[k]}${lens.skills.find((s) => s.id === k).perks.some((t) => t.level === ls[k]) ? ' · choose a perk' : ''}`, true);
@@ -205,6 +207,7 @@ export function makeYou(h) {
     }
     lastXp = xs; lastLevels = ls;
     if (b.pending?.length && !modalOpen) openModal(b);
+    else if (h.world.moment && !modalOpen && h.world.moment.being === b.id) openMoment(b, h.world.moment);
     if (floaters.length > 40) floaters.splice(0, floaters.length - 40);
   }
 
@@ -218,6 +221,28 @@ export function makeYou(h) {
       <p class="muted" style="margin:10px 0 0">This is permanent. ${b.pending.length > 1 ? `${b.pending.length - 1} more after this.` : ''}</p>`;
     el.hidden = false; modalOpen = true;
     h.pause(true);
+  }
+  function openMoment(b, m) {
+    const el = document.querySelector('#modal');
+    el.querySelector('.card').innerHTML = `<p class="muted" style="margin:0">${esc(b.name)} · ${esc(h.whereNow(b))}</p><h2 class="disp">${esc(m.title)}</h2>
+      <p class="mtext">${esc(m.text)}</p>
+      <div class="mopts">${m.options.map((o) => {
+        const p = o.check ? momentOdds(h.world, b, o.check) : null;
+        return `<button class="perk pick" data-you="choose" data-opt="${esc(o.id)}"><b>${esc(o.label)}</b><span>${o.check ? `${esc(SK[o.check.skill].icon)} ${esc(SK[o.check.skill].name)} check · ${Math.round(p * 100)}%` : 'No roll'}</span></button>`;
+      }).join('')}</div>`;
+    el.hidden = false; modalOpen = 'moment';
+    h.pause(true);
+  }
+  function showOutcome(b, before) {
+    const r = h.world.meta.lastMoment;
+    if (!r) return closeModal();
+    const el = document.querySelector('#modal');
+    const xp = Object.entries(b.skills).map(([k, v]) => [k, v.xp - (before?.[k] ?? v.xp)]).filter(([, d]) => d >= 0.5).map(([k, d]) => `+${Math.round(d)} ${esc(SK[k].name)}`).join(' · ');
+    el.querySelector('.card').innerHTML = `${r.check ? `<div class="roll ${r.success ? 'win' : 'lose'}"><span>${esc(SK[r.check.skill].name)} check · ${Math.round(r.p * 100)}%</span><b>${r.success ? 'Success' : 'Failed'}</b></div>` : ''}
+      <p class="mtext">${esc(r.text)}</p>
+      <p class="muted">${[xp, r.cash ? `${r.cash > 0 ? '+' : '−'}$${Math.abs(r.cash)}` : ''].filter(Boolean).join(' · ') || 'Nothing gained, nothing lost.'}</p>
+      <div class="tools"><button class="btn on" data-you="close">Carry on</button></div>`;
+    modalOpen = 'outcome';
   }
   function closeModal() {
     document.querySelector('#modal').hidden = true; modalOpen = false;
