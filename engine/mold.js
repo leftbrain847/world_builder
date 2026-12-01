@@ -86,8 +86,8 @@ export const DEFAULT_TUNING = {
     comboMax: 11, // up to double XP
   },
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
-  roads: { npcShare: 0.45, npcReward: 0.5 },
-  life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // how many of the city walk a road, and how much a step pays them
+  roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
+  life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
   moments: { firstAfter: 12, gapMin: 45, gapMax: 100, ttl: 24, perLevel: 0.07, floor: 0.05, ceil: 0.95 }, // choice cards while you run someone // the player's own level, fed by XP earned under the hand
 };
 

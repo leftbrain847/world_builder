@@ -343,7 +343,7 @@ export const boomtown = {
     fire: (p) => `FIRE AT THE ${p.name.toUpperCase()}! The night sky over the ward goes orange.`,
     flooded: (ps) => ps.length === 1 ? `The river is in the ${ps[0].name}. Everyone out.` : `THE RIVER IS IN THE CITY. Water in the ${ps.slice(0, -1).map((p) => p.name).join(', ')} and the ${ps[ps.length - 1].name}.`,
     reopened: (p) => `The ${p.name} opens its doors again.`,
-    born: (kid, a, b) => `Born on ${a.home ? 'the ward' : ''}: ${kid.name}, to ${a.name} and ${b.name}.`.replace('on the ward', 'in the ward'),
+    born: (kid, a, b) => `Born in the ward: ${kid.name}, to ${a.name} and ${b.name}.`,
     comeOfAge: (b) => `${b.name} turns sixteen and goes looking for work.`,
     died: (b, heir, estate, st) => `OBITUARY: ${b.name}, ${b.age}.${b.possessedTimes ? ' Some say they were never quite the same after a certain season.' : ''}${heir && estate ? ` ${heir.name} inherits $${estate}.` : ''}`,
     wake: (b, rung) => [

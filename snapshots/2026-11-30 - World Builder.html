@@ -683,8 +683,9 @@ body{margin:0}
     },
     hand: { base: 600, growth: 1.8, maxLevel: 10 },
     roads: { npcShare: 0.45, npcReward: 0.5 },
-    life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 },
     // how many of the city walk a road, and how much a step pays them
+    life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 },
+    // a game week is a year of age
     moments: { firstAfter: 12, gapMin: 45, gapMax: 100, ttl: 24, perLevel: 0.07, floor: 0.05, ceil: 0.95 }
     // choice cards while you run someone // the player's own level, fed by XP earned under the hand
   };
@@ -3324,7 +3325,7 @@ body{margin:0}
       fire: (p) => `FIRE AT THE ${p.name.toUpperCase()}! The night sky over the ward goes orange.`,
       flooded: (ps) => ps.length === 1 ? `The river is in the ${ps[0].name}. Everyone out.` : `THE RIVER IS IN THE CITY. Water in the ${ps.slice(0, -1).map((p) => p.name).join(", ")} and the ${ps[ps.length - 1].name}.`,
       reopened: (p) => `The ${p.name} opens its doors again.`,
-      born: (kid, a, b) => `Born on ${a.home ? "the ward" : ""}: ${kid.name}, to ${a.name} and ${b.name}.`.replace("on the ward", "in the ward"),
+      born: (kid, a, b) => `Born in the ward: ${kid.name}, to ${a.name} and ${b.name}.`,
       comeOfAge: (b) => `${b.name} turns sixteen and goes looking for work.`,
       died: (b, heir, estate, st) => `OBITUARY: ${b.name}, ${b.age}.${b.possessedTimes ? " Some say they were never quite the same after a certain season." : ""}${heir && estate ? ` ${heir.name} inherits $${estate}.` : ""}`,
       wake: (b, rung) => [
