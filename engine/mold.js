@@ -92,9 +92,10 @@ export const DEFAULT_TUNING = {
   tidy: { eventMax: 2500, eventTrim: 500, settleDays: 7, deadMemories: 5 }, // keeps long saves small: the dead keep their life story, family, spouse and a few vivid memories
   story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal', 'argue', 'race'], retold: ['birth', 'come_of_age', 'couple', 'friends', 'feud', 'reconcile', 'forgiven', 'boss', 'election', 'levelup', 'perk', 'death', 'possess'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
   nudges: { maxAmount: 1000, maxStir: 3 }, // the hand's limits, so no touch (or shared link) can break the numbers
+  couples: { minAge: 19, familyDepth: 3 }, // who may pair off (see canCouple)
   eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
-  life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
+  life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4, nameTries: 12 }, // a game week is a year of age
   moments: { firstAfter: 12, gapMin: 45, gapMax: 100, ttl: 24, perLevel: 0.07, floor: 0.05, ceil: 0.95 }, // choice cards while you run someone // the player's own level, fed by XP earned under the hand
 };
 
@@ -437,7 +438,7 @@ export function actAvailable(st, a, b, kind) {
     case 'swindle': return b.cash > 0;
     case 'recruit': return !!a.movement && b.movement !== a.movement;
     case 'reconcile': return !!bd && bd.grudge > 0.15;
-    case 'court': return a.age > 18 && b.age > 18 && !bd?.couple;
+    case 'court': return !bd?.couple && canCouple(st, a, b);
     case 'gossip': return Object.keys(a.beliefs).some((k) => a.beliefs[k].strength > 0.15 && k !== `about:${b.id}`);
     default: return true;
   }
@@ -620,8 +621,9 @@ export function encounter(st, lens, a, b, place, forced) {
         remember(st, a, { kind: 'rebuff', who: b.id, where: place.id, valence: -0.4, text: `${b.name} turned me down` });
         break;
       }
+      if (!canCouple(st, a, b)) break; // never between family, never someone already spoken for
       bd.romance = clamp(bd.romance + (0.2 + rand(st) * 0.15) * (1 + mod(a, 'charm')));
-      if (bd.romance >= 0.8 && !bd.couple && !hasPartner(st, a, b) && !hasPartner(st, b, a)) {
+      if (bd.romance >= 0.8 && !bd.couple) {
         bd.couple = true;
         logEvent(st, { type: 'couple', who: [a.id, b.id], where: place.id, weight: 2.5, text: T.couple(ctx) });
         remember(st, a, { kind: 'love', who: b.id, where: place.id, valence: 0.9, text: `Fell for ${b.name}`, shapes: { warmth: +1 }, weight: 2 });
@@ -694,6 +696,24 @@ function finishReconcile(st, lens, a, b, place, bd, ctx, out, ok) {
   }
   awardXp(st, lens, a, b, 'reconcile', ok);
   return out;
+}
+
+// family never pairs off: no kin bond, no shared ancestor within three generations (siblings, cousins, parents
+// and grandparents with their descendants), both grown, and both free. Every couple in the city passes this.
+function lineage(st, b, depth) {
+  const out = new Set([b.id]);
+  let gen = [b];
+  for (let d = 0; d < depth; d++) { gen = gen.flatMap((x) => (x.parents ?? []).map((id) => beingById(st, id)).filter(Boolean)); for (const x of gen) out.add(x.id); }
+  return out;
+}
+export function canCouple(st, a, b) {
+  if (!a || !b || a === b || a.gone || b.gone) return false;
+  const C = st.tuning.couples;
+  if (a.age < C.minAge || b.age < C.minAge) return false;
+  if (peekBond(st, a.id, b.id)?.kin) return false;
+  const A = lineage(st, a, C.familyDepth), B = lineage(st, b, C.familyDepth);
+  for (const x of A) if (B.has(x)) return false;
+  return !hasPartner(st, a, b) && !hasPartner(st, b, a);
 }
 
 function hasPartner(st, a, except) {
@@ -1175,5 +1195,5 @@ function deepMerge(a, b) {
 }
 
 // handed to lenses so they never reach into engine internals
-export const api = { rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, peekBond, bondsOf, burn, placeById, beingById, present, standing, gainXp, mod, skillLevel, totalLevel, TICKS_PER_DAY, hourOf, dayOf };
+export const api = { canCouple, rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, peekBond, bondsOf, burn, placeById, beingById, present, standing, gainXp, mod, skillLevel, totalLevel, TICKS_PER_DAY, hourOf, dayOf };
 setLifeApi(api);

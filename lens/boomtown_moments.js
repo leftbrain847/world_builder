@@ -127,9 +127,9 @@ export const MOMENTS = [
       spread('crook', 0.35);
       return { text: `The Clarion prints ${b.name}'s tall tales, then prints the corrections.`, xp: { charisma: 8 }, who: [r.id], weight: 3, valence: -0.7 };
     } },
-  { kind: 'spark', weight: 1.3, when: (st, api, b) => others(st, api, b).some((o) => (api.peekBond(st, b.id, o.id)?.trust ?? 0) > 0.25 && !api.peekBond(st, b.id, o.id)?.couple && o.age > 18 && b.age > 18),
+  { kind: 'spark', weight: 1.3, when: (st, api, b) => others(st, api, b).some((o) => (api.peekBond(st, b.id, o.id)?.trust ?? 0) > 0.25 && api.canCouple(st, b, o)),
     make(st, api, b) {
-      const o = others(st, api, b).filter((x) => (api.peekBond(st, b.id, x.id)?.trust ?? 0) > 0.25 && x.age > 18).sort((x, y) => api.peekBond(st, b.id, y.id).trust - api.peekBond(st, b.id, x.id).trust)[0];
+      const o = others(st, api, b).filter((x) => (api.peekBond(st, b.id, x.id)?.trust ?? 0) > 0.25 && api.canCouple(st, b, x)).sort((x, y) => api.peekBond(st, b.id, y.id).trust - api.peekBond(st, b.id, x.id).trust)[0];
       return { title: 'Lingering', other: o.id, text: `${o.name} lingers after everyone else has gone, turning their hat in their hands.`,
         options: [{ id: 'ask', label: 'Ask them to the pictures', check: { skill: 'charisma', base: 0.3, mod: 'charm' } }, { id: 'walk', label: 'Offer to walk them home', check: { skill: 'kindness', base: 0.35 } }, { id: 'night', label: 'Say goodnight' }] };
     },
@@ -137,6 +137,7 @@ export const MOMENTS = [
       const o = api.beingById(st, m.other), bd = api.bond(st, b.id, o.id);
       if (opt === 'night') return { text: `${b.name} says goodnight to ${o.name}.`, xp: { grit: 2 }, who: [o.id] };
       if (ok) {
+        if (!api.canCouple(st, b, o)) return { text: `${b.name} and ${o.name} talk late into the night, like old friends.`, xp: { kindness: 10 }, who: [o.id], weight: 1.5, valence: 0.5 };
         bd.romance = Math.min(1, bd.romance + 0.45); bd.trust = Math.min(1, bd.trust + 0.15);
         if (bd.romance >= 0.8 && !bd.couple) { bd.couple = true; api.logEvent(st, { type: 'couple', who: [b.id, o.id], where: b.at, weight: 2.5, text: `${b.name} and ${o.name} are stepping out together. The whole ward has noticed.` }); }
         return { text: opt === 'ask' ? `${o.name} says yes to the pictures before ${first(b)} finishes asking.` : `${b.name} walks ${o.name} home the long way.`, xp: opt === 'ask' ? { charisma: 25 } : { kindness: 25 }, who: [o.id], weight: 2, valence: 0.8 };
@@ -255,7 +256,7 @@ const GATED = {
           { id: 'g_charm', label: 'Turn it into a joke', needs: ['silver_tongue', 'legend'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.foe), bd = api.bond(st, b.id, o.id); bd.grudge = Math.max(0, bd.grudge - 0.8); bd.trust = Math.min(1, bd.trust + 0.3); return { text: `${b.name} has ${o.name} laughing inside a minute. Feud over.`, xp: { charisma: 30 }, who: [o.id], weight: 2.5 }; } }],
   pulpit: [{ id: 'g_preach', label: 'Preach like you mean it', needs: ['prophet', 'evangelist', 'shepherd'], resolve: (st, api, b) => { for (const o of others(st, api, b)) api.believe(st, o, `about:${b.id}`, 'good sort', 0.6, b.id); return { text: `${b.name} preaches until the candles gutter. People are still talking about it on Tuesday.`, xp: { faith: 40, charisma: 10 }, weight: 3.5 }; } }],
   reporter: [{ id: 'g_write', label: 'Write the story yourself', needs: ['newshound'], resolve: (st, api, b) => { for (const o of st.beings) if (!o.gone && o !== b && api.chance(st, 0.6)) api.believe(st, o, `about:${b.id}`, 'good sort', 0.5, b.id); return { text: `${b.name} writes their own profile and the Clarion runs it word for word.`, xp: { curiosity: 25, charisma: 20 }, weight: 3.5 }; } }],
-  spark: [{ id: 'g_heart', label: 'Say exactly the right thing', needs: ['heartbreaker', 'legend'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.other), bd = api.bond(st, b.id, o.id); bd.romance = 1; if (!bd.couple) { bd.couple = true; api.logEvent(st, { type: 'couple', who: [b.id, o.id], where: b.at, weight: 2.5, text: `${b.name} and ${o.name} are stepping out together. The whole ward has noticed.` }); } return { text: `${b.name} says exactly the right thing. ${o.name} takes their arm.`, xp: { charisma: 35 }, who: [o.id], weight: 3, valence: 1 }; } }],
+  spark: [{ id: 'g_heart', label: 'Say exactly the right thing', needs: ['heartbreaker', 'legend'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.other); if (!api.canCouple(st, b, o)) return { text: `${b.name} says exactly the right thing, and ${o.name} laughs like an old friend.`, xp: { charisma: 15 }, who: [o.id], weight: 1.5, valence: 0.5 }; const bd = api.bond(st, b.id, o.id); bd.romance = 1; if (!bd.couple) { bd.couple = true; api.logEvent(st, { type: 'couple', who: [b.id, o.id], where: b.at, weight: 2.5, text: `${b.name} and ${o.name} are stepping out together. The whole ward has noticed.` }); } return { text: `${b.name} says exactly the right thing. ${o.name} takes their arm.`, xp: { charisma: 35 }, who: [o.id], weight: 3, valence: 1 }; } }],
   collector: [{ id: 'g_forgive', label: 'Offer to work it off', needs: ['hard_worker', 'master', 'foreman'], resolve: (st, api, b, m) => { const o = api.beingById(st, m.creditor); delete b.owes[o.id]; const bd = api.bond(st, b.id, o.id); bd.trust = Math.min(1, bd.trust + 0.2); return { text: `${b.name} works two Saturdays for ${o.name}. Debt cleared.`, xp: { craft: 30 }, who: [o.id], weight: 2 }; } }],
 };
 for (const m of MOMENTS) {
