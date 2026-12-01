@@ -18,6 +18,7 @@ export const ROADS = {
   minLane: 3, // m: shorter pieces are dropped
   kerb: 0.75, // m further right than the lane that a parked vehicle stands
   parkGap: 2.5, // m kept clear between parked vehicles
+  parking: { step: 3, open: ['market', 'railyard', 'docks'], reach: 2, inset: 1.6 }, // m between spots tried; open ground parked on; how close its edge is to the road (m); how far in a vehicle stands (m)
   parkFromCrossing: 9, // m: no parking this close to a crossing
   turnSteps: 8, // points on a turn's curve through a crossing
   turnTest: { kinds: ['truck', 'cart', 'car'], lead: 10, time: 20, dt: 0.1, room: 0.1 }, // a turn is kept only if each of these kinds drives it, keeping room (m) from walls (m of lane either side, s allowed, step s)
@@ -180,24 +181,37 @@ export const obstaclesOf = (plan) => plan.footprints.map((f) => ({ minX: f.rect[
 
 /** Where parked vehicles stand: along the dead-end stubs (off the traffic loop), at the kerb, clear of walls and crossings. */
 export function parkingSpots(plan, net, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES) {
-  const obstacles = obstaclesOf(plan), out = [];
-  const stubs = net.lanes.filter((l) => !l.core && !l.conn && l.linked).sort((p, q) => q.length - p.length || p.id - q.id);
-  for (const kind of kinds) {
-    const k = vcfg.kinds[kind]; let placed = null;
-    for (const l of stubs) {
-      const step = k.length + cfg.parkGap;
-      for (let s = l.length - k.length / 2 - 1; s > k.length / 2 + 1 && !placed; s -= step) {
-        const p = laneAt(l, s), side = cfg.kerb, rx = -Math.cos(p.heading), rz = Math.sin(p.heading); // right of travel
-        const cand = { x: p.x + rx * side, z: p.z + rz * side, heading: p.heading, kind };
-        if (net.nodes.some((n) => Math.hypot(n.x - cand.x, n.z - cand.z) < cfg.parkFromCrossing)) continue;
-        const box = vehicleBox({ type: kind, ...cand }, vcfg, cand); box.hw += 0.3; box.hl += 0.3;
-        if (obstacles.some((r) => boxOverlap(box, rectBox(r)))) continue;
-        if (out.some((o) => Math.hypot(o.x - cand.x, o.z - cand.z) < (vcfg.kinds[o.kind].length + k.length) / 2 + cfg.parkGap)) continue;
-        placed = { ...cand, lane: l.id };
+  const obstacles = obstaclesOf(plan), out = [], P = cfg.parking;
+  // where a vehicle could stand, best first: at the kerb of the stubs off the loop, then along the roadside edge of
+  // open ground (the market, the rail yard, the docks), facing along the road
+  const spots = [];
+  for (const l of net.lanes.filter((q) => !q.core && !q.conn && q.linked).sort((p, q) => q.length - p.length || p.id - q.id)) {
+    for (let s = l.length - 3.5; s > 3.5; s -= P.step) { const p = laneAt(l, s); spots.push({ x: p.x - Math.cos(p.heading) * cfg.kerb, z: p.z + Math.sin(p.heading) * cfg.kerb, heading: p.heading }); }
+  }
+  for (const pl of plan.places.filter((q) => q.open && P.open.includes(q.key))) {
+    const [x0, z0, x1, z1] = pl.rect;
+    for (const r of plan.roads) { // a side of the place that a road runs along
+      const vert = r[3] - r[1] > r[2] - r[0];
+      const sides = vert ? [[r[2], x0, 1], [r[0], x1, -1]] : [[r[3], z0, 1], [r[1], z1, -1]]; // [road edge, place edge, inward]
+      for (const [edge, side, inward] of sides) {
+        if (Math.abs(edge - side) > P.reach) continue;
+        const along = vert ? [Math.max(z0, r[1]), Math.min(z1, r[3])] : [Math.max(x0, r[0]), Math.min(x1, r[2])];
+        const across = Math.max(edge, side) * (inward > 0 ? 1 : 0) + Math.min(edge, side) * (inward < 0 ? 1 : 0) + inward * P.inset;
+        for (let t = along[0] + 3.5; t < along[1] - 3.5; t += P.step) spots.push(vert ? { x: across, z: t, heading: 0 } : { x: t, z: across, heading: Math.PI / 2 });
       }
-      if (placed) break;
     }
-    if (placed) out.push(placed);
+  }
+  const lanesBand = net.lanes.filter((l) => !l.conn).map((l) => { const [a, b] = l.pts; return { minX: Math.min(a.x, b.x) - 0.85, maxX: Math.max(a.x, b.x) + 0.85, minZ: Math.min(a.z, b.z) - 0.85, maxZ: Math.max(a.z, b.z) + 0.85, core: l.core }; });
+  for (const kind of kinds) {
+    const k = vcfg.kinds[kind];
+    const ok = (cand) => {
+      if (net.nodes.some((n) => Math.hypot(n.x - cand.x, n.z - cand.z) < cfg.parkFromCrossing)) return false;
+      const box = vehicleBox({ type: kind, ...cand }, vcfg, cand); box.hw += 0.3; box.hl += 0.3;
+      if (obstacles.some((r) => boxOverlap(box, rectBox(r)))) return false;
+      if (lanesBand.some((r) => r.core && boxOverlap(box, rectBox(r)))) return false; // never in the way of traffic
+      return !out.some((o) => Math.hypot(o.x - cand.x, o.z - cand.z) < (vcfg.kinds[o.kind].length + k.length) / 2 + cfg.parkGap);
+    };
+    const at = spots.find(ok); if (at) out.push({ ...at, kind });
   }
   return out;
 }
