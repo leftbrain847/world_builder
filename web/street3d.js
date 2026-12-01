@@ -334,9 +334,48 @@ export function streetMaterials(aniso) {
  */
 const HAIR_CUT = { alphaTest: 0.4 };
 
-/** Shadows and hair cut-outs for a townsperson model, as the street draws them. */
+/** Clothing is double-sided; its inside reads as shadowed cloth, so a gap at a collar or cuff looks like fabric. */
+const CLOTH_INSIDE = { shade: 0.35, names: /^(suit|shirt|shoes|hat)/ };
+function darkInside(m) {
+  m.side = THREE.DoubleSide;
+  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n  if (!gl_FrontFacing) diffuseColor.rgb *= ${CLOTH_INSIDE.shade.toFixed(3)};`); };
+  m.customProgramCacheKey = () => 'clothInside';
+}
+
+/**
+ * Outfit shrink masks (tools/street/README.md): a person's body is whole, and the skin each garment covers sinks a
+ * little along its normal so it stays under the cloth when the body moves. The body carries one 8-bit VEC4 attribute
+ * `_SHRINK`, a channel per garment; its node extras name the channels (`shrink_channels`, matching the garment mesh
+ * names) and give the scale (`shrink_scale`, metres at 1.0). The sink is the max over the garments now worn (visible
+ * meshes); hide or swap a garment and call this again. Geometry is shared by every copy of a model, so all copies of
+ * one model must wear the same garments.
+ */
+export function fitBody(root) {
+  let body = null; const worn = new Set();
+  root.updateMatrixWorld(true);
+  root.traverse((o) => { if (o.isSkinnedMesh && o.name === 'body') body = o; else if (o.isMesh && o.visible) worn.add(o.name); });
+  const g = body?.geometry, a = g?.attributes._shrink, chans = String(body?.userData.shrink_channels || '').split(',').filter(Boolean);
+  if (!a || !chans.length) return;
+  const on = chans.map((c, i) => (worn.has(c) ? i : -1)).filter((i) => i >= 0), key = on.join(',');
+  if (g.userData.fit === key) return;
+  const pos = g.attributes.position, nor = g.attributes.normal;
+  if (!g.userData.rest) { const r = new Float32Array(pos.count * 3); for (let i = 0; i < pos.count; i++) { r[i * 3] = pos.getX(i); r[i * 3 + 1] = pos.getY(i); r[i * 3 + 2] = pos.getZ(i); } g.userData.rest = r; }
+  // metres -> the mesh's own (quantized) units: the rest skinning transform is a uniform scale
+  const sk = body.skeleton, B = new THREE.Matrix4().multiplyMatrices(sk.bones[0].matrixWorld, sk.boneInverses[0]);
+  const k = new THREE.Matrix4().copy(body.matrixWorld).multiply(body.bindMatrixInverse).multiply(B).multiply(body.bindMatrix).premultiply(new THREE.Matrix4().copy(root.matrixWorld).invert()).getMaxScaleOnAxis();
+  const sc = (body.userData.shrink_scale || 0) / (k || 1), rest = g.userData.rest;
+  for (let i = 0; i < pos.count; i++) {
+    let s = 0; for (const c of on) s = Math.max(s, c === 0 ? a.getX(i) : c === 1 ? a.getY(i) : c === 2 ? a.getZ(i) : a.getW(i));
+    s *= sc; pos.setXYZ(i, rest[i * 3] - nor.getX(i) * s, rest[i * 3 + 1] - nor.getY(i) * s, rest[i * 3 + 2] - nor.getZ(i) * s);
+  }
+  pos.needsUpdate = true; g.userData.fit = key;
+}
+
+/** Shadows, hair cut-outs, cloth insides and the outfit's skin fit for a townsperson model, as the street draws them. */
 export function prepPerson(root) {
+  fitBody(root);
   root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    if (CLOTH_INSIDE.names.test(o.name) && !o.material.userData.inside) { darkInside(o.material); o.material.userData.inside = 1; }
     const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = HAIR_CUT.alphaTest; m.transparent = false; m.depthWrite = true; m.side = THREE.DoubleSide; m.alphaToCoverage = false; }
     if (/shoes/.test(o.name) && !m.userData.shoes) { m.color.multiplyScalar(0.55); m.userData.shoes = 1; }
     if (/body/.test(o.name)) { m.roughness = 0.5; }
@@ -350,7 +389,7 @@ export function outfit(root, name, seed) {
   return out;
 }
 export function dress(root, name, seed) {
-  for (const [o, c] of outfit(root, name, seed)) { if (!o.userData.own) { o.material = o.material.clone(); o.userData.own = 1; } o.material.color.set(c); }
+  for (const [o, c] of outfit(root, name, seed)) { if (!o.userData.own) { o.material = o.material.clone(); darkInside(o.material); o.userData.own = 1; } o.material.color.set(c); }
 }
 
 /**

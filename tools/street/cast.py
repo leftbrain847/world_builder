@@ -27,6 +27,10 @@ STYLE_CLIPS = {
   'o': {'walk': {'file': '035/35_03.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2}, 'walk2': {'file': '035/35_01.bvh', 'kind': 'walk', 'period': [0.9, 1.4], 'blend': 0.2},
         'idle': {'file': '077/77_02.bvh', 'kind': 'idle', 'period': [3.0, 7.0], 'blend': 0.6}, 'talk': {'file': '018/18_08.bvh', 'kind': 'idle', 'period': [4.0, 8.0], 'blend': 0.6}, 'run': RUN},
 }
+# the whole body is kept; skin a garment covers sinks this far under the cloth (m), more at the joints that bend under it
+UNDER_SHRINK = 0.010
+UNDER_KEEP = 0.2  # skin deep under clothing is never seen: keep this fraction of its faces (asset size budget)
+UNDER_SHRINK_BONE = {b: 0.008 for b in ('LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftLeg', 'RightLeg', 'LeftShoulder', 'RightShoulder')}
 CURL = {"LeftHandFinger1": [[0, 0, 1], 12], "RightHandFinger1": [[0, 0, 1], -12]}
 def face(sex):
     return [{"file": f"eyebrows/{'eyebrow001' if sex == 'm' else 'eyebrow010'}/{'eyebrow001' if sex == 'm' else 'eyebrow010'}.mhclo", "name": "brows", "alpha": True},
@@ -124,7 +128,7 @@ CAST.update({
 def spec(name, c):
     return {"mpfb_data": f"{S}/mh/mpfb2/src/mpfb/data", "assets": f"{S}/mh/assets", "mocap": f"{S}/mocap/cmu-mocap/data",
             "out": f"{S}/ps4/build/{name}.glb", "skin": c['skin'], "proxies": c['p'] + face(c['sex']),
-            "clips": STYLE_CLIPS[c.get('style', c['sex'])], "curl": CURL, "splay": 1.2, "knee_relax": 14.0, "knee_plane": 1.0, "ground_each_frame": True, "hat_clip": 0.04, "tex_max": int(os.environ.get("TEXMAX", "1024")), "damp": {"LHipJoint": 0.0, "RHipJoint": 0.0, "LeftShoulder": 0.0, "RightShoulder": 0.0, "LThumb": 0.3, "RThumb": 0.3},
+            "clips": STYLE_CLIPS[c.get('style', c['sex'])], "curl": CURL, "splay": 1.2, "knee_relax": 14.0, "knee_plane": 1.0, "ground_each_frame": True, "hat_clip": 0.04, "full_body": True, "under_shrink": UNDER_SHRINK, "under_shrink_bone": UNDER_SHRINK_BONE, "under_ramp": 3, "under_keep": UNDER_KEEP, "tex_max": int(os.environ.get("TEXMAX", "1024")), "damp": {"LHipJoint": 0.0, "RHipJoint": 0.0, "LeftShoulder": 0.0, "RightShoulder": 0.0, "LThumb": 0.3, "RThumb": 0.3},
             "follow": {"LeftHand": "LeftForeArm", "RightHand": "RightForeArm", "LeftFingerBase": "LeftForeArm", "RightFingerBase": "RightForeArm", "LeftHandFinger1": "LeftForeArm", "RightHandFinger1": "RightForeArm"},
             "targets": c['t'] + SHAPE + SEXSHAPE[c['sex']],
             "rest_arms": 70, "rest_clav": 4, "relax_sign": -1,

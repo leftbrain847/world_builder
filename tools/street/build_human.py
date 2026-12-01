@@ -58,6 +58,39 @@ if HR:
 bones, weights = H.rig('cmu_mb')
 proxies = [Proxy(os.path.join(spec['assets'], p['file']), H) for p in spec['proxies']]
 deleted = set().union(*[p.delete for p in proxies]) if proxies else set()
+# The whole body, under clothing too: the proxies' delete lists cover everything a garment hides, and deleting it left
+# the body as head, hands and feet, so a loose collar, cuff or hem opened onto a void. Keep every face at its true
+# shape. Each garment instead gets a shrink mask over the body's vertices (exported as the body attribute
+# _SHRINK_<GARMENT>, metres along the normal; see README "Outfit shrink masks"): the skin it covers sinks
+# `under_shrink` m, plus `under_shrink_bone` m per unit weight of a bone at the joints that bend under tight sleeves
+# and trousers, ramping in over `under_ramp` vertex rings from the garment's edge so no step shows at a collar or cuff.
+# The game applies the union (max) of the worn garments' masks at load.
+BODY_V = H.v.copy()
+UNDER = set(deleted)
+HIDDEN = set()  # covered skin at least two rings in from a garment's edge: never seen in this outfit, so it may be coarse
+MASKS = {}
+def rings_in(cover, adj):
+    depth = {i: 0 for i in cover if adj.get(i, set()) - cover}; ring = set(depth); d = 0
+    while ring:
+        d += 1; ring = {j for i in ring for j in adj.get(i, ()) if j in cover and j not in depth}
+        for j in ring: depth[j] = d
+    return depth
+if spec.get('full_body'):
+    deleted = set()
+    adj = {}
+    for k in H.body_faces:
+        f = H.base.f[k]
+        for i in f: adj.setdefault(i, set()).update(f)
+    amt = np.full(len(BODY_V), float(spec.get('under_shrink', 0.0)))
+    for b, extra in spec.get('under_shrink_bone', {}).items():
+        if b in weights: vw = weights[b]; amt[vw[:, 0].astype(int)] += extra * vw[:, 1]
+    ramp = max(1, spec.get('under_ramp', 3))
+    for p, ps in zip(proxies, spec['proxies']):
+        if not p.delete: continue
+        depth = rings_in(set(p.delete), adj); m = MASKS.setdefault(ps.get('name', p.name), np.zeros(len(BODY_V)))
+        for i, d in depth.items(): m[i] = max(m[i], amt[i] * min(1.0, (d + 1) / ramp))
+    HIDDEN = {i for i, d in rings_in(UNDER, adj).items() if d >= 2}
+    print('full body; shrink masks', {k: int((v > 0).sum()) for k, v in MASKS.items()})
 
 def image(path):
     if not path: return None
@@ -140,7 +173,26 @@ faces = [H.base.f[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
 fuv = [H.base.ft[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
 skin = mhmat(os.path.join(spec['assets'], spec['skin'])); skin['_rough'] = 0.5; skin['_spec'] = 0.5
 if skin.get('diffuseTexture') and not skin.get('normalmapTexture'): skin['normalmapTexture'] = bump_to_normal(skin['diffuseTexture'], 1.6)
-objs = [make_mesh('body', H.v, faces, fuv, H.base.vt, skin, bw)]
+objs = [make_mesh('body', BODY_V, faces, fuv, H.base.vt, skin, bw)]
+DEC = spec.get('under_keep')  # fraction of the hidden skin's faces to keep (the rest is collapsed)
+if DEC and HIDDEN:
+    used = sorted({i for f in faces for i in f}); remap = {o: n for n, o in enumerate(used)}
+    ob = objs[0]; vg = ob.vertex_groups.new(name='_hidden'); vg.add([remap[i] for i in HIDDEN if i in remap], 1.0, 'REPLACE')
+    frac = sum(1 for f in faces if all(i in HIDDEN for i in f)) / len(faces)
+    md = ob.modifiers.new('dec', 'DECIMATE'); md.ratio = 1 - frac * (1 - DEC); md.vertex_group = '_hidden'; md.use_collapse_triangulate = True
+    bpy.context.view_layer.objects.active = ob; n0 = len(ob.data.vertices)
+    bpy.ops.object.modifier_apply(modifier='dec'); ob.vertex_groups.remove(ob.vertex_groups['_hidden'])
+    print('hidden skin decimated', n0, '->', len(ob.data.vertices), 'verts')
+if MASKS:  # per-garment shrink masks on the body's (possibly decimated) vertices, from the nearest base vertex
+    from scipy.spatial import cKDTree
+    ob = objs[0]; bv = np.array([v.co[:] for v in ob.data.vertices]); _, near = cKDTree(tb(BODY_V)).query(bv)
+    # one VEC4 attribute, a channel per garment (8-bit once packed): value = metres / shrink_scale
+    SH = sorted(MASKS); assert len(SH) <= 4, ('more than four garments cover skin', SH); SCALE = spec.get('shrink_scale', 0.02)
+    col = np.zeros((len(bv), 4), np.float32)
+    for c, nm in enumerate(SH): col[:, c] = np.clip(MASKS[nm][near] / SCALE, 0, 1)
+    at = ob.data.attributes.new('_SHRINK', 'FLOAT_COLOR', 'POINT'); at.data.foreach_set('color', col.ravel())
+    SHRINK_META = {'attr': '_SHRINK', 'channels': SH, 'scale': SCALE}
+    ob['shrink_channels'] = ','.join(SH); ob['shrink_scale'] = SCALE  # glTF node extras: the game reads these
 hat = next((p for p, ps in zip(proxies, spec['proxies']) if ps.get('hat')), None)
 for p, ps in zip(proxies, spec['proxies']):
     if hat is not None and ps.get('under_hat'):
@@ -484,6 +536,7 @@ def apply_action(name, bv, Ls, rs, lock_speed=0.0, clip=None):
     return act, scale, meas
 
 meta = {'clips': {}}
+if MASKS: meta['shrink'] = SHRINK_META
 acts = []
 for cname, clip in spec['clips'].items():
     bv, Ls, rs, fps, speed, ab = prepare(clip)
@@ -503,6 +556,6 @@ for img in bpy.data.images:
         k = TEXMAX / max(img.size[0], img.size[1]); img.scale(max(1, int(img.size[0] * k)), max(1, int(img.size[1] * k)))
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_animation_mode='NLA_TRACKS', export_force_sampling=True,
                           export_image_format='WEBP', export_image_quality=82, export_skins=True, export_yup=True,
-                          export_apply=False, export_morph=False)
+                          export_apply=False, export_morph=False, export_attributes=True, export_vertex_color='NONE', export_extras=True)
 json.dump(meta, open(OUT.replace('.glb', '.json'), 'w'), indent=1)
 print('wrote', OUT, os.path.getsize(OUT) // 1024, 'KB')
