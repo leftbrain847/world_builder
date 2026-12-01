@@ -227,6 +227,15 @@ import { boomtown as lens } from '../lens/boomtown.js';
 
   function drawPeople(alpha, time) {
     const s = view.s, r = Math.max(3.2, Math.min(7, s * 0.42));
+    // a brass flash where anyone levels up (the city growing on its own)
+    for (let i = world.events.length - 1; i >= 0 && i > world.events.length - 60; i--) {
+      const e = world.events[i];
+      if (e.type !== 'levelup' || world.tick - e.t > 3) continue;
+      const b = B(e.who[0]); if (!b) continue;
+      const k = (world.tick - e.t + (speed > 0 ? Math.min(1, acc) : 1)) / 4;
+      ctx.beginPath(); ctx.arc(sx(b.x), sy(b.y), r + 4 + k * 14, 0, 7);
+      ctx.strokeStyle = `rgba(217,180,91,${Math.max(0, 0.9 - k)})`; ctx.lineWidth = 2; ctx.stroke();
+    }
     for (const b of world.beings) {
       if (b.gone || drag?.id === b.id) continue;
       const pp = prevPos.get(b.id) ?? [b.x, b.y];
@@ -536,6 +545,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       if (n > 0) { acc -= n; advance(n); }
     }
     you.tick(now);
+    if (world.possessed != null) $('#hint').hidden = true;
     if (tab === 'you' && world.possessed != null) dirty = true;
     $('#clock').textContent = `${dateOf(world.tick)}, 1924 · ${timeOf(world.tick)}`;
     draw(speed > 0 ? Math.min(1, acc) : 1, now);

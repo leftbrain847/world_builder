@@ -51,11 +51,11 @@ export function gainXp(st, lens, b, skill, amt) {
   const sk = b.skills?.[skill];
   if (!sk || amt <= 0 || b.gone) return;
   const T = st.tuning.skills;
-  const mult = (b.id === st.possessed ? T.possessedMult * (st.xpScale ?? 1) : T.npcMult) * (1 + mod(b, 'xp'));
+  const mult = (b.id === st.possessed ? (T.possessedMult + handBonus(st, 'possessedMult')) * (st.xpScale ?? 1) : T.npcMult) * (1 + mod(b, 'xp'));
   const gain = amt * mult;
   sk.xp += gain;
   sk.gained += gain;
-  if (b.id === st.possessed) st.meta.handXp = (st.meta.handXp ?? 0) + gain;
+  if (b.id === st.possessed) { st.meta.handXp = (st.meta.handXp ?? 0) + gain; handLevelCheck(st, lens); }
   while (sk.level < T.maxLevel && sk.xp >= xpForLevel(st, sk.level + 1)) levelUp(st, lens, b, skill);
 }
 
@@ -140,8 +140,9 @@ export function tickQuests(st, lens, api) {
   }
   // keep three open
   const open = b.quests.filter((q) => !q.done && !q.failed);
-  if (open.length < st.tuning.skills.openQuests) {
-    const candidates = lens.quests.filter((d) => !open.some((q) => q.kind === d.kind) && !b.quests.some((q) => q.kind === d.kind && st.tick - q.t < d.cooldown));
+  const hardOpen = open.some((q) => lens.quests.find((d) => d.kind === q.kind)?.hard);
+  if (open.length < st.tuning.skills.openQuests + handBonus(st, 'openQuests')) {
+    const candidates = lens.quests.filter((d) => !(d.hard && hardOpen) && !open.some((q) => q.kind === d.kind) && !b.quests.some((q) => q.kind === d.kind && st.tick - q.t < d.cooldown));
     const def = pickWeighted(st, candidates, (d) => d.weight(st, api, b));
     if (def) {
       const made = def.make(st, api, b);
@@ -174,5 +175,31 @@ export function checkMilestones(st, lens, api) {
       st.meta.milestones[m.id] = st.tick;
       logEvent(st, { type: 'milestone', weight: 3, hand: true, milestone: m.id, text: lens.text.milestone(m) });
     }
+  }
+}
+
+// ---------------------------------------------------------------- the hand's own level (the player's long game)
+// Every XP earned under your hand also feeds your Hand level; each level unlocks a lens-defined bonus to the rules.
+export function handLevelOf(st) {
+  const H = st.tuning.hand;
+  let lvl = 1;
+  while (lvl < H.maxLevel && (st.meta.handXp ?? 0) >= handXpFor(st, lvl + 1)) lvl++;
+  return lvl;
+}
+export function handXpFor(st, level) {
+  const H = st.tuning.hand;
+  return level <= 1 ? 0 : Math.round((H.base * (Math.pow(H.growth, level - 1) - 1)) / (H.growth - 1));
+}
+export function handBonus(st, key) {
+  let v = 0;
+  for (const l of st.handLevels ?? []) if ((st.meta.handLevel ?? 1) >= l.level) v += l.effect[key] ?? 0;
+  return v;
+}
+function handLevelCheck(st, lens) {
+  const lvl = handLevelOf(st);
+  if (lvl > (st.meta.handLevel ?? 1)) {
+    st.meta.handLevel = lvl;
+    const unlock = (st.handLevels ?? []).find((l) => l.level === lvl);
+    logEvent(st, { type: 'hand_level', weight: 3, hand: true, level: lvl, text: lens.text.handLevel(lvl, unlock) });
   }
 }

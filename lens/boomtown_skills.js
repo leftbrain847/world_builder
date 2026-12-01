@@ -54,7 +54,7 @@ export const SKILLS = [
     { level: 9, options: [
       { id: 'kingpin', name: 'Kingpin', desc: 'The back room runs through you', mods: { sell: 1, boss: 1.5, take: 0.5 }, fit: { ambition: 1 } },
       { id: 'phantom', name: 'Phantom', desc: 'Nearly impossible to catch', mods: { stealth: 0.45, catch: 0.2 }, fit: { curiosity: 1 } } ] } ] },
-  { id: 'hustle', name: 'Hustle', icon: '$', blurb: 'Tips, deals, getting ahead.', seed: { ambition: 1 }, perks: [
+  { id: 'hustle', name: 'Hustle', icon: '¢', blurb: 'Tips, deals, getting ahead.', seed: { ambition: 1 }, perks: [
     { level: 3, options: [
       { id: 'saver', name: 'Saver', desc: '+20% wages', mods: { wage: 0.2 }, fit: { honesty: 1 } },
       { id: 'tipster', name: 'Tipster', desc: 'Your tips pay 50% more and you take a cut', mods: { tipMult: 0.5, cut: 0.25 }, fit: { honesty: -1 } } ] },
@@ -195,7 +195,7 @@ export const QUESTS = [
   { kind: 'brawl', cooldown: TICKS_PER_DAY, weight: (st, api, b) => 0.3 + b.traits.nerve * 0.7, make: (st, api, b) => ({ text: 'Win 2 fights', goal: 2, base: tally(b, 'fight'), reward: { xp: { grit: 45 } }, days: 4 }), progress: (st, api, b, q) => tally(b, 'fight') - q.base },
   { kind: 'lend', cooldown: TICKS_PER_DAY, weight: (st, api, b) => (b.cash > 15 ? 1 : 0.1), make: (st, api, b) => ({ text: 'Lend money to 2 people', goal: 2, base: tally(b, 'loan'), reward: { xp: { kindness: 35 } }, days: 3 }), progress: (st, api, b, q) => tally(b, 'loan') - q.base },
   { kind: 'spread', cooldown: TICKS_PER_DAY, weight: () => 0.8, make: (st, api, b) => ({ text: 'Spread what you believe to 4 people', goal: 4, base: tally(b, 'gossip'), reward: { xp: { charisma: 20, curiosity: 15 } }, days: 2 }), progress: (st, api, b, q) => tally(b, 'gossip') - q.base },
-  { kind: 'rival', cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (rivalOf(st, api, b) ? 2 : 0), make(st, api, b) {
+  { kind: 'rival', hard: true, cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (rivalOf(st, api, b) ? 2 : 0), make(st, api, b) {
     const r = rivalOf(st, api, b);
     if (!r) return null;
     return { text: `Settle things with ${r.name}: make peace or win a fight`, goal: 1, rival: r.id, base: tally(b, 'fight'), reward: { xp: { grit: 30, kindness: 30 } }, days: 5 };
@@ -204,11 +204,11 @@ export const QUESTS = [
     const beat = st.events.some((e) => e.type === 'fight' && e.t >= q.t && e.who[0] === b.id && e.who[1] === q.rival);
     return beat || (bd && bd.grudge < 0.15) ? 1 : 0;
   } },
-  { kind: 'romance', cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (b.age > 18 && !api.bondsOf(st, b.id).some((x) => x.couple) ? 0.9 : 0), make: () => ({ text: 'Fall in love with someone', goal: 1, reward: { xp: { charisma: 50, kindness: 25 } }, days: 6 }), progress: (st, api, b) => (api.bondsOf(st, b.id).some((x) => x.couple) ? 1 : 0) },
-  { kind: 'boss', cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (b.work && api.placeById(st, b.work)?.boss !== b.id ? 0.8 : 0), make: (st, api, b) => ({ text: `Run the ${api.placeById(st, b.work).name}`, goal: 1, reward: { xp: { hustle: 50, craft: 30 } }, days: 5 }), progress: (st, api, b) => (api.placeById(st, b.work)?.boss === b.id ? 1 : 0) },
-  { kind: 'mayor', cooldown: TICKS_PER_DAY * 3, weight: (st, api, b) => (b.age >= 25 && st.roles.mayor !== b.id ? 0.5 : 0), make: () => ({ text: 'Become mayor', goal: 1, reward: { xp: { charisma: 120, hustle: 40 }, cash: 50 }, days: 8 }), progress: (st, api, b) => (st.roles.mayor === b.id ? 1 : 0) },
+  { kind: 'romance', hard: true, cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (b.age > 18 && !api.bondsOf(st, b.id).some((x) => x.couple) ? 0.9 : 0), make: () => ({ text: 'Fall in love with someone', goal: 1, reward: { xp: { charisma: 50, kindness: 25 } }, days: 6 }), progress: (st, api, b) => (api.bondsOf(st, b.id).some((x) => x.couple) ? 1 : 0) },
+  { kind: 'boss', hard: true, cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (b.work && api.placeById(st, b.work)?.boss !== b.id ? 0.8 : 0), make: (st, api, b) => ({ text: `Run the ${api.placeById(st, b.work).name}`, goal: 1, reward: { xp: { hustle: 50, craft: 30 } }, days: 5 }), progress: (st, api, b) => (api.placeById(st, b.work)?.boss === b.id ? 1 : 0) },
+  { kind: 'mayor', hard: true, cooldown: TICKS_PER_DAY * 3, weight: (st, api, b) => (b.age >= 25 && st.roles.mayor !== b.id ? 0.5 : 0), make: () => ({ text: 'Become mayor', goal: 1, reward: { xp: { charisma: 120, hustle: 40 }, cash: 50 }, days: 8 }), progress: (st, api, b) => (st.roles.mayor === b.id ? 1 : 0) },
   { kind: 'convert', cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (b.movement ? 1.5 : 0), make: (st, api, b) => ({ text: 'Bring 2 people into your movement', goal: 2, base: tally(b, 'recruit'), reward: { xp: { faith: 45, charisma: 15 } }, days: 4 }), progress: (st, api, b, q) => tally(b, 'recruit') - q.base },
-  { kind: 'wake', cooldown: TICKS_PER_DAY * 4, weight: (st, api, b) => (b.awareness < 3 ? 0.35 : 0), make: (st, api, b) => ({ text: 'Make them notice you (reach Noticing)', goal: 3, reward: { xp: { curiosity: 60, faith: 40 } }, days: 10 }), progress: (st, api, b) => b.awareness },
+  { kind: 'wake', hard: true, cooldown: TICKS_PER_DAY * 4, weight: (st, api, b) => (b.awareness < 3 ? 0.35 : 0), make: (st, api, b) => ({ text: 'Make them notice you (reach Noticing)', goal: 3, reward: { xp: { curiosity: 60, faith: 40 } }, days: 10 }), progress: (st, api, b) => b.awareness },
 ];
 
 function rivalOf(st, api, b) {
@@ -231,7 +231,23 @@ export const MILESTONES = [
   { id: 'love', name: 'Matchmaker', desc: 'Someone you ran falls in love', test: (st) => everPossessed(st).some((b) => Object.entries(st.bonds).some(([k, v]) => v.couple && k.split('|').map(Number).includes(b.id))) },
   { id: 'prophet', name: 'Prophet', desc: 'Someone you ran leads a movement', test: (st) => everPossessed(st).some((b) => st.movements.some((m) => !m.dissolved && m.leader === b.id)) },
   { id: 'awake', name: 'They Know', desc: 'Someone in the city reaches Resisting', test: (st) => st.beings.some((b) => b.awareness >= 4) },
+  ...SKILLS.map((sk) => ({ id: 'master_' + sk.id, name: `Master of ${sk.name}`, desc: `Raise someone you ran to ${sk.name} 8`, test: (st) => everPossessed(st).some((b) => b.skills[sk.id].level >= 8) })),
+  { id: 'hand5', name: 'Old Hand', desc: 'Reach Hand level 5', test: (st) => (st.meta.handLevel ?? 1) >= 5 },
+  { id: 'three_lives', name: 'Many Lives', desc: 'Run three different people', test: (st) => everPossessed(st).length >= 3 },
   { id: 'legend', name: 'Legend', desc: 'Someone you ran reaches a total level of 45', test: (st) => everPossessed(st).some((b) => Object.values(b.skills).reduce((s, x) => s + x.level, 0) >= 45) },
+];
+
+// the player's own long game: Hand levels change the rules a little each time
+export const HAND_LEVELS = [
+  { level: 2, name: 'Steady Hand', desc: 'Streaks stay alive a little longer', effect: { comboWindow: 1 } },
+  { level: 3, name: 'Good Coach', desc: '+0.25× XP for whoever you run', effect: { possessedMult: 0.25 } },
+  { level: 4, name: 'Busy Hand', desc: 'One more goal open at a time', effect: { openQuests: 1 } },
+  { level: 5, name: 'Rhythm', desc: 'Each streak step is worth more', effect: { comboStep: 0.03 } },
+  { level: 6, name: 'Great Coach', desc: '+0.25× XP for whoever you run', effect: { possessedMult: 0.25 } },
+  { level: 7, name: 'Patient Hand', desc: 'Streaks stay alive longer still', effect: { comboWindow: 1 } },
+  { level: 8, name: 'Master Coach', desc: '+0.5× XP for whoever you run', effect: { possessedMult: 0.5 } },
+  { level: 9, name: 'Many Threads', desc: 'One more goal open at a time', effect: { openQuests: 1 } },
+  { level: 10, name: 'The Hand', desc: 'Every streak step is worth even more', effect: { comboStep: 0.05 } },
 ];
 
 export const RANKS = [[0, 'Nobody'], [16, 'Regular'], [22, 'Somebody'], [28, 'Local Name'], [35, 'Big Wheel'], [43, 'Big Shot'], [52, 'Fixture'], [62, 'Legend']];
@@ -243,6 +259,7 @@ export const SKILL_TEXT = {
   questDone: (b, q) => `${b.name} did it: ${q.text.toLowerCase()}.`,
   questFailed: (b, q) => `${b.name} let it slip: ${q.text.toLowerCase()}.`,
   milestone: (m) => `Trophy: ${m.name}. ${m.desc}.`,
+  handLevel: (lvl, u) => `Your Hand reaches level ${lvl}${u ? `: ${u.name}. ${u.desc}.` : '.'}`,
   forgiven: ({ a, b }, amt) => `${a.name} tears up ${b.name}'s $${amt} IOU. "Forget it."`,
   rebuff: ({ a, b }) => `${b.name} smiles politely at ${a.name} and looks for the door.`,
   investigate: ({ a, b }, top) => top ? `${a.name} gets ${b.name} talking. Turns out they believe "${top[1].claim}".` : `${a.name} gets ${b.name} talking. Not much there.`,

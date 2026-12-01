@@ -6,8 +6,8 @@
 // Everything else (leaders, feuds, movements, enterprises) is a combination of these.
 // The whole world is one plain, serialisable object. Same seed + same nudges = same history.
 
-import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending } from './skills.js';
-export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS } from './skills.js';
+import { initSkills, skillDefs, gainXp, awardXp, mod, skillLevel, totalLevel, tickQuests, checkMilestones, choosePendingPerk, resolvePending, handBonus } from './skills.js';
+export { xpForLevel, skillLevel, totalLevel, mod, MOD_KEYS, handLevelOf, handXpFor, handBonus } from './skills.js';
 
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
 
@@ -82,6 +82,7 @@ export const DEFAULT_TUNING = {
     comboStep: 0.1, // +10% XP per streak step
     comboMax: 11, // up to double XP
   },
+  hand: { base: 600, growth: 1.8, maxLevel: 10 }, // the player's own level, fed by XP earned under the hand
 };
 
 // ---------------------------------------------------------------- world creation
@@ -106,6 +107,7 @@ export function createWorld(lens, seed, tuning = {}) {
     meta: { ripples: 0, appliedNudges: [] },
     possessed: null,
     skillDefs: lens.skills ? skillDefs(lens) : null,
+    handLevels: lens.handLevels ? structuredClone(lens.handLevels.map(({ level, effect }) => ({ level, effect }))) : [],
   };
   lens.build(st, api);
   // seed bonds: lens can pre-link kin/coworkers; everyone else starts as strangers
@@ -971,10 +973,10 @@ export function applyNudge(st, lens, n) {
 function comboStep(st) {
   const C = st.tuning.skills;
   const m = st.meta;
-  m.combo = st.tick - (m.lastActTick ?? -1e9) <= C.comboWindow ? Math.min(C.comboMax, (m.combo ?? 0) + 1) : 1;
+  m.combo = st.tick - (m.lastActTick ?? -1e9) <= C.comboWindow + handBonus(st, 'comboWindow') ? Math.min(C.comboMax, (m.combo ?? 0) + 1) : 1;
   m.lastActTick = st.tick;
   m.bestCombo = Math.max(m.bestCombo ?? 0, m.combo);
-  return 1 + (m.combo - 1) * C.comboStep;
+  return 1 + (m.combo - 1) * (C.comboStep + handBonus(st, 'comboStep'));
 }
 
 function release(st, lens, b, nudgeId) {

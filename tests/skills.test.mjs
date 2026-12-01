@@ -178,3 +178,24 @@ test('pacing: first level-up inside a minute, a reward every minute or so, no lo
     assert.ok(Object.values(me.skills).every((s) => s.level < 10), `${msg}: maxed a skill in 10 minutes`);
   }
 });
+
+test('your Hand levels up from XP earned under it, and its bonuses apply', async () => {
+  const { handLevelOf, handBonus } = await import('../engine/mold.js');
+  const st = fresh('hand');
+  const me = st.beings[4];
+  nudge(st, { type: 'possess', being: me.id });
+  assert.equal(handLevelOf(st), 1);
+  const { gainXp } = await import('../engine/skills.js');
+  gainXp(st, lens, me, 'craft', 3000);
+  assert.ok((st.meta.handLevel ?? 1) >= 3, `hand level ${st.meta.handLevel}`);
+  assert.ok(handBonus(st, 'possessedMult') >= 0.25);
+  assert.ok(st.events.some((e) => e.type === 'hand_level'));
+});
+
+test('at most one hard goal is open at a time, so easy goals keep flowing', () => {
+  const r = playSession({ seed: 'hard', minutes: 15 });
+  const me = r.world.beings.find((b) => b.id === r.world.possessed);
+  const hard = new Set(lens.quests.filter((q) => q.hard).map((q) => q.kind));
+  const open = me.quests.filter((q) => !q.done && !q.failed);
+  assert.ok(open.filter((q) => hard.has(q.kind)).length <= 1);
+});

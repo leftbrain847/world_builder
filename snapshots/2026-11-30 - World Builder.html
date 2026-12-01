@@ -36,10 +36,11 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #toast.on{opacity:1}
 
 .skills{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:10px 0 4px}
-.sk{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 6px;align-items:center;text-align:left;padding:7px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:13px system-ui;cursor:pointer}
+.sk{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto auto;gap:1px 6px;align-items:center;text-align:left;padding:6px 8px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:13px system-ui;cursor:pointer}
 .sk[disabled]{cursor:default}
 .sk .ic{font-size:15px;color:var(--brass)}
-.sk .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sk .nm{grid-column:1/-1;grid-row:2;white-space:nowrap;font-size:12px;color:var(--soft)}
+.sk .lv{justify-self:end}
 .sk .lv{font:800 17px "Futura","Avenir Next",system-ui;font-variant-numeric:tabular-nums}
 .sk .xpbar{grid-column:1/-1}
 .sk.open{outline:2px solid var(--brass)}
@@ -81,6 +82,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 .btn.big{height:46px;font-size:15px;width:100%}
 .btn.hand.big{background:var(--coral);color:#fff;border-color:var(--coral)}
 .tl{font-variant-numeric:tabular-nums}
+.handbar{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;margin:8px 0 0;font-size:13px}
+.handbar b{font:800 15px system-ui;color:var(--coral)}
+.nextup{margin:6px 0 0;font-size:13.5px}
 .rung b.tl{display:inline;background:none;color:var(--ink);width:auto;height:auto;font:700 13px system-ui;margin-right:4px}
 .trophies{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
 .trophy{display:grid;gap:2px;padding:8px;border-radius:8px;border:1px dashed var(--line);font-size:13px;color:var(--soft)}
@@ -90,7 +94,7 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 #modal h2{font-size:28px;margin:4px 0 12px}
 #modal .perk{padding:12px;font-size:14px}
 #modal .perk b{font-size:17px}
-@media(max-width:420px){.skills{grid-template-columns:repeat(2,minmax(0,1fr))}.opts{grid-template-columns:1fr}}
+@media(max-width:420px){.opts{grid-template-columns:1fr}.sk{padding:5px 6px}.sk .nm{font-size:11px}}
 @media(max-width:820px){#toast{font-size:13px;padding:8px 12px}}
 aside{display:grid;grid-template-rows:auto minmax(0,1fr);background:var(--bg);border-left:2px solid var(--brass);min-height:0}
 nav{display:grid;grid-template-columns:repeat(5,1fr);border-bottom:1px solid var(--line)}
@@ -230,11 +234,14 @@ body{margin:0}
     const sk = b.skills?.[skill];
     if (!sk || amt <= 0 || b.gone) return;
     const T = st.tuning.skills;
-    const mult = (b.id === st.possessed ? T.possessedMult * (st.xpScale ?? 1) : T.npcMult) * (1 + mod(b, "xp"));
+    const mult = (b.id === st.possessed ? (T.possessedMult + handBonus(st, "possessedMult")) * (st.xpScale ?? 1) : T.npcMult) * (1 + mod(b, "xp"));
     const gain = amt * mult;
     sk.xp += gain;
     sk.gained += gain;
-    if (b.id === st.possessed) st.meta.handXp = (st.meta.handXp ?? 0) + gain;
+    if (b.id === st.possessed) {
+      st.meta.handXp = (st.meta.handXp ?? 0) + gain;
+      handLevelCheck(st, lens);
+    }
     while (sk.level < T.maxLevel && sk.xp >= xpForLevel(st, sk.level + 1)) levelUp(st, lens, b, skill);
   }
   function levelUp(st, lens, b, skill) {
@@ -314,8 +321,9 @@ body{margin:0}
       }
     }
     const open = b.quests.filter((q) => !q.done && !q.failed);
-    if (open.length < st.tuning.skills.openQuests) {
-      const candidates2 = lens.quests.filter((d) => !open.some((q) => q.kind === d.kind) && !b.quests.some((q) => q.kind === d.kind && st.tick - q.t < d.cooldown));
+    const hardOpen = open.some((q) => lens.quests.find((d) => d.kind === q.kind)?.hard);
+    if (open.length < st.tuning.skills.openQuests + handBonus(st, "openQuests")) {
+      const candidates2 = lens.quests.filter((d) => !(d.hard && hardOpen) && !open.some((q) => q.kind === d.kind) && !b.quests.some((q) => q.kind === d.kind && st.tick - q.t < d.cooldown));
       const def = pickWeighted(st, candidates2, (d) => d.weight(st, api2, b));
       if (def) {
         const made = def.make(st, api2, b);
@@ -346,6 +354,29 @@ body{margin:0}
         st.meta.milestones[m.id] = st.tick;
         logEvent(st, { type: "milestone", weight: 3, hand: true, milestone: m.id, text: lens.text.milestone(m) });
       }
+    }
+  }
+  function handLevelOf(st) {
+    const H = st.tuning.hand;
+    let lvl = 1;
+    while (lvl < H.maxLevel && (st.meta.handXp ?? 0) >= handXpFor(st, lvl + 1)) lvl++;
+    return lvl;
+  }
+  function handXpFor(st, level) {
+    const H = st.tuning.hand;
+    return level <= 1 ? 0 : Math.round(H.base * (Math.pow(H.growth, level - 1) - 1) / (H.growth - 1));
+  }
+  function handBonus(st, key) {
+    let v = 0;
+    for (const l of st.handLevels ?? []) if ((st.meta.handLevel ?? 1) >= l.level) v += l.effect[key] ?? 0;
+    return v;
+  }
+  function handLevelCheck(st, lens) {
+    const lvl = handLevelOf(st);
+    if (lvl > (st.meta.handLevel ?? 1)) {
+      st.meta.handLevel = lvl;
+      const unlock = (st.handLevels ?? []).find((l) => l.level === lvl);
+      logEvent(st, { type: "hand_level", weight: 3, hand: true, level: lvl, text: lens.text.handLevel(lvl, unlock) });
     }
   }
 
@@ -428,7 +459,9 @@ body{margin:0}
       // +10% XP per streak step
       comboMax: 11
       // up to double XP
-    }
+    },
+    hand: { base: 600, growth: 1.8, maxLevel: 10 }
+    // the player's own level, fed by XP earned under the hand
   };
   function createWorld(lens, seed, tuning = {}) {
     const st = {
@@ -451,7 +484,8 @@ body{margin:0}
       movements: [],
       meta: { ripples: 0, appliedNudges: [] },
       possessed: null,
-      skillDefs: lens.skills ? skillDefs(lens) : null
+      skillDefs: lens.skills ? skillDefs(lens) : null,
+      handLevels: lens.handLevels ? structuredClone(lens.handLevels.map(({ level, effect }) => ({ level, effect }))) : []
     };
     lens.build(st, api);
     return st;
@@ -1350,10 +1384,10 @@ body{margin:0}
   function comboStep(st) {
     const C = st.tuning.skills;
     const m = st.meta;
-    m.combo = st.tick - (m.lastActTick ?? -1e9) <= C.comboWindow ? Math.min(C.comboMax, (m.combo ?? 0) + 1) : 1;
+    m.combo = st.tick - (m.lastActTick ?? -1e9) <= C.comboWindow + handBonus(st, "comboWindow") ? Math.min(C.comboMax, (m.combo ?? 0) + 1) : 1;
     m.lastActTick = st.tick;
     m.bestCombo = Math.max(m.bestCombo ?? 0, m.combo);
-    return 1 + (m.combo - 1) * C.comboStep;
+    return 1 + (m.combo - 1) * (C.comboStep + handBonus(st, "comboStep"));
   }
   function release(st, lens, b, nudgeId) {
     resolvePending(st, lens, b);
@@ -1442,9 +1476,24 @@ body{margin:0}
         const k = b.skills[s.id];
         const pend = b.pending?.some((p) => p.skill === s.id);
         return `<button class="sk ${pend ? "pend" : ""} ${openSkill === s.id ? "open" : ""}" ${interactive ? `data-you="tree" data-skill="${s.id}"` : "disabled"}>
-        <span class="ic">${s.icon}</span><span class="nm">${s.name}</span><b class="lv">${k.level}</b>
+        <span class="ic">${esc(s.icon)}</span><span class="nm">${esc(s.name)}</span><b class="lv">${k.level}</b>
         <span class="xpbar"><i style="width:${pct(b, s.id).toFixed(1)}%"></i></span></button>`;
       }).join("")}</div>`;
+    }
+    function handBar(w) {
+      const lvl = handLevelOf(w), lo = handXpFor(w, lvl), hi = handXpFor(w, lvl + 1);
+      const p = lvl >= w.tuning.hand.maxLevel ? 100 : ((w.meta.handXp ?? 0) - lo) / (hi - lo) * 100;
+      const next = lens.handLevels.find((l) => l.level === lvl + 1);
+      return `<div class="handbar"><span>Your Hand <b>${lvl}</b></span><span class="xpbar"><i style="width:${Math.max(0, Math.min(100, p)).toFixed(1)}%"></i></span><span class="muted">${next ? esc(next.name) + " next" : "Max"}</span></div>`;
+    }
+    function nextUp(b) {
+      const w = h.world;
+      const close = lens.skills.filter((s) => b.skills[s.id].level < w.tuning.skills.maxLevel).map((s) => ({ s, need: Math.ceil(nextXp(b, s.id) - b.skills[s.id].xp) })).sort((x, y) => x.need - y.need)[0];
+      const best = lens.skills.map((s) => s.id).sort((x, y) => b.skills[y].xp - b.skills[x].xp)[0];
+      const ranked = w.beings.filter((o) => !o.gone).sort((x, y) => y.skills[best].xp - x.skills[best].xp || x.id - y.id);
+      const pos = ranked.indexOf(b) + 1;
+      const above = pos > 1 ? ranked[pos - 2] : null;
+      return `<p class="nextup">${close ? `<b>${close.need} XP</b> to ${esc(close.s.name)} ${b.skills[close.s.id].level + 1}` : ""}${close ? " \xB7 " : ""}#${pos} in the city at ${esc(SK[best].name)}${above ? `, behind <a class="who" data-id="${above.id}">${esc(above.name)}</a> (${above.skills[best].level})` : " \u{1F451}".replace("\u{1F451}", "(top)")}</p>`;
     }
     function tree(b, id, interactive) {
       const s = SK[id], k = b.skills[id];
@@ -1495,6 +1544,8 @@ body{margin:0}
       const rival = (b.quests ?? []).find((q) => q.kind === "rival" && !q.done && !q.failed);
       return `<div class="youhead"><div><h2 class="disp">${esc(b.name)}</h2><p class="muted" style="margin:0">${esc(rank(b))} \xB7 total level ${totalLevel(b)} \xB7 $${b.cash}</p></div>
         <button class="btn" data-you="release">Let go</button></div>
+      ${handBar(w)}
+      ${nextUp(b)}
       <p style="margin:6px 0 0"><b>${esc(h.whereNow(b)[0].toUpperCase() + h.whereNow(b).slice(1))}.</b> ${combo > 1 ? `<span class="combo">Streak \xD7${(1 + (combo - 1) * w.tuning.skills.comboStep).toFixed(1)}</span>` : '<span class="muted">Act quickly to build a streak.</span>'}</p>
       <div class="needs">${[["Food", b.needs.hunger], ["Sleep", b.needs.rest], ["Company", b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? "hot" : ""}" style="width:${Math.round(v * 100)}%"></i></span>`).join("")}</div>
       ${skillGrid(b, true)}
@@ -1600,14 +1651,14 @@ body{margin:0}
       const xs = Object.fromEntries(Object.entries(b.skills).map(([k, v]) => [k, v.xp]));
       const ls = Object.fromEntries(Object.entries(b.skills).map(([k, v]) => [k, v.level]));
       if (lastXp) {
-        let dy = 0;
+        let lane = floaters.filter((f) => now - f.t0 < 700).length;
         for (const k in xs) {
           const d = xs[k] - lastXp[k];
           if (d >= 0.5) {
-            floaters.push({ text: `+${Math.round(d)} ${SK[k].name}`, t0: now, color: "#d9b45b", dy: dy -= 16 });
+            floaters.push({ text: `+${Math.round(d)} ${SK[k].name}`, t0: now, color: "#d9b45b", dy: -16 * (lane++ % 5) });
           }
           if (ls[k] > lastLevels[k]) {
-            floaters.push({ text: `${SK[k].name} ${ls[k]}!`, t0: now, color: "#e4573d", big: true, dy: -40 });
+            floaters.push({ text: `${SK[k].name} ${ls[k]}!`, t0: now, color: "#e4573d", big: true, dy: -90 });
             h.toast(`LEVEL UP \xB7 ${SK[k].name} ${ls[k]}${lens.skills.find((s) => s.id === k).perks.some((t) => t.level === ls[k]) ? " \xB7 choose a perk" : ""}`, true);
             h.burst?.();
           }
@@ -1650,12 +1701,16 @@ body{margin:0}
       ctx.restore();
       const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
       floaters = floaters.filter((f) => now - f.t0 < 1600);
-      for (const f of floaters) {
+      const small = floaters.filter((f) => !f.big).sort((p, q) => q.t0 - p.t0).slice(0, 5);
+      small.forEach((f, i) => {
+        f.dy = -18 * i;
+      });
+      for (const f of [...small, ...floaters.filter((x2) => x2.big)]) {
         const k = (now - f.t0) / 1600;
-        ctx.globalAlpha = 1 - k;
+        ctx.globalAlpha = k < 0.6 ? 1 : (1 - k) / 0.4;
         ctx.font = `${f.big ? 800 : 700} ${f.big ? 18 : 14}px "Futura","Avenir Next",system-ui,sans-serif`;
         ctx.textAlign = "center";
-        ctx.lineWidth = 4;
+        ctx.lineWidth = 3;
         ctx.strokeStyle = "#1d1b17";
         const yy = y - 30 + (f.dy ?? 0) - (reduce ? 0 : k * 30);
         ctx.strokeText(f.text, x, yy);
@@ -1739,7 +1794,7 @@ body{margin:0}
         { id: "phantom", name: "Phantom", desc: "Nearly impossible to catch", mods: { stealth: 0.45, catch: 0.2 }, fit: { curiosity: 1 } }
       ] }
     ] },
-    { id: "hustle", name: "Hustle", icon: "$", blurb: "Tips, deals, getting ahead.", seed: { ambition: 1 }, perks: [
+    { id: "hustle", name: "Hustle", icon: "\xA2", blurb: "Tips, deals, getting ahead.", seed: { ambition: 1 }, perks: [
       { level: 3, options: [
         { id: "saver", name: "Saver", desc: "+20% wages", mods: { wage: 0.2 }, fit: { honesty: 1 } },
         { id: "tipster", name: "Tipster", desc: "Your tips pay 50% more and you take a cut", mods: { tipMult: 0.5, cut: 0.25 }, fit: { honesty: -1 } }
@@ -1894,7 +1949,7 @@ body{margin:0}
     { kind: "brawl", cooldown: TICKS_PER_DAY, weight: (st, api2, b) => 0.3 + b.traits.nerve * 0.7, make: (st, api2, b) => ({ text: "Win 2 fights", goal: 2, base: tally(b, "fight"), reward: { xp: { grit: 45 } }, days: 4 }), progress: (st, api2, b, q) => tally(b, "fight") - q.base },
     { kind: "lend", cooldown: TICKS_PER_DAY, weight: (st, api2, b) => b.cash > 15 ? 1 : 0.1, make: (st, api2, b) => ({ text: "Lend money to 2 people", goal: 2, base: tally(b, "loan"), reward: { xp: { kindness: 35 } }, days: 3 }), progress: (st, api2, b, q) => tally(b, "loan") - q.base },
     { kind: "spread", cooldown: TICKS_PER_DAY, weight: () => 0.8, make: (st, api2, b) => ({ text: "Spread what you believe to 4 people", goal: 4, base: tally(b, "gossip"), reward: { xp: { charisma: 20, curiosity: 15 } }, days: 2 }), progress: (st, api2, b, q) => tally(b, "gossip") - q.base },
-    { kind: "rival", cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => rivalOf(st, api2, b) ? 2 : 0, make(st, api2, b) {
+    { kind: "rival", hard: true, cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => rivalOf(st, api2, b) ? 2 : 0, make(st, api2, b) {
       const r = rivalOf(st, api2, b);
       if (!r) return null;
       return { text: `Settle things with ${r.name}: make peace or win a fight`, goal: 1, rival: r.id, base: tally(b, "fight"), reward: { xp: { grit: 30, kindness: 30 } }, days: 5 };
@@ -1903,11 +1958,11 @@ body{margin:0}
       const beat = st.events.some((e) => e.type === "fight" && e.t >= q.t && e.who[0] === b.id && e.who[1] === q.rival);
       return beat || bd && bd.grudge < 0.15 ? 1 : 0;
     } },
-    { kind: "romance", cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => b.age > 18 && !api2.bondsOf(st, b.id).some((x) => x.couple) ? 0.9 : 0, make: () => ({ text: "Fall in love with someone", goal: 1, reward: { xp: { charisma: 50, kindness: 25 } }, days: 6 }), progress: (st, api2, b) => api2.bondsOf(st, b.id).some((x) => x.couple) ? 1 : 0 },
-    { kind: "boss", cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => b.work && api2.placeById(st, b.work)?.boss !== b.id ? 0.8 : 0, make: (st, api2, b) => ({ text: `Run the ${api2.placeById(st, b.work).name}`, goal: 1, reward: { xp: { hustle: 50, craft: 30 } }, days: 5 }), progress: (st, api2, b) => api2.placeById(st, b.work)?.boss === b.id ? 1 : 0 },
-    { kind: "mayor", cooldown: TICKS_PER_DAY * 3, weight: (st, api2, b) => b.age >= 25 && st.roles.mayor !== b.id ? 0.5 : 0, make: () => ({ text: "Become mayor", goal: 1, reward: { xp: { charisma: 120, hustle: 40 }, cash: 50 }, days: 8 }), progress: (st, api2, b) => st.roles.mayor === b.id ? 1 : 0 },
+    { kind: "romance", hard: true, cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => b.age > 18 && !api2.bondsOf(st, b.id).some((x) => x.couple) ? 0.9 : 0, make: () => ({ text: "Fall in love with someone", goal: 1, reward: { xp: { charisma: 50, kindness: 25 } }, days: 6 }), progress: (st, api2, b) => api2.bondsOf(st, b.id).some((x) => x.couple) ? 1 : 0 },
+    { kind: "boss", hard: true, cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => b.work && api2.placeById(st, b.work)?.boss !== b.id ? 0.8 : 0, make: (st, api2, b) => ({ text: `Run the ${api2.placeById(st, b.work).name}`, goal: 1, reward: { xp: { hustle: 50, craft: 30 } }, days: 5 }), progress: (st, api2, b) => api2.placeById(st, b.work)?.boss === b.id ? 1 : 0 },
+    { kind: "mayor", hard: true, cooldown: TICKS_PER_DAY * 3, weight: (st, api2, b) => b.age >= 25 && st.roles.mayor !== b.id ? 0.5 : 0, make: () => ({ text: "Become mayor", goal: 1, reward: { xp: { charisma: 120, hustle: 40 }, cash: 50 }, days: 8 }), progress: (st, api2, b) => st.roles.mayor === b.id ? 1 : 0 },
     { kind: "convert", cooldown: TICKS_PER_DAY * 2, weight: (st, api2, b) => b.movement ? 1.5 : 0, make: (st, api2, b) => ({ text: "Bring 2 people into your movement", goal: 2, base: tally(b, "recruit"), reward: { xp: { faith: 45, charisma: 15 } }, days: 4 }), progress: (st, api2, b, q) => tally(b, "recruit") - q.base },
-    { kind: "wake", cooldown: TICKS_PER_DAY * 4, weight: (st, api2, b) => b.awareness < 3 ? 0.35 : 0, make: (st, api2, b) => ({ text: "Make them notice you (reach Noticing)", goal: 3, reward: { xp: { curiosity: 60, faith: 40 } }, days: 10 }), progress: (st, api2, b) => b.awareness }
+    { kind: "wake", hard: true, cooldown: TICKS_PER_DAY * 4, weight: (st, api2, b) => b.awareness < 3 ? 0.35 : 0, make: (st, api2, b) => ({ text: "Make them notice you (reach Noticing)", goal: 3, reward: { xp: { curiosity: 60, faith: 40 } }, days: 10 }), progress: (st, api2, b) => b.awareness }
   ];
   function rivalOf(st, api2, b) {
     const worst = api2.bondsOf(st, b.id).filter((x) => x.grudge >= 0.45).sort((x, y) => y.grudge - x.grudge || x.other - y.other)[0];
@@ -1928,7 +1983,21 @@ body{margin:0}
     { id: "love", name: "Matchmaker", desc: "Someone you ran falls in love", test: (st) => everPossessed(st).some((b) => Object.entries(st.bonds).some(([k, v]) => v.couple && k.split("|").map(Number).includes(b.id))) },
     { id: "prophet", name: "Prophet", desc: "Someone you ran leads a movement", test: (st) => everPossessed(st).some((b) => st.movements.some((m) => !m.dissolved && m.leader === b.id)) },
     { id: "awake", name: "They Know", desc: "Someone in the city reaches Resisting", test: (st) => st.beings.some((b) => b.awareness >= 4) },
+    ...SKILLS.map((sk) => ({ id: "master_" + sk.id, name: `Master of ${sk.name}`, desc: `Raise someone you ran to ${sk.name} 8`, test: (st) => everPossessed(st).some((b) => b.skills[sk.id].level >= 8) })),
+    { id: "hand5", name: "Old Hand", desc: "Reach Hand level 5", test: (st) => (st.meta.handLevel ?? 1) >= 5 },
+    { id: "three_lives", name: "Many Lives", desc: "Run three different people", test: (st) => everPossessed(st).length >= 3 },
     { id: "legend", name: "Legend", desc: "Someone you ran reaches a total level of 45", test: (st) => everPossessed(st).some((b) => Object.values(b.skills).reduce((s, x) => s + x.level, 0) >= 45) }
+  ];
+  var HAND_LEVELS = [
+    { level: 2, name: "Steady Hand", desc: "Streaks stay alive a little longer", effect: { comboWindow: 1 } },
+    { level: 3, name: "Good Coach", desc: "+0.25\xD7 XP for whoever you run", effect: { possessedMult: 0.25 } },
+    { level: 4, name: "Busy Hand", desc: "One more goal open at a time", effect: { openQuests: 1 } },
+    { level: 5, name: "Rhythm", desc: "Each streak step is worth more", effect: { comboStep: 0.03 } },
+    { level: 6, name: "Great Coach", desc: "+0.25\xD7 XP for whoever you run", effect: { possessedMult: 0.25 } },
+    { level: 7, name: "Patient Hand", desc: "Streaks stay alive longer still", effect: { comboWindow: 1 } },
+    { level: 8, name: "Master Coach", desc: "+0.5\xD7 XP for whoever you run", effect: { possessedMult: 0.5 } },
+    { level: 9, name: "Many Threads", desc: "One more goal open at a time", effect: { openQuests: 1 } },
+    { level: 10, name: "The Hand", desc: "Every streak step is worth even more", effect: { comboStep: 0.05 } }
   ];
   var RANKS = [[0, "Nobody"], [16, "Regular"], [22, "Somebody"], [28, "Local Name"], [35, "Big Wheel"], [43, "Big Shot"], [52, "Fixture"], [62, "Legend"]];
   var rankOf = (total) => RANKS.filter((r) => total >= r[0]).pop()[1];
@@ -1938,6 +2007,7 @@ body{margin:0}
     questDone: (b, q) => `${b.name} did it: ${q.text.toLowerCase()}.`,
     questFailed: (b, q) => `${b.name} let it slip: ${q.text.toLowerCase()}.`,
     milestone: (m) => `Trophy: ${m.name}. ${m.desc}.`,
+    handLevel: (lvl, u) => `Your Hand reaches level ${lvl}${u ? `: ${u.name}. ${u.desc}.` : "."}`,
     forgiven: ({ a, b }, amt) => `${a.name} tears up ${b.name}'s $${amt} IOU. "Forget it."`,
     rebuff: ({ a, b }) => `${b.name} smiles politely at ${a.name} and looks for the door.`,
     investigate: ({ a, b }, top) => top ? `${a.name} gets ${b.name} talking. Turns out they believe "${top[1].claim}".` : `${a.name} gets ${b.name} talking. Not much there.`,
@@ -2351,7 +2421,8 @@ body{margin:0}
     milestones: MILESTONES,
     ranks: RANKS,
     rankOf,
-    perkIndex: PERK_INDEX
+    perkIndex: PERK_INDEX,
+    handLevels: HAND_LEVELS
   });
   Object.assign(boomtown.text, SKILL_TEXT);
   Object.assign(boomtown.hand, SKILL_HAND);
@@ -2572,6 +2643,18 @@ body{margin:0}
       }
     }, drawPeople = function(alpha, time) {
       const s = view.s, r = Math.max(3.2, Math.min(7, s * 0.42));
+      for (let i = world.events.length - 1; i >= 0 && i > world.events.length - 60; i--) {
+        const e = world.events[i];
+        if (e.type !== "levelup" || world.tick - e.t > 3) continue;
+        const b = B(e.who[0]);
+        if (!b) continue;
+        const k = (world.tick - e.t + (speed > 0 ? Math.min(1, acc) : 1)) / 4;
+        ctx.beginPath();
+        ctx.arc(sx(b.x), sy(b.y), r + 4 + k * 14, 0, 7);
+        ctx.strokeStyle = `rgba(217,180,91,${Math.max(0, 0.9 - k)})`;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
       for (const b of world.beings) {
         if (b.gone || drag?.id === b.id) continue;
         const pp = prevPos.get(b.id) ?? [b.x, b.y];
@@ -2849,6 +2932,7 @@ body{margin:0}
         }
       }
       you.tick(now);
+      if (world.possessed != null) $("#hint").hidden = true;
       if (tab === "you" && world.possessed != null) dirty = true;
       $("#clock").textContent = `${dateOf(world.tick)}, 1924 \xB7 ${timeOf(world.tick)}`;
       draw(speed > 0 ? Math.min(1, acc) : 1, now);
