@@ -18,10 +18,10 @@ export const ROOM_ART = {
     church: { wall: ['plaster', 0xf2ebdc], floor: ['stone', 0xc4baa8], ceil: ['wood3', 0x7a6048], fabric: 0x7c2420, metal: 0xb09a5a },
     workshop: { wall: ['brick2', 0xffffff], floor: ['walk', 0xb8b0a4], ceil: ['wood3', 0x8a7a68], fabric: 0x4a4038, metal: 0x6f6b66 },
   },
-  uvTile: 2, // UVs in units of this many metres, as street3d's box() makes them (the materials' own repeat does the rest)
-  fill: { day: 1.6, night: 0.55, sky: 0xdfe6ee, ground: 0x6a5444, nightSky: 0x6a6a80 }, // hemisphere fill
+  uvTile: 1, // UVs in units of this many metres, as street3d's box() makes them (the materials' own repeat does the rest)
+  fill: { day: 2.4, night: 0.8, sky: 0xdfe6ee, ground: 0x6a5444, nightSky: 0x6a6a80 }, // hemisphere fill
   window: { day: 2.2, color: 0xfff1dc }, // daylight in through the front windows (a directional light), by day only
-  lamps: { day: 10, night: 22 }, // the room's own lamps (candela)
+  lamps: { day: 18, night: 30 }, // the room's own lamps (candela)
   bg: { day: 0xc9d2d8, night: 0x10141c }, // what you see through the glass and the door
   exposure: 1.0,
 };

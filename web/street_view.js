@@ -35,7 +35,7 @@ export const STREET = {
   ring: { r: 0.42, color: 0xd9b45b },
   pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
   // inside a place (interior_view.js): a fade between the street and the room, who's drawn rigged, how seats are tapped
-  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2 },
+  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62 }, // rise: m the chase camera climbs when the walls pull it in close
   sittable: ['sit', 'pray', 'drink', 'work'], // spot verbs with a seat you can take
 };
 
@@ -177,6 +177,8 @@ export async function mountStreet(host, o) {
       inside = { id, name: wp.name, pp, R, me, mx: mover(me), body, folk: new Map(), first: true, seat: null, wantSeat: null };
       goingIn = null; pin.visible = false; ring.visible = false; lastSync = -1e9;
       setScene(R.scene); syncInside(); rig.snap();
+      const step0 = nearestFree(R.grid, d.inside.x, d.inside.z - STREET.inside.walkIn); // a few steps in, so the camera has room behind you
+      if (rig.mode !== 'explore') follow(inside.mx, roomPath(R.grid, me, step0), 'walk'); else { me.x = step0.x; me.z = step0.z; }
       onInside?.({ id, name: wp.name }); onMoved?.(state());
       return true;
     }
@@ -269,7 +271,7 @@ export async function mountStreet(host, o) {
     function goIn(id) {
       if (inside || fading) return false;
       const pp = placeOf(plan, id); if (!pp?.door) return false;
-      if (rig.mode === 'explore') { enter(id); return true; }
+      if (rig.mode === 'explore' || timeScale() <= 0) { enter(id); return true; } // exploring, or time stands still: straight in
       const a = target.agent;
       if (Math.hypot(a.x - pp.door.sx, a.z - pp.door.sz) < INSIDE.enter.reach + 0.6) { enter(id); return true; }
       walkTo(pp.door.sx, pp.door.sz, 'walk'); goingIn = id; return true;
@@ -311,9 +313,9 @@ export async function mountStreet(host, o) {
           const me = inside.me, drop = inside.seat ? -STREET.inside.seatedDrop : 0;
           tp = { x: me.x, y: drop, z: me.z, heading: me.heading };
           const room = inside.R.room;
-          const f = rig.update(tp, dt, (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q));
+          const f = rig.update(tp, dt, (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q, 0.25, STREET.inside.rise));
           cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
-          const fov = rig.fov(STREET.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
+          const fov = rig.fov(STREET.inside.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
           const S = skyAt(o.hour ? o.hour() : 12);
           inside.R.light(S); renderer.toneMappingExposure = STREET.exposure;
           if (grade) { grade.uniforms.warm.value = 0.04; grade.uniforms.sat.value = 1.05; }
