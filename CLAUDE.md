@@ -19,7 +19,7 @@ An app built on app_builder. The platform rules live in `platform/SPEC.md`: read
 
 - **Mode:** solo, used only for hosting: the whole game runs in the browser (no server rules, no ranked runs). Targets are set in `app.config.json`.
 - **The game is plain JS** in `engine/` (the mold), `lens/` (Boomtown) and `web/` (UI). `src/client/main.ts` mounts the markup and imports `web/app.js`. TypeScript only covers the platform contract (`src/app.ts`) and `test/`.
-- **No inline style attributes:** the friends CSP forbids them. Write `data-s="..."` in UI HTML strings; `src/client/csp-styles.ts` applies them through CSSOM.
+- **No inline style attributes:** the friends CSP forbids them. Write `data-css="..."` in UI HTML strings; `src/client/csp-styles.ts` applies them through CSSOM.
 - **Tone:** gentle (`lens/boomtown_tone.js`, J's call on 2026-11-30).
 - **Logic is pure and deterministic:** no clock, no `Math.random()`, no I/O in `src/app.ts`. Randomness comes from the seed.
 - **Everything tunable is config:** rules live in typed config objects with documented defaults. No magic numbers in logic.
