@@ -20,8 +20,8 @@ export const ROADS = {
   parkGap: 2.5, // m kept clear between parked vehicles
   parkFromCrossing: 9, // m: no parking this close to a crossing
   turnSteps: 8, // points on a turn's curve through a crossing
-  turnTest: { kinds: ['truck', 'cart', 'car'], lead: 10, time: 20, dt: 0.1 }, // a turn is kept only if each of these kinds drives it (m of lane either side, s allowed, step s)
-  crossing: { box: 8, stop: 7.2, clearOf: 4.5, room: 2, claim: 10, stopGap: 0.6 }, // m from a crossing's centre: where lanes end and turns begin (box), where waiting traffic stops (stop), how far a vehicle's rear must be past it to let go (clearOf); room (m) needed beyond it; claim it this far ahead; stop this far short
+  turnTest: { kinds: ['truck', 'cart', 'car'], lead: 10, time: 20, dt: 0.1, room: 0.1 }, // a turn is kept only if each of these kinds drives it, keeping room (m) from walls (m of lane either side, s allowed, step s)
+  crossing: { box: 8, stop: 7.2, clearOf: 4.5, room: 2, claim: 10, stopGap: 0.6, chain: 18 }, // m from a crossing's centre: where lanes end and turns begin (box), where waiting traffic stops (stop), how far a vehicle's rear must be past it to let go (clearOf); room (m) needed beyond it; claim it this far ahead; stop this far short; crossings closer than chain (m) centre to centre are held as one
   look: 5, // m: a driven car aims this far along its route
   follow: { lookMin: 3, lookTime: 0.4 }, // traffic steers toward a point this far along its lane (m, and s at speed): short, so turns track their curve
   arrive: 1.6, // m: a driven route is done this close to its end
@@ -116,6 +116,13 @@ export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
   comp.forEach((c, i) => sizes.set(c, (sizes.get(c) ?? 0) + lanes[i].length));
   const best = [...sizes.entries()].sort((p, q) => q[1] - p[1])[0]?.[0];
   lanes.forEach((l, i) => { l.core = comp[i] === best; });
+  // a U-turn at a lane's end onto the lane coming back (for driving routes only), and which stubs a car can drive
+  // to and from the loop (linked): the only ones worth parking on
+  for (const l of lanes) l.uturn = l.conn ? [] : lanes.filter((o) => !o.conn && o.road === l.road && o.dir !== l.dir && Math.hypot(o.pts[0].x - l.pts[l.pts.length - 1].x, o.pts[0].z - l.pts[l.pts.length - 1].z) < cfg.keepRight * 2 + 1.5).map((o) => o.id);
+  const reach = (edges) => { const seen = new Set(lanes.filter((l) => l.core).map((l) => l.id)), todo = [...seen]; while (todo.length) for (const n of edges(todo.pop())) if (!seen.has(n)) { seen.add(n); todo.push(n); } return seen; };
+  const back = lanes.map(() => []); for (const l of lanes) for (const n of [...l.next, ...l.uturn]) back[n].push(l.id);
+  const from = reach((i) => [...lanes[i].next, ...lanes[i].uturn]), to = reach((i) => back[i]);
+  for (const l of lanes) l.linked = from.has(l.id) && to.has(l.id);
   return { lanes, nodes, roads };
 }
 
@@ -141,6 +148,8 @@ function turnDrivable(plan, before, curve, after, cfg, vcfg) {
       s = project(path, v.x, v.z, s); if (path.length - s < 1) { ok = true; break; }
       v.mode = 'lane'; v.aim = along(path, s + Math.max(cfg.follow.lookMin, Math.abs(v.speed) * cfg.follow.lookTime)); v.want = k.maxSpeed * TRAFFIC.cruise;
       stepVehicles([v], cfg.turnTest.dt, { obstacles }, vcfg); rail(v, path);
+      const box = vehicleBox(v, vcfg); box.hw += cfg.turnTest.room; box.hl += cfg.turnTest.room;
+      if (obstacles.some((r) => boxOverlap(box, rectBox(r)))) break;
       still = Math.abs(v.speed) < 0.05 ? still + cfg.turnTest.dt : 0;
       if (v.blocked || still > 1) break;
     }
@@ -172,7 +181,7 @@ export const obstaclesOf = (plan) => plan.footprints.map((f) => ({ minX: f.rect[
 /** Where parked vehicles stand: along the dead-end stubs (off the traffic loop), at the kerb, clear of walls and crossings. */
 export function parkingSpots(plan, net, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES) {
   const obstacles = obstaclesOf(plan), out = [];
-  const stubs = net.lanes.filter((l) => !l.core && !l.conn).sort((p, q) => q.length - p.length || p.id - q.id);
+  const stubs = net.lanes.filter((l) => !l.core && !l.conn && l.linked).sort((p, q) => q.length - p.length || p.id - q.id);
   for (const kind of kinds) {
     const k = vcfg.kinds[kind]; let placed = null;
     for (const l of stubs) {
@@ -214,28 +223,33 @@ export function nearestLane(net, x, z, heading = null) {
  * else gets there). Returns { pts: [{x, z}], length, to: {x, z} } or null.
  */
 export function laneRoute(net, from, x, z, cfg = ROADS) {
-  const S = nearestLane(net, from.x, from.z, from.heading), T = nearestLane(net, x, z);
-  if (!S || !T || S.d > 8) return null;
-  const L = net.lanes, reverse = (l) => (l.conn ? [] : L.filter((o) => !o.conn && o.road === l.road && o.dir !== l.dir && Math.hypot(o.pts[0].x - l.pts[l.pts.length - 1].x, o.pts[0].z - l.pts[l.pts.length - 1].z) < cfg.keepRight * 2 + 1.5));
-  const lanePts = (l, s0, s1) => { const a = laneAt(l, s0), b = laneAt(l, s1); return [{ x: a.x, z: a.z }, ...l.pts.filter((_, i) => l.cum[i] > s0 + 0.2 && l.cum[i] < s1 - 0.2), { x: b.x, z: b.z }]; };
-  let lanes = null;
-  if (S.lane === T.lane && T.s >= S.s - 0.5) lanes = [S.lane.id];
-  else { // Dijkstra over lanes: entering a lane costs its length (the last one only up to the target)
-    const dist = new Map([[S.lane.id, S.lane.length - S.s]]), prev = new Map(), done = new Set();
-    for (;;) {
-      let u = null, du = Infinity; for (const [k, d] of dist) if (!done.has(k) && d < du) { du = d; u = k; }
-      if (u == null) break; if (u === T.lane.id && u !== S.lane.id) break; done.add(u);
-      const edges = L[u].next.map((n) => [n, 0]).concat(reverse(L[u]).map((o) => [o.id, cfg.uTurn]));
-      for (const [n, extra] of edges) { const nd = du + extra + (n === T.lane.id ? T.s : L[n].length); if (nd < (dist.get(n) ?? Infinity)) { dist.set(n, nd); prev.set(n, u); } }
-    }
-    if (!prev.has(T.lane.id)) return null;
-    lanes = []; for (let k = T.lane.id; k != null; k = prev.get(k)) { lanes.push(k); if (k === S.lane.id) break; }
-    lanes.reverse(); if (lanes[0] !== S.lane.id) return null;
+  const S = nearestLane(net, from.x, from.z, from.heading), T0 = nearestLane(net, x, z);
+  if (!S || !T0 || S.d > 8) return null;
+  const L = net.lanes;
+  // the tapped spot can be reached on either side of the road: whichever lane there is cheaper to get to
+  const ends = L.filter((l) => !l.conn).map((l) => { const s = laneProject(l, x, z), p = laneAt(l, s); return { lane: l, s, x: p.x, z: p.z, d: Math.hypot(p.x - x, p.z - z) }; }).filter((t) => t.d < T0.d + cfg.keepRight * 2 + 0.5);
+  // Dijkstra over lanes: cost = metres driven (a U-turn costs extra); dist is to the end of a lane
+  const dist = new Map([[S.lane.id, S.lane.length - S.s]]), prev = new Map(), done = new Set();
+  for (;;) {
+    let u = null, du = Infinity; for (const [k, d] of dist) if (!done.has(k) && d < du) { du = d; u = k; }
+    if (u == null) break; done.add(u);
+    const edges = L[u].next.map((n) => [n, 0]).concat(L[u].uturn.map((o) => [o, cfg.uTurn]));
+    for (const [n, extra] of edges) { const nd = du + extra + L[n].length; if (nd < (dist.get(n) ?? Infinity)) { dist.set(n, nd); prev.set(n, u); } }
   }
+  let best = null;
+  for (const t of ends) {
+    const cost = t.lane === S.lane && t.s >= S.s - 0.5 ? t.s - S.s : (prev.has(t.lane.id) ? dist.get(t.lane.id) - (t.lane.length - t.s) : Infinity);
+    if (cost < Infinity && (!best || cost < best.cost)) best = { ...t, cost };
+  }
+  if (!best) return null;
+  let lanes = [best.lane.id];
+  if (!(best.lane === S.lane && best.s >= S.s - 0.5)) { lanes = []; for (let k = best.lane.id; k != null; k = prev.get(k)) { lanes.push(k); if (k === S.lane.id) break; } lanes.reverse(); }
+  const lanePts = (l, s0, s1) => { const a = laneAt(l, s0), b = laneAt(l, s1); return [{ x: a.x, z: a.z }, ...l.pts.filter((_, i) => l.cum[i] > s0 + 0.2 && l.cum[i] < s1 - 0.2), { x: b.x, z: b.z }]; };
   const pts = [{ x: from.x, z: from.z }];
-  lanes.forEach((id, i) => { const l = L[id], s0 = i === 0 ? Math.min(S.s + 2, l.length) : 0, s1 = i === lanes.length - 1 ? T.s : l.length; if (s1 > s0) pts.push(...lanePts(l, s0, s1)); });
+  lanes.forEach((id, i) => { const l = L[id], s0 = i === 0 ? Math.min(S.s + 2, l.length) : 0, s1 = i === lanes.length - 1 ? best.s : l.length; if (s1 > s0) pts.push(...lanePts(l, s0, s1)); });
+  pts.push({ x: best.x, z: best.z });
   const clean = pts.filter((p, i) => i === 0 || Math.hypot(p.x - pts[i - 1].x, p.z - pts[i - 1].z) > 0.3);
-  return { ...polyline(clean), to: { x: T.x, z: T.z }, lanes };
+  return { ...polyline(clean), to: { x: best.x, z: best.z }, lanes };
 }
 
 /** Hold a vehicle on a lane's line, facing along it (traffic runs on its lanes like a tram on rails: no drift into the other lane on a turn). */
@@ -250,10 +264,10 @@ function along(r, s) {
   const a = r.pts[i - 1], b = r.pts[i], seg = r.cum[i] - r.cum[i - 1] || 1, t = (s - r.cum[i - 1]) / seg;
   return { x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t };
 }
-function project(r, x, z, from = 0) {
+function project(r, x, z, from = 0, window = 8) { // only a little way on from the last spot, so a route that doubles back isn't cut short
   let best = Infinity, bs = from;
   for (let i = 1; i < r.pts.length; i++) {
-    if (r.cum[i] < from - 2) continue;
+    if (r.cum[i] < from - 2 || r.cum[i - 1] > from + window) continue;
     const a = r.pts[i - 1], b = r.pts[i], dx = b.x - a.x, dz = b.z - a.z, l2 = dx * dx + dz * dz || 1, t = clamp(((x - a.x) * dx + (z - a.z) * dz) / l2, 0, 1);
     const d = Math.hypot(a.x + dx * t - x, a.z + dz * t - z); if (d < best) { best = d; bs = r.cum[i - 1] + t * Math.sqrt(l2); }
   }
@@ -286,36 +300,49 @@ export function createTownTraffic(plan, o = {}) {
     const f = cfg.fleet.filter((q) => !q.traffic)[list.filter((v) => !v.traffic && v.parkedAt).length];
     const v = makeVehicle({ kind: p.kind, x: p.x, z: p.z, heading: p.heading, id: `v${list.length}` }, vcfg); v.color = f?.color ?? 0x1c1f22; v.parkedAt = { x: p.x, z: p.z }; list.push(v);
   }
-  const owner = new Map(); // crossing node -> the vehicle holding it
+  // crossings joined by a lane too short to stop on count as one: a vehicle holds the whole group or none of it
+  const group = net.nodes.map((_, i) => i), find = (i) => (group[i] === i ? i : (group[i] = find(group[i])));
+  for (const l of L) if (!l.conn && l.startNode != null && l.endNode != null && l.length + 2 * cfg.crossing.box < cfg.crossing.chain) group[find(l.startNode)] = find(l.endNode);
+  const gOf = (n) => find(n), nodesOf = (g) => net.nodes.filter((_, i) => find(i) === g);
+  const owner = new Map(); // crossing group -> the vehicle holding it
   if (o.debug) o.debug.owner = owner;
   const halfLen = (v) => specOf(v, vcfg).length / 2;
-  /** Don't block the box: someone standing at the start of a lane out of this crossing leaves no room to get through. */
-  function roomPast(n, v) {
+  /**
+   * The crossings a vehicle is in or heading for: [{g, inside, toStop (m from its front bumper to the stop line)}].
+   * In a crossing it also looks at the next one, so a short lane between two never catches it unable to stop.
+   */
+  function aheadOf(v) {
+    const C = cfg.crossing, lane = L[v.traffic.lane], s = v.traffic.s, hl = halfLen(v), out = [];
+    if (lane.conn) {
+      out.push({ g: gOf(lane.node), inside: true, toStop: -1 });
+      const nx = L[lane.next[0]]; if (nx?.endNode != null) out.push({ g: gOf(nx.endNode), inside: false, toStop: lane.length - s + nx.length + C.box - C.stop - hl });
+    } else if (lane.endNode != null) out.push({ g: gOf(lane.endNode), inside: false, toStop: lane.length - s + C.box - C.stop - hl });
+    return out;
+  }
+  /** Don't block the box: go only when at least one way out of the group has room past it. */
+  function roomPast(g, v) {
     const need = 2 * halfLen(v) + cfg.crossing.room;
-    return !list.some((o) => o !== v && o.traffic && Math.abs(o.speed) < 0.5 && L[o.traffic.lane].startNode === n && o.traffic.s - halfLen(o) < need);
+    const outs = L.filter((l) => !l.conn && l.startNode != null && gOf(l.startNode) === g && (l.endNode == null || gOf(l.endNode) !== g));
+    return outs.some((l) => !list.some((o) => o !== v && o.traffic?.lane === l.id && Math.abs(o.speed) < 0.5 && o.traffic.s - halfLen(o) < need));
   }
   function crossings() {
     const C = cfg.crossing;
-    for (const [n, v] of owner) { // let go once it's through
-      const nd = net.nodes[n], lane = v.traffic ? L[v.traffic.lane] : null;
-      if (!list.includes(v) || (!(lane && (lane.endNode === n || lane.node === n)) && Math.hypot(v.x - nd.x, v.z - nd.z) > C.clearOf + halfLen(v))) owner.delete(n);
+    for (const [g, v] of owner) { // let go once it's through: out of the group and clear of all its crossings
+      if (list.includes(v) && v.traffic && aheadOf(v).some((p) => p.g === g)) continue;
+      if (!v.traffic || nodesOf(g).every((nd) => Math.hypot(v.x - nd.x, v.z - nd.z) > C.clearOf + halfLen(v))) owner.delete(g);
     }
     const near = [];
     for (const v of list) {
       if (!v.traffic) continue;
-      const lane = L[v.traffic.lane], s = v.traffic.s;
-      // which crossing is next, and how far the front bumper is from its stop line
-      const n = lane.endNode ?? (lane.conn ? lane.node : null); if (n == null) continue;
-      const toNode = lane.endNode != null ? lane.length - s + C.box : C.box - s;
-      near.push({ v, n, toStop: toNode - C.stop - halfLen(v) });
+      for (const p of aheadOf(v)) near.push({ v, ...p });
     }
     near.sort((p, q) => p.toStop - q.toStop); // the front of each queue first
-    for (const { v, n, toStop } of near) {
-      const held = owner.get(n);
+    for (const { v, g, inside, toStop } of near) {
+      const held = owner.get(g);
       if (held === v) continue;
       const k = specOf(v, vcfg), reach = Math.max(C.claim, (v.speed * v.speed) / (2 * k.brake * vcfg.comfort) + 3); // claimed before it's too late to stop
-      if (!held && toStop < reach && ![...owner.values()].includes(v) && roomPast(n, v)) { owner.set(n, v); continue; } // one crossing at a time: clear of the last before claiming the next
-      if (toStop > -C.stopGap) { v.want = Math.min(v.want ?? Infinity, Math.sqrt(2 * k.brake * vcfg.comfort * Math.max(0, toStop - C.stopGap))); }
+      if (!held && (inside || (toStop < reach && roomPast(g, v)))) { owner.set(g, v); continue; }
+      if (!inside) v.want = Math.min(v.want ?? Infinity, Math.sqrt(2 * k.brake * vcfg.comfort * Math.max(0, toStop - C.stopGap)));
     }
   }
   /** Follow a driven route: aim along it, slow to arrive, stop at its end. Returns true on arrival. */
@@ -323,7 +350,7 @@ export function createTownTraffic(plan, o = {}) {
     const r = v.route, k = specOf(v, vcfg);
     r.s = project(r, v.x, v.z, r.s ?? 0);
     const left = r.length - r.s;
-    if (left < cfg.arrive) { v.route = null; park(v); return true; }
+    if (r.done || left < cfg.arrive) { r.done = true; park(v); if (Math.abs(v.speed) < 0.1) { v.route = null; return true; } return false; } // there: brake, and it's done once stopped
     v.mode = 'lane'; v.aim = along(r, r.s + cfg.look); v.want = Math.min(k.maxSpeed * 0.8, Math.sqrt(2 * k.brake * vcfg.approach * Math.max(0, left - cfg.arrive * 0.5)));
     return false;
   }
