@@ -143,3 +143,12 @@ test('changing roads is a replayable touch too', () => {
   assert.equal(b.ambition, null);
   assert.equal(b.arcs.saint, 0);
 });
+
+test('the city walks roads too: some people set out by temperament and make progress on their own', () => {
+  const st = createWorld(lens, 'cityroads');
+  run(st, 12 * TICKS_PER_DAY);
+  const walkers = st.beings.filter((b) => b.arcs && Object.keys(b.arcs).length);
+  assert.ok(walkers.length >= 10 && walkers.length <= st.beings.length * 0.7, `walkers ${walkers.length}`);
+  assert.ok(walkers.some((b) => Object.values(b.arcs).some((v) => v >= 1)), 'nobody made any progress');
+  assert.equal(st.meta.arcSteps ?? 0, 0, 'city steps should not count toward your trophies');
+});

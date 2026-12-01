@@ -304,6 +304,14 @@ export const AMBITIONS = [
     { text: 'Hold $300', test: (st, api, b) => b.cash >= 300, reward: { xp: { hustle: 200, craft: 80 } } } ] },
 ];
 
+// who in the city sets out on which road, by temperament (some never do)
+export function ambitionFor(st, api, b) {
+  if (api.rand(st) > st.tuning.roads.npcShare) return null;
+  const t = b.traits;
+  const score = { mayor: t.ambition + t.warmth * 0.5, kingpin: (1 - t.honesty) + t.ambition * 0.5, saint: t.warmth + t.honesty * 0.5, prophet: t.piety + t.curiosity * 0.5, selfmade: t.ambition + t.nerve * 0.5 };
+  return Object.entries(score).sort((x, y) => y[1] - x[1])[0][0];
+}
+
 export const AMBITION_TEXT = {
   arcStep: (b, arc, step, done) => done ? `${b.name.toUpperCase()} WALKS ${arc.name.toUpperCase()} TO THE END.` : `${b.name}, ${arc.name}: ${arc.steps[step - 1].text.toLowerCase()} (${step}/5).`,
 };
