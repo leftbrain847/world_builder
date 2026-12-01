@@ -76,5 +76,5 @@ is deleted, because nothing inside a shoe can be seen and a kept foot bends out 
 - **Check.** `tests/people_bodies.test.mjs` (in `npm test`) reads every packed person, full and phone set: the body is
   whole (vertex count, every height band, head, neck, chest, hips, hands, feet); with the shipped outfit's mask
   applied, not one covered skin vertex stands more than 2 mm out of its garment in 8 walk, 8 run and 4 idle frames
-  (skin within 2 cm of a collar, cuff or hem is meant to show and is not checked); and where `layer` extras pair two
+  (skin within 2 cm of an opening of the garment covering it, a collar, cuff or hem, is meant to show and is not checked); and where `layer` extras pair two
   garments, the inner one never comes out through the outer one at the waist.

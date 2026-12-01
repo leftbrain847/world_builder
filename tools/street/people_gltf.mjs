@@ -169,12 +169,13 @@ export function claims(m, src, targets, o = {}) {
   const bgrid = new Map(), ecnt = new Map();
   for (let t = 0; t < S.tri.length; t += 3) for (let e = 0; e < 3; e++) { const a = S.tri[t + e], b = S.tri[t + (e + 1) % 3], k = a < b ? a * 1e7 + b : b * 1e7 + a; ecnt.set(k, (ecnt.get(k) || 0) + 1); }
   const bk = (q) => q.map((x) => Math.floor(x / c.edge)).join(',');
-  for (const [k, n] of ecnt) if (n === 1) for (const x of [Math.floor(k / 1e7), k % 1e7]) { const q = vtx(S, x), kk = bk(q); if (!bgrid.has(kk)) bgrid.set(kk, []); bgrid.get(kk).push(q); }
-  const nearEdge = (x) => { const [i, j, k] = x.map((r) => Math.floor(r / c.edge)); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) for (const q of bgrid.get(`${i + a},${j + b},${k + d}`) || []) if (Math.hypot(...sub(x, q)) < c.edge) return true; return false; };
+  // openings per garment: skin is excused only near an opening of the garment that covers it
+  for (const [k, n] of ecnt) if (n === 1) for (const x of [Math.floor(k / 1e7), k % 1e7]) { const q = vtx(S, x), kk = S.of[S.vt.get(x)[0]] + '|' + bk(q); if (!bgrid.has(kk)) bgrid.set(kk, []); bgrid.get(kk).push(q); }
+  const nearEdge = (x, g) => { const [i, j, k] = x.map((r) => Math.floor(r / c.edge)); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) for (const q of bgrid.get(`${g}|${i + a},${j + b},${k + d}`) || []) if (Math.hypot(...sub(x, q)) < c.edge) return true; return false; };
   const hits = [];
   for (let v = 0; v < m.meshes[src].count; v++) {
     const n = unit(N, v), p = [sp[v * 3], sp[v * 3 + 1], sp[v * 3 + 2]], h = ray(S, sub(p, n.map((x) => x * c.back)), n, c.back + c.reach);
-    if (h && !nearEdge(p)) hits.push({ v, h, d: dot(triNormal(S, h.tri), n), off: h.t - c.back });
+    if (h && !nearEdge(p, S.of[h.tri])) hits.push({ v, h, d: dot(triNormal(S, h.tri), n), off: h.t - c.back });
   }
   const vote = {}; for (const { h, d, off } of hits) if (Math.abs(off) < 0.015) vote[S.of[h.tri]] = (vote[S.of[h.tri]] || 0) + (d >= 0 ? 1 : -1);
   const sign = Object.fromEntries(targets.map((g) => [g, (vote[g] || 0) >= 0 ? 1 : -1]));
