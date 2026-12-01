@@ -26,20 +26,25 @@ export const CFG = {
   people: 60,
 };
 let A = './street/';
+/** Where the street assets live (public/street in the hosted build). The city view shares them. */
+export function setBase(base) { if (base) A = base; }
 
 // ---------- seeded random (no /*no*/)
-function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
+export function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
 // ---------- materials
-const texCache = new Map();
+const texCache = new Map(), texPending = [];
 function tex(url, srgb, rep, aniso) {
   const k = url + rep; if (texCache.has(k)) return texCache.get(k);
-  const t = new THREE.TextureLoader().load(url);
+  let done; texPending.push(new Promise((res) => { done = res; }));
+  const t = new THREE.TextureLoader().load(url, () => done(), undefined, () => done());
   t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso;
   if (srgb) t.colorSpace = THREE.SRGBColorSpace;
   texCache.set(k, t); return t;
 }
-function pbr(name, o, aniso) {
+/** Resolves when every texture requested so far has loaded (or failed), so a first frame isn't drawn bare. */
+export const texturesReady = () => Promise.all(texPending.splice(0));
+export function pbr(name, o, aniso) {
   const b = `${A}tex/${name}/`;
   const m = new THREE.MeshStandardMaterial({
     map: tex(b + 'diff.jpg', true, 0, aniso), normalMap: tex(b + 'nor.jpg', false, 0, aniso),
@@ -52,7 +57,7 @@ function pbr(name, o, aniso) {
 }
 
 // box with UVs in metres (1 texture tile = `tile` metres), so textures keep real scale on any size
-function box(w, h, d, tile = 2) {
+export function box(w, h, d, tile = 2) {
   const g = new THREE.BoxGeometry(w, h, d);
   const uv = g.attributes.uv, n = g.attributes.normal;
   for (let i = 0; i < uv.count; i++) {
@@ -62,14 +67,14 @@ function box(w, h, d, tile = 2) {
   }
   return g;
 }
-function plane(w, h, tile) {
+export function plane(w, h, tile) {
   const g = new THREE.PlaneGeometry(w, h); const uv = g.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / tile, uv.getY(i) * h / tile);
   return g;
 }
 
 // ---------- sign text on a canvas (system serif)
-function signTex(text, bg, fg, w = 1024, h = 192) {
+export function signTex(text, bg, fg, w = 1024, h = 192) {
   const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d');
   x.fillStyle = bg; x.fillRect(0, 0, w, h);
   // weathering
@@ -80,7 +85,7 @@ function signTex(text, bg, fg, w = 1024, h = 192) {
   x.fillText(text.toUpperCase(), w / 2, h / 2 + 4);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; return t;
 }
-function awningTex(a, b) {
+export function awningTex(a, b) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 256; const x = c.getContext('2d');
   for (let i = 0; i < 8; i++) { x.fillStyle = i % 2 ? a : b; x.fillRect(i * 32, 0, 32, 256); }
   const r = rng(a.length * 13);
@@ -102,13 +107,13 @@ function curtainGeo(w, h) {
   for (let i = 0; i < p.count; i++) p.setZ(i, Math.sin(p.getX(i) / w * Math.PI * 10) * 0.025);
   g.computeVertexNormals(); return g;
 }
-function gradTex(kind) {
+export function gradTex(kind) {
   const c = document.createElement('canvas'); c.width = 64; c.height = 64; const x = c.getContext('2d');
   const g = kind === 'radial' ? x.createRadialGradient(32, 32, 0, 32, 32, 32) : x.createLinearGradient(0, 64, 0, 0);
   g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(kind === 'radial' ? 0.45 : 0.25, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
   x.fillStyle = g; x.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
 }
-const SOOT = () => new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+export const SOOT = () => new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
 // decal atlas: 4x2 cells — stain, oil, leaves, paper, cracks, manure, straw, gum/dirt
 function decalAtlas() {
   const N = 256, c = document.createElement('canvas'); c.width = N * 4; c.height = N * 2; const x = c.getContext('2d'); const r = rng(77);
@@ -148,7 +153,7 @@ function addMacro(m, scale, strength, groundDark = 0) {
   m.customProgramCacheKey = () => 'macro' + scale + strength + groundDark;
 }
 function holeRect(x0, y0, x1, y1) { const p = new THREE.Path(); p.moveTo(x0, y0); p.lineTo(x0, y1); p.lineTo(x1, y1); p.lineTo(x1, y0); p.lineTo(x0, y0); return p; }
-function building(M, spec, r) {
+export function building(M, spec, r) {
   const g = new THREE.Group();
   const { w, h, depth, wall, trim, floors, kind } = spec;
   const T = 0.32; // wall thickness
@@ -202,7 +207,7 @@ function building(M, spec, r) {
   for (let k = 0; k < 3; k++) add(box(glassW - 0.6, 0.04, 0.45, 1), M.shelf, -door / 2 - 0.1, 1.0 + k * 0.55, -2.6);
   add(box(glassW * 0.6, 1.0, 0.6, 1), M.shelf, -door / 2 - 0.1, 0.55 + 0.5, -1.6);
   add(new THREE.SphereGeometry(0.12, 12, 8), M.lampGlow, -door / 2, 2.9, -1.4);
-  for (let k = 0; k < 18; k++) { const c = new THREE.Color().setHSL(0.05 + r() * 0.1, 0.2 + r() * 0.25, 0.18 + r() * 0.22); const cyl = r() < 0.5; add(cyl ? new THREE.CylinderGeometry(0.06 + r() * 0.04, 0.06 + r() * 0.04, 0.16 + r() * 0.12, 10) : box(0.18 + r() * 0.2, 0.12 + r() * 0.15, 0.2, 1), new THREE.MeshStandardMaterial({ color: c, roughness: cyl ? 0.3 : 0.8 }), -glassW / 2 + 0.5 + r() * (glassW - 1), 1.15 + Math.floor(r() * 3) * 0.55, -2.6); }
+  for (let k = 0; k < 18; k++) { const c = new THREE.Color().setHSL(0.05 + r() * 0.1, 0.2 + r() * 0.25, 0.18 + r() * 0.22); const cyl = r() < 0.5; add(cyl ? new THREE.CylinderGeometry(0.06 + r() * 0.04, 0.06 + r() * 0.04, 0.16 + r() * 0.12, 10) : box(0.18 + r() * 0.2, 0.12 + r() * 0.15, 0.2, 1), M.goods ? M.goods[k % M.goods.length] : new THREE.MeshStandardMaterial({ color: c, roughness: cyl ? 0.3 : 0.8 }), -glassW / 2 + 0.5 + r() * (glassW - 1), 1.15 + Math.floor(r() * 3) * 0.55, -2.6); }
   add(box(w, 0.6, 0.16, 1), trimM, 0, gf - 0.32, 0.06);                                    // fascia
   // sign
   const sign = new THREE.Mesh(new THREE.PlaneGeometry(Math.min(w - 1, 7), 0.9), new THREE.MeshStandardMaterial({ map: signTex(spec.sign, spec.signBg, spec.signFg), roughness: 0.7 }));
@@ -233,12 +238,12 @@ function wires(group, pts, mat) {
   }
 }
 
-const CLOTH = {
+export const CLOTH = {
   walter: ['#ffffff', '#c9b79a', '#9aa5b5', '#b9a88c', '#a8b0a0'], banker: ['#ffffff', '#8a8378', '#7a6a58', '#6c7480', '#9b8c74'],
   clara: ['#ffffff', '#c9b3a0', '#9fb0a8', '#b9a3b3', '#d6c7a8'], ruth: ['#b3a597', '#a0a8b8', '#c2a68e', '#9db39c'],
   amos: ['#ffffff', '#b8a58a', '#9b9488'], silas: ['#c7bfae', '#a59a8a', '#b8b0a2'], any: ['#ffffff'],
 };
-const HATS = ['#3b3027', '#2c2c2a', '#5a4a38', '#4b4238', '#6b5e4c'];
+export const HATS = ['#3b3027', '#2c2c2a', '#5a4a38', '#4b4238', '#6b5e4c'];
 function posterTex(lines, seed) {
   const c = document.createElement('canvas'); c.width = 256; c.height = 360; const x = c.getContext('2d'); const r = rng(seed);
   x.fillStyle = ['#e8dcc0', '#dccfae', '#efe4c8'][seed % 3]; x.fillRect(0, 0, 256, 360);
@@ -250,7 +255,7 @@ function posterTex(lines, seed) {
 }
 const POSTERS = [[['AUCTION', 44], ['SATURDAY', 30], ['Mules · Tools', 24], ['Harness', 24], ['10 O\'CLOCK', 28]], [['DANCE', 52], ['Grange Hall', 28], ['Fri. Eve.', 26], ['Music by', 22], ['THE ROVERS', 28]],
   [['WANTED', 48], ['Teamsters', 30], ['Good Wages', 26], ['Apply at', 22], ['the Depot', 28]], [['RODEO', 52], ['July 4th', 30], ['Roping', 24], ['Bronc Riding', 24], ['Prizes', 28]]];
-function clutter(g, M, o, r) {
+export function clutter(g, M, o, r) {
   const add = (geo, mat, x, y, z, cs = true) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.castShadow = cs; m.receiveShadow = true; g.add(m); return m; };
   // drainpipe
   if (o.floors > 1 && r() < 0.8) { const x = (r() < 0.5 ? -1 : 1) * (o.w / 2 - 0.12); add(new THREE.CylinderGeometry(0.05, 0.05, o.h - 0.3, 10), M.metal, x, (o.h - 0.3) / 2, 0.12);
@@ -270,27 +275,20 @@ function clutter(g, M, o, r) {
   else if (r() < 0.6) add(box(0.7, 1.4, 0.7, 1), M.brick, (r() - 0.5) * (o.w - 2), o.h + 0.7, -2 - r() * 6);
 }
 
-export async function buildStreet(renderer, opts = {}) {
-  if (opts.base) A = opts.base;
-  const aniso = renderer.capabilities.getMaxAnisotropy();
-  const scene = new THREE.Scene();
+/** The HDRI sky and the sun direction read from its brightest pixel. */
+export async function loadSky() {
   const hdr = await new RGBELoader().loadAsync(`${A}hdri/sky.hdr`);
   hdr.mapping = THREE.EquirectangularReflectionMapping;
-  scene.background = hdr; scene.environment = hdr; scene.backgroundIntensity = 1; scene.environmentIntensity = 0.9;
-  scene.fog = new THREE.FogExp2(CFG.fog.color, CFG.fog.density);
-  // sun from the HDRI's brightest pixel
   const { data, width, height } = hdr.image; let best = 0, bi = 0;
   for (let i = 0; i < width * height; i++) { const l = data[i * 4] + data[i * 4 + 1] + data[i * 4 + 2]; if (l > best) { best = l; bi = i; } }
   const u = (bi % width) / width, v = Math.floor(bi / width) / height;
   const phi = u * Math.PI * 2, theta = v * Math.PI;
   const sunDir = new THREE.Vector3(-Math.cos(phi) * Math.sin(theta), Math.cos(theta), Math.sin(phi) * Math.sin(theta)).normalize();
-  if (opts.sunDir) sunDir.set(...opts.sunDir).normalize();
-  const sun = new THREE.DirectionalLight(0xfff0dc, opts.sun ?? 3.2);
-  sun.castShadow = true; sun.shadow.mapSize.set(CFG.shadow.size, CFG.shadow.size);
-  const sc = sun.shadow.camera; sc.left = sc.bottom = -CFG.shadow.box; sc.right = sc.top = CFG.shadow.box; sc.near = 1; sc.far = 120;
-  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2;
-  scene.add(sun, sun.target);
+  return { hdr, sunDir };
+}
 
+/** The street's material set: Poly Haven PBR textures at real-world tile sizes, glass, rooms, trim. */
+export function streetMaterials(aniso) {
   const M = {
     street: pbr('brick_pavement_02', { ns: 1.2 }, aniso), walk: pbr('concrete_floor_02', {}, aniso), curb: pbr('brushed_concrete', {}, aniso),
     brick: pbr('red_brick_03', {}, aniso), brick2: pbr('brick_wall_001', {}, aniso), plaster: pbr('painted_plaster_wall', { tint: 0xe8dcc4 }, aniso),
@@ -319,6 +317,44 @@ export async function buildStreet(renderer, opts = {}) {
   // tile scale per surface (metres per texture)
   const set = (m, s) => { for (const k of ['map', 'normalMap', 'roughnessMap', 'aoMap']) if (m[k]) { m[k] = m[k].clone(); m[k].repeat.set(1 / s, 1 / s); m[k].needsUpdate = true; } };
   set(M.street, 2.5); set(M.walk, 3); set(M.brick, 1.6); set(M.brick2, 2); set(M.plaster, 3); set(M.wood, 1.8); set(M.wood2, 1.8); set(M.wood3, 1.8); set(M.door, 1.4); set(M.dirt, 3); set(M.pole, 2); set(M.hills, 40); set(M.ground, 12); set(M.roofShingle, 2); set(M.metal, 1.5);
+
+  return M;
+}
+
+/** Shadows and hair cut-outs for a townsperson model, as the street draws them. */
+export function prepPerson(root) {
+  root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
+    const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = 0.45; m.transparent = false; m.side = THREE.DoubleSide; m.alphaToCoverage = true; }
+    if (/shoes/.test(o.name) && !m.userData.shoes) { m.color.multiplyScalar(0.55); m.userData.shoes = 1; }
+    if (/body/.test(o.name)) { m.roughness = 0.5; }
+  } });
+}
+/** A stable outfit (suit and hat colours) for one model; the same seed dresses a person the same in the street and the city. */
+export function outfit(root, name, seed) {
+  const tr = rng(seed), out = new Map();
+  root.traverse((o) => { if (o.isMesh && (/hat/.test(o.name) || (/suit/.test(o.name) && CLOTH[name]))) {
+    const pal = /hat/.test(o.name) ? HATS : CLOTH[name] || CLOTH.any; out.set(o, pal[Math.floor(tr() * pal.length)]); } });
+  return out;
+}
+export function dress(root, name, seed) {
+  for (const [o, c] of outfit(root, name, seed)) { if (!o.userData.own) { o.material = o.material.clone(); o.userData.own = 1; } o.material.color.set(c); }
+}
+
+export async function buildStreet(renderer, opts = {}) {
+  if (opts.base) A = opts.base;
+  const aniso = renderer.capabilities.getMaxAnisotropy();
+  const scene = new THREE.Scene();
+  const { hdr, sunDir } = await loadSky();
+  if (opts.sunDir) sunDir.set(...opts.sunDir).normalize();
+  scene.background = hdr; scene.environment = hdr; scene.backgroundIntensity = 1; scene.environmentIntensity = 0.9;
+  scene.fog = new THREE.FogExp2(CFG.fog.color, CFG.fog.density);
+  const sun = new THREE.DirectionalLight(0xfff0dc, opts.sun ?? 3.2);
+  sun.castShadow = true; sun.shadow.mapSize.set(CFG.shadow.size, CFG.shadow.size);
+  const sc = sun.shadow.camera; sc.left = sc.bottom = -CFG.shadow.box; sc.right = sc.top = CFG.shadow.box; sc.near = 1; sc.far = 120;
+  sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03; sun.shadow.radius = 2;
+  scene.add(sun, sun.target);
+
+  const M = streetMaterials(aniso);
 
   // anti-tiling by vertex colour: large-scale value noise baked into finely subdivided ground planes
   const vn = (() => { const rr = rng(99), G = 64, t = []; for (let i = 0; i < G * G; i++) t.push(rr());
@@ -467,16 +503,10 @@ export async function buildStreet(renderer, opts = {}) {
   const modelNames = opts.models || ['walter'];
   models.forEach((g, i) => { g.userData.name = modelNames[i]; });
   const meta = await Promise.all((opts.models || ['walter']).map((m) => fetch(`${A}people/${m}.json`).then((x) => x.json())));
-  const prep = (root) => root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; o.frustumCulled = false;
-    const m = o.material; if (/hair|brows|lashes/.test(o.name)) { m.alphaTest = 0.45; m.transparent = false; m.side = THREE.DoubleSide; m.alphaToCoverage = true; }
-    if (/shoes/.test(o.name)) m.color.multiplyScalar(0.55);
-    if (/body/.test(o.name)) { m.roughness = 0.5; }
-  } });
   const blobM = SOOT(); blobM.alphaMap = gradTex('radial'); blobM.opacity = 0.3;
   const spawn = (mi, clip, x, z, heading, speed, phase) => {
-    const root = SkeletonUtils.clone(models[mi].scene); prep(root);
-    const tr = rng(Math.floor(x * 131 + z * 17 + mi * 7));
-    root.traverse((o) => { if (o.isMesh && (/hat/.test(o.name) || (/suit/.test(o.name) && CLOTH[models[mi].userData.name]))) { o.material = o.material.clone(); const pal = /hat/.test(o.name) ? HATS : CLOTH[models[mi].userData.name] || CLOTH.any; o.material.color.set(pal[Math.floor(tr() * pal.length)]); } });
+    const root = SkeletonUtils.clone(models[mi].scene); prepPerson(root);
+    dress(root, models[mi].userData.name, Math.floor(x * 131 + z * 17 + mi * 7));
     root.position.set(x, S.curb, z); root.rotation.y = heading; scene.add(root);
     const blob = new THREE.Mesh(new THREE.PlaneGeometry(0.62, 0.62), blobM); blob.rotation.x = -Math.PI / 2; blob.position.y = 0.006; root.add(blob);
     const mixer = new THREE.AnimationMixer(root);
@@ -486,13 +516,14 @@ export async function buildStreet(renderer, opts = {}) {
     // match playback rate to ground speed so feet don't slide
     if (natural > 0 && speed > 0) act.timeScale = speed / natural;
     mixer.setTime(phase * c.duration);
-    const p = { root, mixer, speed, heading, clip, x, z, phase, id: null };
+    const p = { root, mixer, speed, heading, clip, x, z, phase, id: null, model: models[mi].userData.name };
     people.push(p); return p;
   };
   // who plays the next crowd member: the next being in opts.cast (by model), else a random extra
   const cast = (opts.cast || []).filter((c) => modelNames.includes(c.model)); let ck = 0;
   const pickMi = (rnd) => (ck < cast.length ? modelNames.indexOf(cast[ck].model) : Math.floor(rnd * models.length));
-  const tag = (p) => { if (p && ck < cast.length) p.id = cast[ck++].id; return p; };
+  // a townsperson wears the same outfit here as in the city view: dressed from their id
+  const tag = (p) => { if (p && ck < cast.length) { p.id = cast[ck++].id; dress(p.root, p.model, p.id); } return p; };
   const rr = rng(77);
   const keepOut = opts.keepOut || [];
   for (let i = 0, tries = 0; i < (opts.people ?? CFG.people) && tries < 400; tries++) {
@@ -584,6 +615,7 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
   const st = await buildStreet(renderer, { base, models, cast: crowd, props: manifest.props, people: small ? STREET.crowd.small : STREET.crowd.big, keepOut: [[CFG.street.half + 1.6, 0, 6]] });
   const cam = new THREE.PerspectiveCamera(52, W() / H(), 0.08, 500);
   const hero = st.spawn(0, 'walk2', CFG.street.half + 1.6, -CFG.street.len * 0.6, 0, STREET.speed, 0); hero.id = being?.id ?? null;
+  if (hero.id != null) dress(hero.root, heroModel, hero.id);
   st.useCamera(cam);
   const comp = makeComposer(renderer, st.scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
   // the selection ring: a thin brass circle on the ground under whoever is selected
