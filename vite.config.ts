@@ -1,10 +1,19 @@
 import { defineConfig } from 'vitest/config';
 import config from './app.config.json';
+import pkg from './package.json';
+// @ts-ignore -- node built-in; the repo has no @types/node and adding one is a new dependency
+import { execSync } from 'node:child_process';
+
+// The build stamp shown in the game for UAT: v<version>.<deploy run number> · <commit>. CI sets GITHUB_RUN_NUMBER and GITHUB_SHA.
+const sha = (process.env.GITHUB_SHA || (() => { try { return execSync('git rev-parse HEAD').toString(); } catch { return ''; } })()).trim().slice(0, 7);
+const run = process.env.GITHUB_RUN_NUMBER;
+const stamp = `v${pkg.version}${run ? '.' + run : '-dev'}${sha ? ' · ' + sha : ''}`;
 
 // Friends build: served at /<id>/ on the shared hostname. Play build: bundled into the app, relative paths.
 const play = process.env.VITE_TARGET === 'play';
 
 export default defineConfig({
+  define: { 'import.meta.env.VITE_BUILD': JSON.stringify(stamp) },
   // vitest runs the TypeScript app tests; the sim's own tests run under node --test (tests/*.test.mjs)
   test: { include: ['test/**/*.test.ts'] },
   base: play ? './' : `/${config.id}/`,

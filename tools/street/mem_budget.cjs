@@ -1,5 +1,6 @@
 // Phone memory budget test (iPhone 13 profile). Walks city -> select -> "Walk with" -> city -> someone else -> Eyes -> city,
-// then CYCLES more street round trips, and fails if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
+// then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
+// memory on its own and getContext('2d') starts returning null), if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
 // and depth buffers not included) goes over the budget or the JS heap keeps growing (a leak).
 // iOS Safari kills a page that holds too much memory ("A problem repeatedly occurred"); this is the guard against that.
 // Run after `npm run build`: node tools/street/mem_budget.cjs [budgetMB=350]   (env CYCLES=2, LEAK_MB=40)
@@ -8,6 +9,7 @@ const { chromium, devices } = require('playwright');
 const ROOT = process.env.ROOT || path.join(__dirname, '..', '..'), DIST = path.join(ROOT, 'dist', process.env.DISTDIR || 'friends');
 const ID = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.config.json'), 'utf8')).id;
 const BUDGET = Number(process.argv[2] || 350);
+const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing stores
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (!p.startsWith(`/${ID}/`)) { res.writeHead(404); return res.end(); }
   p = path.join(DIST, p.slice(ID.length + 2) || 'index.html'); if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
@@ -18,8 +20,8 @@ server.listen(0, '127.0.0.1', async () => {
   p.on('pageerror', (e) => errs.push(e.message)); p.on('console', (m) => { if (m.type() === 'error') errs.push(m.text().slice(0, 160)); });
   await p.addInitScript({ path: path.join(__dirname, 'gpumem.js') });
   const MB = (x) => (x / 1048576).toFixed(0);
-  const snap = async (label) => { await p.evaluate(() => { window.gc?.(); window.gc?.(); }); const s = await p.evaluate(() => ({ ...window.__gpu, heap: performance.memory ? performance.memory.usedJSHeapSize : 0, canv: document.querySelectorAll('canvas').length }));
-    console.log(`${label.padEnd(28)} gpu ${MB(s.tex + s.buf).padStart(5)} MB (tex ${MB(s.tex)}, buf ${MB(s.buf)})  peak ${MB(s.peak)}  heap ${MB(s.heap)} MB  contexts ${s.ctx}  canvases ${s.canv}`); return s; };
+  const snap = async (label) => { await p.evaluate(() => { window.gc?.(); window.gc?.(); }); const s = await p.evaluate(() => ({ ...window.__gpu, heap: performance.memory ? performance.memory.usedJSHeapSize : 0, canv: document.querySelectorAll('canvas').length, c2d: window.__canvas ? window.__canvas() : { mb: 0, n: 0 } }));
+    console.log(`${label.padEnd(28)} gpu ${MB(s.tex + s.buf).padStart(5)} MB (tex ${MB(s.tex)}, buf ${MB(s.buf)})  peak ${MB(s.peak)}  heap ${MB(s.heap)} MB  contexts ${s.ctx}  2d canvases ${s.c2d.n} = ${s.c2d.mb.toFixed(0)} MB`); if (s.c2d.mb > CANVAS_MB) errs.push(`${label}: 2D canvases hold ${s.c2d.mb.toFixed(0)} MB (budget ${CANVAS_MB} MB; iOS caps canvas memory)`); return s; };
   const waitStreet = () => p.waitForFunction(() => document.getElementById('streetwait')?.hidden === true, null, { timeout: 300000 });
   let peak = 0;
   try {

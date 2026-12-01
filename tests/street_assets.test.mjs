@@ -53,3 +53,22 @@ test('casting is stable and only uses shipped models', () => {
   assert.ok(LOOKS.f.young.includes(lookFor(b, avail)));
   assert.ok(LOOKS.m.old.includes(lookFor({ id: 3, name: 'Silas Webb', age: 71 }, avail)));
 });
+
+// Phones load a pre-scaled copy of every texture (tools/street/phone_assets.py), so they never decode the full-size art.
+test('the phone set is complete and small', () => {
+  const dims = (f) => { const b = readFileSync(f); // JPEG SOF or WebP VP8/VP8L/VP8X header -> [w, h]
+    if (b[0] === 0xff) { for (let i = 2; i < b.length;) { const m = b[i + 1], L = b.readUInt16BE(i + 2); if (m >= 0xc0 && m <= 0xc3) return [b.readUInt16BE(i + 7), b.readUInt16BE(i + 5)]; i += 2 + L; } }
+    const k = b.toString('ascii', 12, 16);
+    if (k === 'VP8 ') return [b.readUInt16LE(26) & 0x3fff, b.readUInt16LE(28) & 0x3fff];
+    if (k === 'VP8L') { const v = b.readUInt32LE(21); return [(v & 0x3fff) + 1, ((v >> 14) & 0x3fff) + 1]; }
+    if (k === 'VP8X') return [1 + b.readUIntLE(24, 3), 1 + b.readUIntLE(27, 3)];
+    return [0, 0]; };
+  const small = (f, max) => { assert.ok(existsSync(f), f); const [w, h] = dims(f); assert.ok(w > 0 && Math.max(w, h) <= max, `${f} is ${w}x${h}, over ${max}`); };
+  for (const t of manifest.tex) for (const m of ['diff', 'nor', 'arm']) small(join(DIR, 'tex', t, 's', `${m}.jpg`), 512);
+  const gltfs = [...manifest.props.map((p) => join(DIR, 'models', p, `${p}_1k.s.gltf`)), ...manifest.people.map((p) => join(DIR, 'people', p, `${p}.s.gltf`))];
+  for (const g of gltfs) {
+    assert.ok(existsSync(g), g); const j = JSON.parse(readFileSync(g, 'utf8')); const base = join(g, '..');
+    for (const b of j.buffers || []) assert.ok(existsSync(join(base, b.uri)), `${g}: ${b.uri}`);
+    for (const im of j.images || []) small(join(base, im.uri), 256);
+  }
+});
