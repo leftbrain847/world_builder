@@ -208,6 +208,7 @@ export function makeYou(h) {
 
   // called every frame: spot XP gains, level-ups and pending perk choices for the possessed
   function tick(now) {
+    if (h.busy?.()) return;
     const b = me();
     if (!b) {
       // the person you ran has died: offer to carry on as someone in their line
