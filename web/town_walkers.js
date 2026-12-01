@@ -112,13 +112,15 @@ export function createWalkers(plan, world, o = {}) {
       if (!on) w.ctl = true; // they stand where they came out until the sim sends them on
     },
     /**
-     * Go and talk to someone: out of the door they're behind (if any), then walk to spot ({x, z}) and stand there until
-     * part(id). Returns false when they can't (moving under your control, held indoors with you).
+     * Go and talk to someone: out of the door they're behind (if any), then walk to spot ({x, z, heading?}) and stand
+     * there until part(id); now: be there at once. Returns false when they can't (moving under your control, held indoors with you).
      */
-    meet(id, spot) {
+    meet(id, spot, now = false) {
       const w = all.get(id); if (!w || w.ctl || w.hold) return false;
       comeOut(w); w.meeting = true; w.wantRoute = false;
-      follow(w, findPath(plan, w.agent, nearestWalkable(plan, spot.x, spot.z)).slice(1), 'walk');
+      const at = nearestWalkable(plan, spot.x, spot.z);
+      if (now) { w.route = null; Object.assign(w.agent, { x: at.x, z: at.z, dest: null, cruise: false, fixed: true }); if (spot.heading != null) w.agent.heading = spot.heading; return true; } // a cut to the scene (Watch): already there
+      follow(w, findPath(plan, w.agent, at).slice(1), 'walk');
       if (!w.route) w.agent.fixed = true;
       return true;
     },

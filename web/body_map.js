@@ -17,7 +17,7 @@ export const BODY = {
   behaviours: {
     idle: { clip: 'idle', layers: [], look: 'player' },
     walk: { clip: 'walk', layers: [] },
-    talk: { clip: 'talk', layers: [], look: 'partner', gesture: 1 },
+    talk: { clip: 'talk', layers: ['hand_talk'], look: 'partner', gesture: 1 },
     argue: { clip: 'talk', layers: ['point'], look: 'partner', gesture: 1.5 },
     give: { clip: 'idle', layers: ['give'], look: 'partner', prop: 'bills' },
     lift: { clip: 'idle', layers: ['lift'], look: 'away' },

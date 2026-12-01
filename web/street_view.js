@@ -41,6 +41,7 @@ export const STREET = {
   // bodies (body_map.js decides what they do): where a head is (m above the feet standing, above the seat sitting),
   // how fast someone turns to face whoever they're talking to (rad/s)
   head: { stand: 1.58, seat: 0.8, lie: 0.25 }, turn: 5,
+  talkTries: [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 3.14], talkSnap: 0.15, // rad round the other to look for open ground to stand on; how far off it may be (m)
 };
 const angleTo = (h, want) => { let d = want - h; d = Math.atan2(Math.sin(d), Math.cos(d)); return d; };
 
@@ -148,10 +149,19 @@ export async function mountStreet(host, o) {
         if (anchor.inside != null || !still(anchor) || mover.meeting || (mover === target && target.ctl)) continue;
         if (mover.inside == null && (!still(mover) || Math.hypot(mover.agent.x - anchor.agent.x, mover.agent.z - anchor.agent.z) > BODY.talk.reach)) continue;
         if (mover.inside != null && B(mover.id)?.at !== B(anchor.id)?.at) continue; // indoors somewhere else
-        const sp = talkSpot(anchor.agent, mover.inside != null ? { x: anchor.agent.x + Math.sin(anchor.agent.heading), z: anchor.agent.z + Math.cos(anchor.agent.heading) } : mover.agent);
-        walkers.meet(mover.id, sp);
+        const from = mover.inside != null ? { x: anchor.agent.x + Math.sin(anchor.agent.heading), z: anchor.agent.z + Math.cos(anchor.agent.heading) } : mover.agent;
+        walkers.meet(mover.id, standTo(anchor.agent, from), tk.until != null); // a Watched event cuts straight to the two of them together
       }
       for (const w of walkers.all.values()) if (w.meeting && !talks.of(w.id)) walkers.part(w.id);
+    }
+    /** Where to stand to talk to a (from the side of `from`): BODY.talk.dist away on open ground, trying round a tree or a post. */
+    function standTo(a, from) {
+      const base = talkSpot(a, from), dx = base.x - a.x, dz = base.z - a.z;
+      for (const k of STREET.talkTries) {
+        const c = Math.cos(k), s = Math.sin(k), x = a.x + dx * c + dz * s, z = a.z - dx * s + dz * c, q = nearestWalkable(plan, x, z);
+        if (Math.hypot(q.x - x, q.z - z) < STREET.talkSnap) return { x: q.x, z: q.z, heading: Math.atan2(a.x - q.x, a.z - q.z) };
+      }
+      return base;
     }
     /** Face whoever they're talking to (agent a, partner p), turning at STREET.turn. */
     function face(a, p, dt) { const d = angleTo(a.heading, Math.atan2(p.x - a.x, p.z - a.z)); a.heading += Math.sign(d) * Math.min(Math.abs(d), STREET.turn * dt); }
@@ -253,7 +263,9 @@ export async function mountStreet(host, o) {
         if (Math.hypot(m.agent.x - ap.x, m.agent.z - ap.z) > BODY.talk.reach) continue;
         const sp = talkSpot(ap, m.agent), others = [I.me, ...[...I.folk.values()].map((q) => q.agent)].filter((q) => q !== m.agent && q !== ap);
         const q = clearPoint(R.grid, others, sp.x, sp.z);
-        m.talkGo = true; follow(m, roomPath(R.grid, m.agent, q), 'walk');
+        m.talkGo = true;
+        if (tk.until != null) { Object.assign(m.agent, { x: q.x, z: q.z, heading: Math.atan2(ap.x - q.x, ap.z - q.z), dest: null, fixed: true }); m.route = null; m.atTalk = true; m.seated = false; } // a Watched event: already there
+        else follow(m, roomPath(R.grid, m.agent, q), 'walk');
       }
       for (const f of I.folk.values()) if (f.talkGo && !talks.of(f.id) && !f.leaving) { f.talkGo = false; f.atTalk = false; follow(f, roomPath(R.grid, f.agent, f.a), 'walk'); }
     }
@@ -476,7 +488,8 @@ export async function mountStreet(host, o) {
       perform(ev) {
         const [a, b] = ev?.who ?? []; if (a == null) return false;
         talks.start(a, b ?? null, ev.type, o.world().tick, sclock + BODY.perform.seconds);
-        lastSync = -1e9; return true;
+        if (inside) talkIn(); else talkOut(); // pair them up now, even while the game is paused
+        return true;
       },
       has(id) { const b = B(id); return !!b && !b.gone; },
       /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */

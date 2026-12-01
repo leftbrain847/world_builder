@@ -616,7 +616,7 @@ export function createCrowd(parent, o) {
           nn++;
           const n = nearOf(pp, mod, it.b); n.root.visible = true;
           n.root.position.set(it.x, it.y, it.z); n.root.rotation.y = it.heading; n.root.scale.setScalar(it.sc);
-          const k = Math.min(1, dt * 5);
+          const k = Math.min(1, settle * 5); // clip weights settle on the frame's real time, like the layers
           n.w += ((moving && !running ? 1 : 0) - n.w) * k; n.r += ((running ? 1 : 0) - n.r) * k;
           const body = bodies.behaviour({ ...it, ctx: { ...(it.ctx ?? {}), moving, running, seated: it.sit != null } });
           n.tk += ((body.clip === 'talk' && !moving ? 1 : 0) - n.tk) * k;
