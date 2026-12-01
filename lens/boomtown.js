@@ -7,6 +7,7 @@ import { SKILLS, XP_TABLE, placeXp, dailyXp, SOLO, QUESTS, MILESTONES, SKILL_TEX
 import { MOMENTS, MOMENT_TEXT, AMBITIONS, AMBITION_TEXT, ambitionFor } from './boomtown_moments.js';
 import { applyTone } from './boomtown_tone.js';
 import { readWish, wishExamples } from './boomtown_wishes.js';
+import { ERA_GOALS, eraTitle, ERA_TEXT } from './boomtown_eras.js';
 
 const FIRST = ['Agnes','Albert','Alma','Amos','Anna','Arthur','Bea','Benny','Bessie','Calvin','Carmela','Clara','Clyde','Cora','Dolores','Dominic','Edna','Elijah','Esther','Ezra','Fannie','Floyd','Frances','Frank','Gus','Hattie','Hazel','Henry','Hiram','Ida','Ira','Irene','Jack','Josephine','Leon','Lillian','Lou','Mabel','Mae','Marvin','Maude','Milton','Minnie','Myrtle','Nell','Nora','Opal','Otis','Pearl','Ray','Rosa','Ruby','Sadie','Saul','Silas','Stella','Teddy','Thelma','Vera','Viola','Walter','Willa','Wilbur','Zelda'];
 const LAST = ['Abernathy','Baker','Bianchi','Brennan','Castellano','Coleman','Dawson','DeLuca','Doyle','Esposito','Fitzgerald','Greenberg','Hale','Hartley','Jablonski','Kaminski','Keller','Kowalski','Lindqvist','Marchetti','McCarthy','Morrow','Novak','O\'Hara','Pruitt','Quinlan','Reyes','Rosen','Schultz','Sorensen','Sullivan','Tate','Thibodeaux','Vance','Washington','Weiss','Whitfield','Young'];
@@ -382,9 +383,9 @@ boomtown.tick = function (st, api) {
 
 // ---------------------------------------------------------------- skills, take-over, quests
 Object.assign(boomtown, {
-  skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX, handLevels: HAND_LEVELS, moments: MOMENTS, ambitions: AMBITIONS, ambitionFor, readWish, wishExamples,
+  skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX, handLevels: HAND_LEVELS, moments: MOMENTS, ambitions: AMBITIONS, ambitionFor, readWish, wishExamples, eraGoals: ERA_GOALS, eraTitle,
 });
-Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT);
+Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT, ERA_TEXT);
 Object.assign(boomtown.hand, SKILL_HAND);
 
 // tone last: it trims and reflavours everything above (see boomtown_tone.js)

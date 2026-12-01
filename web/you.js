@@ -318,7 +318,7 @@ export function makeYou(h) {
     // gold rings out from whoever you are when something big lands
     bursts = bursts.filter((t0) => now - t0 < 900);
     for (const t0 of bursts) {
-      const k = (now - t0) / 900;
+      const k = Math.max(0, (now - t0) / 900);
       ctx.beginPath(); ctx.arc(x, y, 8 + k * (reduce ? 20 : 60), 0, 7);
       ctx.strokeStyle = `rgba(217,180,91,${1 - k})`; ctx.lineWidth = 4 * (1 - k) + 1; ctx.stroke();
     }
