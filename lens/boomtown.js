@@ -126,7 +126,11 @@ export const boomtown = {
     if (p && (p.burning > 0 || p.flooded || p.closed)) return 0;
     let w = j[4] * (p?.prosperity ?? 1);
     if (p && p.boss === b.id) w += 3;
-    if (p?.props.includes('speakeasy') || p?.key === 'jazz') { w += Math.floor((p.till ?? 0) / Math.max(1, st.beings.filter((x) => x.work === p.id).length)); }
+    if (p?.props.includes('speakeasy') || p?.key === 'jazz') {
+      // staff split the till; what they take leaves it (it used to be paid out forever)
+      const share = Math.min(p.till ?? 0, Math.floor((p.till ?? 0) / Math.max(1, st.beings.filter((x) => x.work === p.id && !x.gone).length)));
+      w += share; p.till = (p.till ?? 0) - share;
+    }
     return Math.round(w);
   },
 
@@ -143,6 +147,8 @@ export const boomtown = {
   },
 
   refugeFor: (st) => st.places.find((p) => p.key === 'church').id,
+  firstName: (st, api) => api.pick(st, FIRST),
+  playground: (p) => p.key === 'park',
   cityHall: (st) => st.places.find((p) => p.key === 'cityhall')?.id,
 
   hallFor(st, founder, claim) {
@@ -337,6 +343,9 @@ export const boomtown = {
     fire: (p) => `FIRE AT THE ${p.name.toUpperCase()}! The night sky over the ward goes orange.`,
     flooded: (ps) => ps.length === 1 ? `The river is in the ${ps[0].name}. Everyone out.` : `THE RIVER IS IN THE CITY. Water in the ${ps.slice(0, -1).map((p) => p.name).join(', ')} and the ${ps[ps.length - 1].name}.`,
     reopened: (p) => `The ${p.name} opens its doors again.`,
+    born: (kid, a, b) => `Born in the ward: ${kid.name}, to ${a.name} and ${b.name}.`,
+    comeOfAge: (b) => `${b.name} turns sixteen and goes looking for work.`,
+    died: (b, heir, estate, st) => `OBITUARY: ${b.name}, ${b.age}.${b.possessedTimes ? ' Some say they were never quite the same after a certain season.' : ''}${heir && estate ? ` ${heir.name} inherits $${estate}.` : ''}`,
     wake: (b, rung) => [
       '',
       `${b.name} has started remembering.`,

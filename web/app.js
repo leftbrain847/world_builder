@@ -438,6 +438,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (sel.kind === 'place') return lookPlace(P(sel.id));
     const b = B(sel.id);
     if (!b) return '<p class="empty">Gone.</p>';
+    const fam = () => {
+      const kids = (b.children ?? []).map(B).filter(Boolean), par = (b.parents ?? []).map(B).filter(Boolean);
+      const link = (x) => `<a class="who" data-id="${x.id}">${esc(x.name)}</a>${x.gone ? ' †' : ''}`;
+      return par.length || kids.length ? `<p style="margin:6px 0 0">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
+    };
+    if (b.gone) return `<h2 class="disp">${esc(b.name)} †</h2><p class="muted" style="margin:0">Died at ${b.age}, ${esc(stamp(b.died ?? world.tick))}. ${b.possessedTimes ? 'You ran them once.' : ''}</p>${fam()}
+      <h3>What they remembered</h3><ul class="plain">${[...b.memories].reverse().slice(0, 10).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('')}</ul>`;
     const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => (Math.abs(y.trust) + y.grudge + y.romance + y.kin) - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
     const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
     const belText = ([k, v]) => {
@@ -446,9 +453,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     };
     const m = world.movements.find((x) => x.id === b.movement);
     return `<h2 class="disp">${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</h2>
-      <p class="muted" style="margin:0">${esc(jobName(b))}, ${b.age} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
+      <p class="muted" style="margin:0">${esc(jobName(b))}, ${b.age}${b.age < world.tuning.life.adultAge ? ' (a child)' : ''} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
       <p style="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
       ${m ? `<p style="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ', and leads it' : ''}.</p>` : ''}
+      ${fam()}
       ${you.lookBlock(b)}
       <div class="tools">
         <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>

@@ -3,12 +3,12 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 test('the engine stays lens-agnostic', () => {
-  const src = readFileSync(new URL('../engine/mold.js', import.meta.url), 'utf8') + readFileSync(new URL('../engine/skills.js', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../engine/mold.js', import.meta.url), 'utf8') + readFileSync(new URL('../engine/skills.js', import.meta.url), 'utf8') + readFileSync(new URL('../engine/life.js', import.meta.url), 'utf8');
   for (const word of ['Boomtown', 'speakeasy', 'Ironworks', 'Clarion', '1924']) assert.ok(!src.includes(word), `engine mentions ${word}`);
 });
 
 test('no Math.random or wall-clock time in engine or lens', () => {
-  for (const f of ['../engine/mold.js', '../engine/skills.js', '../lens/boomtown.js', '../lens/boomtown_skills.js']) {
+  for (const f of ['../engine/mold.js', '../engine/skills.js', '../engine/life.js', '../lens/boomtown_moments.js', '../lens/boomtown.js', '../lens/boomtown_skills.js']) {
     const src = readFileSync(new URL(f, import.meta.url), 'utf8');
     assert.ok(!/Math\.random|Date\.now|new Date\(/.test(src), `${f} uses non-seeded randomness or time`);
   }

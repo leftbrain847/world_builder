@@ -76,6 +76,7 @@ export function playSession({ seed = 'pace', minutes = 20, tapEvery = 2, pick = 
   const gaps = rewards.map((r, i) => r.s - (i ? rewards[i - 1].s : 0));
   return {
     who: me.name,
+    meId: me.id,
     total: totalLevel(me),
     rewards,
     firstLevelUp: rewards.find((r) => r.type === 'levelup')?.s ?? null,
