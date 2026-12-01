@@ -1,3 +1,3 @@
 # 3d_engine (vendored)
 
-Generated copy of github.com/leftbrain847/3D_engine at cbf45b0. Do not edit here: change the engine and re-run `node scripts/vendor.mjs` from it.
+Generated copy of github.com/leftbrain847/3D_engine at c7bbc81. Do not edit here: change the engine and re-run `node scripts/vendor.mjs` from it.
