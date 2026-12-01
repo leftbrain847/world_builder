@@ -369,7 +369,7 @@ export async function mountStreet(host, o) {
       setMode(m) {
         if (m === rig.mode) return;
         if (inside) { // in a room: the same spot, another camera; your person comes in with you when you stop exploring
-          if (m !== 'explore' && !inside.body) { walkers.hold(true); inside.body = true; }
+          if (m !== 'explore' && !inside.body) { walkers.hold(true); inside.body = true; inside.folk.delete(target.id); }
           rig.setMode(m); pin.visible = false; onMoved?.(state()); return;
         }
         if (m === 'explore') { const a = target.agent, h = a.heading + rig.yaw, q = nearestWalkable(plan, a.x - Math.sin(h) * 2.5, a.z - Math.cos(h) * 2.5); explorer.x = q.x; explorer.z = q.z; explorer.heading = a.heading; explorer.gait = 'stop'; explorer.dest = null; }
