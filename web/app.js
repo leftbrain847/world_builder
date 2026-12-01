@@ -12,12 +12,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ config (reconfigure here)
   const CFG = {
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
-    streetSkipPlaces: ['park', 'docks', 'river', 'railyard', 'market'], // open-air places: no shop door on the street
     watchToastMs: 7000, // event pop-ups with a Watch button stay up longer
     streetMaxSpeed: 4, // the street plays the game's speed up to this (16x would turn walkers into a blur); pause freezes it
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
-    street: true, // "Walk with them": the drop-in street view (web/street3d.js)
+    street: true, // "Walk with them": down on the street in the real town (web/street_view.js)
     zoom3d: { start: 2.0, min: 1, max: 7, step: 1.35 }, // street view zoom: 1 shows the whole city
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
@@ -49,6 +48,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     cityhall: '#245766', bank: '#245766', clarion: '#245766', precinct: '#1f3f5f', diner: '#8f5a2e',
     jazz: '#2d2a4a', backroom: '#3c2b2b', church: '#5e3b55', park: '#3f7a4c', market: '#8f5a2e',
   };
+  const STREETS = { x: [11.3, 22.2], y: [9.6, 17.4, 25.3, 33.8, 42.3] }; // street lines in map cells: the 2D map, the City view and the street views all use these
   const SHORT = { docks: 'Docks', warehouse: 'Warehouse', railyard: 'Rail Yard', ironworks: 'Ironworks', cityhall: 'City Hall', bank: 'Bank', clarion: 'Clarion', precinct: 'Precinct', diner: 'Diner', jazz: 'Blue Note', backroom: 'Back Room', church: "St. Brigid's", park: 'Park', market: 'Market', board1: 'Canal St.', board2: 'Water St.', tenA: 'Tenements E', tenB: 'Tenements W', elm1: 'Elm Flats', elm2: 'Elm Houses', hill: 'Hilltop' };
 
   // ------------------------------------------------------------ state
@@ -243,11 +243,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     $('#streetwait').hidden = false; showViewButtons();
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
-      import('./street3d.js').then(({ mountStreet }) => mountStreet(el, {
-        base: `${import.meta.env.BASE_URL}street/`, being: b, cast: streetCast(), mode, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
-        places: world.places.filter((p) => !STREET_SKIP.has(p.key)).map((p) => ({ id: p.id, name: SHORT[p.key] ?? p.name })),
+      import('./street_view.js').then(({ mountStreet }) => mountStreet(el, {
+        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
+        streetsX: STREETS.x, streetsY: STREETS.y, short: SHORT, // the real town, as the City view draws it
         hour: () => hourOf(world.tick) + (world.tick % 6) / 6,
-        whereabouts: (id) => { const x = B(id); return x && !x.gone ? { at: x.at, goal: x.goal, moving: x.at !== x.goal } : null; },
         onDoor: (d) => openDoor(d),
         onMoved: (s) => showGait(s),
         onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; },
@@ -263,9 +262,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
         .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; $('#streetwait').hidden = true; setView('city'); toast(`The street didn't load: ${String(err?.message || err).slice(0, 80)}`); }); // the reason shows, for UAT reports
     }
   }
-  // places that aren't shopfronts on a street (the park, the docks, the river) don't get a door
-  const STREET_SKIP = new Set(CFG.streetSkipPlaces);
-  /** A door on the street was tapped: what you can do there (through the engine's verbs). */
+  /** A door in the town was tapped (d.x, d.z: the pavement in front of it): what you can do there. */
   function openDoor(d) {
     const p = P(d.place.id); if (!p) return;
     const me = world.possessed != null ? B(world.possessed) : null, following = street?.following;
@@ -361,10 +358,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     // streets
     ctx.fillStyle = '#efe8d4';
-    for (const x of [11.3, 22.2]) ctx.fillRect(sx(x), sy(0), s * 0.9, L.h * s);
-    for (const y of [9.6, 17.4, 25.3, 33.8, 42.3]) ctx.fillRect(sx(4), sy(y), (L.w - 4) * s, s * 0.9);
+    for (const x of STREETS.x) ctx.fillRect(sx(x), sy(0), s * 0.9, L.h * s);
+    for (const y of STREETS.y) ctx.fillRect(sx(4), sy(y), (L.w - 4) * s, s * 0.9);
     ctx.strokeStyle = '#d9b45b55'; ctx.lineWidth = 1;
-    for (const x of [11.3, 22.2]) { ctx.beginPath(); ctx.moveTo(sx(x + 0.45), sy(0)); ctx.lineTo(sx(x + 0.45), sy(L.h)); ctx.stroke(); }
+    for (const x of STREETS.x) { ctx.beginPath(); ctx.moveTo(sx(x + 0.45), sy(0)); ctx.lineTo(sx(x + 0.45), sy(L.h)); ctx.stroke(); }
   }
 
   function drawPlaces(time) {
@@ -1030,7 +1027,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function makeCity() {
     if (!(CFG.view3d && ALLOW_3D)) return;
     const gen = ++cityGen;
-    const opts3d = { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
+    const opts3d = { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: STREETS.x, streetsY: STREETS.y };
     const light = () => import('./city3d.js').then(({ createCity3D }) => createCity3D($('#mapwrap'), world, opts3d));
     let made = null;
     // the city in the street's art (city_art.js) shares the street's asset folder, so like the street it sits behind
@@ -1095,5 +1092,5 @@ import { boomtown as lens } from '../lens/boomtown.js';
     setSpeed(1);
   });
   requestAnimationFrame(frame);
-  window.__wb = { get world() { return world; }, nudge, removeNudge, advance, select, setTab };
+  window.__wb = { get world() { return world; }, get street() { return street; }, nudge, removeNudge, advance, select, setTab };
 }
