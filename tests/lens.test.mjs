@@ -1,0 +1,20 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+test('the engine stays lens-agnostic', () => {
+  const src = readFileSync(new URL('../engine/mold.js', import.meta.url), 'utf8');
+  for (const word of ['Boomtown', 'speakeasy', 'Ironworks', 'Clarion', '1924']) assert.ok(!src.includes(word), `engine mentions ${word}`);
+});
+
+test('no Math.random or wall-clock time in engine or lens', () => {
+  for (const f of ['../engine/mold.js', '../lens/boomtown.js']) {
+    const src = readFileSync(new URL(f, import.meta.url), 'utf8');
+    assert.ok(!/Math\.random|Date\.now|new Date\(/.test(src), `${f} uses non-seeded randomness or time`);
+  }
+});
+
+test('no external fonts', () => {
+  const src = readFileSync(new URL('../web/shell.html', import.meta.url), 'utf8');
+  assert.ok(!/fonts\.googleapis|@font-face|fonts\.gstatic/.test(src));
+});
