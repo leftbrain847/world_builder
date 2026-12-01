@@ -34,8 +34,8 @@ export function makeYou(h) {
     return alive ? 1 + Math.min(C.comboMax, (w.meta.combo ?? 0) + 1 - 1) * C.comboStep : 1;
   };
 
-  function skillGrid(b, interactive) {
-    return `<div class="skills">${lens.skills.map((s) => {
+  function skillGrid(b, interactive, mini = false) {
+    return `<div class="skills ${mini ? 'mini' : ''}">${lens.skills.map((s) => {
       const k = b.skills[s.id];
       const pend = b.pending?.some((p) => p.skill === s.id);
       return `<button class="sk ${pend ? 'pend' : ''} ${openSkill === s.id ? 'open' : ''}" ${interactive ? `data-you="tree" data-skill="${s.id}"` : 'disabled'}>
@@ -128,14 +128,8 @@ export function makeYou(h) {
     const rival = (b.quests ?? []).find((q) => q.kind === 'rival' && !q.done && !q.failed);
     return `<div class="youhead"><div><h2 class="disp">${esc(b.name)}</h2><p class="muted" data-css="margin:0">${esc(rank(b))} · total level ${totalLevel(b)} · $${b.cash}</p></div>
         <button class="btn" data-you="release">Let go</button></div>
-      ${handBar(w)}
-      ${nextUp(b)}
       <p data-css="margin:6px 0 0"><b>${esc(h.whereNow(b)[0].toUpperCase() + h.whereNow(b).slice(1))}.</b> ${combo > 1 ? `<span class="combo">Streak ×${(1 + (combo - 1) * w.tuning.skills.comboStep).toFixed(1)}</span>` : '<span class="muted">Act quickly to build a streak.</span>'}</p>
       <div class="needs">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}<i class="${v > 0.8 ? 'hot' : ''}" data-css="width:${Math.round(v * 100)}%"></i></span>`).join('')}</div>
-      ${skillGrid(b, true)}
-      ${openSkill ? tree(b, openSkill, true) : ''}
-      ${road(b)}
-      <h3>Goals</h3>${quests(b)}
       <h3>${here ? `At the ${esc(here.name)}` : 'On the street'}</h3>
       ${solo.length ? `<div class="acts">${solo.map((d) => {
         const fresh = w.tick - (b.cool['solo:' + d.id] ?? -1e9) >= w.tuning.skills.soloCooldown;
@@ -147,11 +141,18 @@ export function makeYou(h) {
         const tag = bd?.couple ? 'sweetheart' : bd?.feud ? 'enemy' : bd?.friends ? 'friend' : bd?.grudge > 0.4 ? 'sore at you' : bd?.met ? 'knows you' : 'stranger';
         return `<div class="who-here"><div class="wh"><a class="who" data-id="${o.id}">${esc(o.name)}</a> <span class="muted">${esc(h.jobName(o))} · ${tag}${rival?.rival === o.id ? ' · RIVAL' : ''}${b.known?.[o.id] ? ` · ${totalLevel(o)} total` : ''}</span></div>${actionsFor(b, o)}</div>`;
       }).join('') : `<p class="muted">Nobody here. Tap a building on the map to walk there.</p>`}
+      ${nextUp(b)}
+      <h3>Goals</h3>${quests(b)}
       <h3>Go somewhere</h3>
       <div class="acts">${['diner', 'jazz', 'backroom', 'market', 'park', 'church', 'clarion'].map((k) => w.places.find((p) => p.key === k)).filter(Boolean).concat([h.P(b.work), h.P(b.home)].filter(Boolean)).filter((p, i, a) => a.indexOf(p) === i).map((p) => {
         const n = w.beings.filter((o) => o.at === p.id && !o.gone).length;
         return `<button class="act walk ${b.goal === p.id ? 'on' : ''}" data-you="walk" data-place="${p.id}"><b>${esc(h.SHORT[p.key] ?? p.name)}${p.id === b.home ? ' (home)' : p.id === b.work ? ' (work)' : ''}</b><span>${n} here${p.closed || p.burning || p.flooded ? ' · shut' : ''}</span></button>`;
-      }).join('')}</div>`;
+      }).join('')}</div>
+      <h3>Skills <span class="muted">· tap one for its perks</span></h3>
+      ${skillGrid(b, true, true)}
+      ${openSkill ? tree(b, openSkill, true) : ''}
+      ${road(b)}
+      ${handBar(w)}`;
   }
 
   // compact sheet for anyone you're looking at

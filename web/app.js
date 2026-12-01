@@ -12,6 +12,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const CFG = {
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
     checkpointEvery: TICKS_PER_DAY,
+    gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
+    sheetDefault: 2, // phones open with the panel at its middle height (1 small, 2 middle, 3 tall)
     rebuildBudgetMs: 14, // per frame while replaying a city, so the page never freezes
     rebuildChunk: 12,
     keepCheckpoints: 40,
@@ -191,6 +193,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
       const b = B(rideId), z = world.possessed != null ? 2.1 : 2.4;
       s *= z;
       ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s;
+      // keep the city filling the view: never show empty ground past its edges when it is big enough to fill
+      const cw = L.w * s, ch = L.h * s;
+      ox = cw > r.width ? Math.min(0, Math.max(r.width - cw, ox)) : (r.width - cw) / 2;
+      oy = ch > r.height ? Math.min(0, Math.max(r.height - ch, oy)) : (r.height - ch) / 2;
     }
     view = { s, ox, oy, w: r.width, h: r.height, dpr };
     dirty = true;
@@ -781,6 +787,25 @@ import { boomtown as lens } from '../lens/boomtown.js';
     follows = new Set(m.follows ?? []); shareLink = '';
     startRebuild(m.seed, m.nudges ?? [], m.tick ?? lens.startHour * 6, 'Back to your city', () => { try { localStorage.removeItem(CFG.storageKey + '.mine'); } catch {} render(); });
   }
+
+  // ------------------------------------------------------------ the phone sheet: three heights, tap or swipe the grip
+  let sheet = CFG.sheetDefault;
+  try { sheet = Math.min(3, Math.max(1, Number(localStorage.getItem(CFG.storageKey + '.sheet')) || CFG.sheetDefault)); } catch {}
+  function setSheet(n) {
+    sheet = Math.min(3, Math.max(1, n));
+    const g = $('#game'); g.classList.toggle('sheet-2', sheet === 2); g.classList.toggle('sheet-3', sheet === 3);
+    try { localStorage.setItem(CFG.storageKey + '.sheet', String(sheet)); } catch {}
+  }
+  setSheet(sheet);
+  let gripY = null;
+  $('#grip').addEventListener('pointerdown', (e) => { gripY = e.clientY; $('#grip').setPointerCapture?.(e.pointerId); });
+  $('#grip').addEventListener('pointerup', (e) => {
+    if (gripY == null) return;
+    const dy = e.clientY - gripY; gripY = null;
+    setSheet(dy < -CFG.gripSwipe ? sheet + 1 : dy > CFG.gripSwipe ? sheet - 1 : sheet % 3 + 1);
+  });
+  // inside a page frame that already pads for the notch, the header doesn't pad again
+  try { if (parseFloat(getComputedStyle(document.documentElement).paddingTop) > 0) $('#game').classList.add('inset'); } catch {}
 
   // ------------------------------------------------------------ boot
   let returning = false;
