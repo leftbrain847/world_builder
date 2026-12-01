@@ -12,6 +12,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ config (reconfigure here)
   const CFG = {
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
+    streetMaxSpeed: 4, // the street plays the game's speed up to this (16x would turn walkers into a blur); pause freezes it
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
     street: true, // "Walk with them": the drop-in street view (web/street3d.js)
@@ -241,7 +242,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
       import('./street3d.js').then(({ mountStreet }) => mountStreet(el, {
-        base: `${import.meta.env.BASE_URL}street/`, being: b, cast: streetCast(), mode,
+        base: `${import.meta.env.BASE_URL}street/`, being: b, cast: streetCast(), mode, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
         onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; },
         onLost: () => { if (tok !== streetSeq) return; streetSeq++; street?.dispose(); street = null; setView('city'); toast('The street view ran out of memory on this device.'); },
         onPick: (id) => {

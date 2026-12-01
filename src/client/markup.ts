@@ -11,6 +11,7 @@ export const MARKUP = `
     <div id="clock" class="glass" role="timer" aria-live="off"><b id="clk-t">6:00 am</b><span id="clk-d">Mon, Mar 3 · 1924</span></div>
     <div class="speeds glass seg" role="group" aria-label="Speed">
       <button data-s="0" aria-label="Pause" aria-pressed="false">${ic('pause')}</button>
+      <button data-s="0.5" aria-label="Half speed" aria-pressed="false">½×</button>
       <button data-s="1" class="on" aria-label="Normal speed" aria-pressed="true">1×</button>
       <button data-s="4" aria-label="Four times speed" aria-pressed="false">4×</button>
       <button data-s="16" aria-label="Sixteen times speed" aria-pressed="false">16×</button>

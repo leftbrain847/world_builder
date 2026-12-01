@@ -655,6 +655,7 @@ export const STREET = {
   behind: { dist: 3.6, height: 2.2, look: 1.35, ahead: 5, ease: 4 },
   pov: { eye: 1.6, ahead: 0.14, pitch: -0.06, ease: 10 },
   speed: 1.15, smallWidth: 700, crowd: { small: 24, big: 52 }, // phones draw fewer passers-by (memory)
+  wallGap: 0.35, // the camera stays this far (m) in front of the shopfronts
   pick: { halfWidth: 0.32, slop: 10 }, // tap target: a 0.64 m wide column from feet to head; a drag shorter than slop px is a tap
   ring: { r: 0.42, color: 0xd9b45b },
 };
@@ -663,7 +664,7 @@ export const STREET = {
  * Mount the live street into host. being: who to follow first. cast: [{id, being}] for the crowd (each gets their own look).
  * onPick(id) fires when the player taps a person who is a real townsperson. Returns { setMode, follow, select, setPaused, has, dispose }.
  */
-export async function mountStreet(host, { base, being, cast = [], mode = 'behind', onReady, onPick, onLost } = {}) {
+export async function mountStreet(host, { base, being, cast = [], mode = 'behind', onReady, onPick, onLost, timeScale = () => 1 } = {}) {
   const manifest = await fetch(`${base}manifest.json`).then((r) => r.json());
   const small = host.clientWidth < STREET.smallWidth;
   const W = () => host.clientWidth, H = () => host.clientHeight;
@@ -719,9 +720,9 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
     if (!alive) return;
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
     if (!paused) {
-      t += dt; // simulated time: the walk, the crowd and the camera all advance by the same clamped step
+      t += dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it, 0.5 is slow motion
       st.update(t);
-      if (!drag) { yaw *= Math.exp(-dt * 1.2); pitch *= Math.exp(-dt * 1.2); }
+      // the camera keeps whatever angle the player left it at (no drift back to behind)
       const p = target.root.position, h = target.root.rotation.y + yaw;
       const fx = Math.sin(h), fz = Math.cos(h);
       if (cur === 'pov') {
@@ -734,6 +735,8 @@ export async function mountStreet(host, { base, being, cast = [], mode = 'behind
       // a walker that loops back to the far end, or a new target, snaps the camera instead of swooping
       if (snap || camPos.distanceTo(want) > 12) { camPos.copy(want); lookS.copy(look); snap = false; }
       else { const k = 1 - Math.exp(-dt * (cur === 'pov' ? STREET.pov.ease : STREET.behind.ease)); camPos.lerp(want, k); lookS.lerp(look, k); }
+      // keep the camera out of the shopfronts: clamp it to the open street between the building lines
+      const wallX = CFG.street.half + CFG.street.walk - STREET.wallGap; camPos.x = Math.max(-wallX, Math.min(wallX, camPos.x));
       cam.position.copy(camPos); cam.lookAt(lookS);
       if (picked) { ring.visible = true; picked.root.add(ring); ring.position.set(0, 0.02, 0); } else ring.visible = false;
       st.aimShadow(p); comp.render();
