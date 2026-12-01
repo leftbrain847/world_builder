@@ -26,6 +26,12 @@ export function applyTone(lens, tone = TONE) {
   lens.quests = lens.quests.map((q) => q.kind !== 'rival' ? q : { ...q, make: (st, api, b) => { const m = q.make(st, api, b); if (m) m.text = m.text.replace(': make peace or win a fight', '').replace('Settle things with', 'Make peace with'); return m; } });
   lens.moments = lens.moments.filter((m) => !CUT_MOMENTS.includes(m.kind)).map((m) => {
     const cut = CUT_OPTIONS[m.kind];
+    if (m.kind === 'wallet') {
+      // the honest alternative to returning it yourself
+      return { ...m,
+        make: (st, api, b) => { const made = m.make(st, api, b); if (made) made.options = [...made.options.filter((o) => !cut.includes(o.id)), { id: 'desk', label: 'Leave it at the precinct desk' }]; return made; },
+        resolve: (st, api, b, mo, opt, ok) => opt === 'desk' ? { text: `${b.name} leaves the wallet at the Third Precinct desk. Somebody will sort it out.`, xp: { kindness: 8, faith: 4 } } : m.resolve(st, api, b, mo, opt, ok) };
+    }
     if (!cut) return m;
     return { ...m, make: (st, api, b) => { const made = m.make(st, api, b); if (made) made.options = made.options.filter((o) => !cut.includes(o.id)); return made; } };
   });
