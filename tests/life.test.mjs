@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, step, applyNudge, die, actAvailable, TICKS_PER_DAY } from '../engine/mold.js';
+import { createWorld, step, applyNudge, die, actAvailable, bond, TICKS_PER_DAY } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 
 const run = (st, n) => { for (let i = 0; i < n; i++) step(st, lens); };
@@ -20,7 +20,7 @@ test('over two game months people are born, grow up and die, and the city stays 
 test('a death leaves an estate to a partner or kin and grief in the people who were close', () => {
   const st = createWorld(lens, 'estate');
   const [a, b] = st.beings;
-  const bd = st.bonds[a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`] ?? (st.bonds[a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`] = { trust: 0, grudge: 0, met: 1, kin: 0, romance: 0 });
+  const bd = bond(st, a.id, b.id); bd.met = Math.max(1, bd.met);
   bd.couple = true; bd.trust = 0.9;
   a.cash = 77; const before = b.cash;
   die(st, lens, a);
@@ -50,7 +50,7 @@ test('newborns inherit a head start in their parents\' best skills and are famil
   const st = createWorld(lens, 'heir');
   const [a, b] = st.beings.filter((x) => x.age >= 20 && x.age <= 42);
   const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-  st.bonds[k] = { trust: 0.9, grudge: 0, met: 5, kin: 0, romance: 1, couple: true };
+  Object.assign(bond(st, a.id, b.id), { trust: 0.9, grudge: 0, met: 5, kin: 0, romance: 1, couple: true }); void k;
   st.tuning.life.birthChancePerDay = 1;
   const n0 = st.beings.length;
   run(st, TICKS_PER_DAY);
@@ -67,7 +67,7 @@ test('dynasty trophies: an heir is born to someone you ran, then you run the hei
   const [a, b] = st.beings.filter((x) => x.age >= 20 && x.age <= 42);
   applyNudge(st, lens, { id: 1, t: st.tick, type: 'possess', being: a.id });
   const k = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-  st.bonds[k] = { trust: 0.9, grudge: 0, met: 5, kin: 0, romance: 1, couple: true };
+  Object.assign(bond(st, a.id, b.id), { trust: 0.9, grudge: 0, met: 5, kin: 0, romance: 1, couple: true }); void k;
   st.tuning.life.birthChancePerDay = 1;
   run(st, TICKS_PER_DAY + 6);
   const kid = st.beings.find((x) => x.parents?.includes(a.id));
