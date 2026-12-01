@@ -5,9 +5,12 @@ export const SHARE = {
   version: 1,
   prefix: 'city=',
   maxChars: 40000, // longest link we'll read (compressed)
-  maxJson: 2000000, // most we'll ever inflate a link to (no zip bombs)
+  maxJson: 300000, // most we'll ever inflate a link to (no zip bombs)
+  maxWork: 12000, // touches plus every step and person inside them, across the whole link
+  maxPeople: 70, // people one touch can move at once
+  numeric: ['id', 't', 'amount', 'being', 'place', 'target', 'level'], // must be finite numbers when present
   maxNudges: 4000,
-  maxDays: 1500,
+  maxDays: 365, // a game year: about 15 hours of play at 1x, and well under a minute to rebuild
   maxString: 160,
   maxDepth: 4,
   seedPattern: /^[A-Za-z0-9_-]{1,32}$/,
@@ -73,10 +76,16 @@ export async function decodeCity(text, S = SHARE) {
   if (!Number.isInteger(raw.tick) || raw.tick < 0 || raw.tick > S.maxDays * 144) return bad('This city is too old to open here.');
   if (!Array.isArray(raw.n) || raw.n.length > S.maxNudges) return bad('This city has too much history to open here.');
   const nudges = [];
+  const numbersOk = (o) => S.numeric.every((k) => !(k in o) || Number.isFinite(o[k]));
+  let work = 0;
   for (const n of raw.n) {
     const c = clean(n, 0, S);
     if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
-    if (!Number.isInteger(c.id) || !Number.isInteger(c.t) || c.t < 0 || c.t > raw.tick || typeof c.type !== 'string') continue;
+    if (!Number.isInteger(c.id) || !Number.isInteger(c.t) || c.t < 0 || c.t > raw.tick || typeof c.type !== 'string' || !numbersOk(c)) continue;
+    if (Array.isArray(c.beings)) c.beings = c.beings.filter(Number.isFinite).slice(0, S.maxPeople);
+    if (Array.isArray(c.steps)) c.steps = c.steps.filter((x) => x && typeof x === 'object' && !Array.isArray(x) && typeof x.type === 'string' && numbersOk(x)).map((x) => (Array.isArray(x.beings) ? { ...x, beings: x.beings.filter(Number.isFinite).slice(0, S.maxPeople) } : x));
+    work += 1 + (Array.isArray(c.beings) ? c.beings.length : 0) + (Array.isArray(c.steps) ? c.steps : []).reduce((w, x) => w + 1 + (Array.isArray(x.beings) ? x.beings.length : 0), 0);
+    if (work > S.maxWork) return bad('This city has too much history to open here.');
     nudges.push(c);
   }
   return { ok: true, seed: raw.seed, tick: raw.tick, nudges, hv: Number.isInteger(raw.hv) ? raw.hv : 0 };

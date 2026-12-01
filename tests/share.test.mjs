@@ -66,7 +66,7 @@ test('decoded touches are plain data: no prototype tricks, no deep nesting, no h
   assert.equal(Object.getPrototypeOf(n), Object.prototype);
   assert.equal(({}).polluted, undefined);
   assert.equal(n.text.length, SHARE.maxString);
-  assert.equal(JSON.stringify(n.steps), '[[[]]]');
+  assert.equal(JSON.stringify(n.steps), '[]', 'nested arrays are not steps');
 });
 
 test('fuzz: a link full of nonsense touches never crashes the city', async () => {
@@ -100,4 +100,26 @@ test('links carry the history version so a mismatch can be flagged', async () =>
   assert.equal(d.hv, 7);
   const old = await decodeCity(await encodeCity({ seed: 'share1', tick: end, nudges: touches }));
   assert.equal(old.hv, 0);
+});
+
+test('crafted links: amounts stay numbers, fires run out quietly, work is capped', async () => {
+  const { deflateRawSync } = await import('node:zlib');
+  const link = (n, tick = 400) => SHARE.prefix + deflateRawSync(Buffer.from(JSON.stringify({ v: 1, seed: 'crafted', tick, n }))).toString('base64url');
+  // a string amount is not a number: the touch is dropped
+  let d = await decodeCity(link([{ id: 1, t: 40, type: 'fortune', being: 3, amount: '-x' }, { id: 2, t: 40, type: 'stir', being: 3, amount: 'zz' }]));
+  assert.equal(d.nudges.length, 0);
+  // a huge amount is clamped by the mold
+  d = await decodeCity(link([{ id: 1, t: 40, type: 'fortune', being: 3, amount: 1e12 }]));
+  const st = runTo(lens, d.seed, d.nudges, d.tick);
+  for (const b of st.beings) assert.ok(Number.isFinite(b.cash) && b.cash <= 1e5, `${b.name} $${b.cash}`);
+  // fire after fire after fire: once everything is burning, the next one does nothing (and the replay never throws)
+  d = await decodeCity(link(Array.from({ length: 40 }, (_, i) => ({ id: i + 1, t: 40, type: 'drama', drama: 'fire' }))));
+  const fires = runTo(lens, d.seed, d.nudges, d.tick);
+  assert.equal(fires.meta.badNudges ?? 0, 0);
+  // wishes stuffed with crowds: over the work budget, turned away
+  const crowd = Array.from({ length: 10 }, (_, i) => i + 1);
+  const heavy = Array.from({ length: 20 }, (_, i) => ({ id: i + 1, t: 40, type: 'wish', steps: Array.from({ length: 64 }, () => ({ type: 'gather', place: 1, beings: crowd })) }));
+  d = await decodeCity(link(heavy));
+  assert.equal(d.ok, false);
+  assert.match(d.why, /too much history/);
 });

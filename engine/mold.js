@@ -91,6 +91,7 @@ export const DEFAULT_TUNING = {
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
   tidy: { eventMax: 2500, eventTrim: 500, settleDays: 7, deadMemories: 5 }, // keeps long saves small: the dead keep their life story, family, spouse and a few vivid memories
   story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal', 'argue', 'race'], retold: ['birth', 'come_of_age', 'couple', 'friends', 'feud', 'reconcile', 'forgiven', 'boss', 'election', 'levelup', 'perk', 'death', 'possess'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
+  nudges: { maxAmount: 1000, maxStir: 3 }, // the hand's limits, so no touch (or shared link) can break the numbers
   eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
   life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
@@ -935,7 +936,8 @@ export function applyNudge(st, lens, n) {
     case 'fortune': {
       const b = beingById(st, n.being);
       if (!b || b.gone) return;
-      const amt = n.amount ?? 40;
+      const M = st.tuning.nudges.maxAmount;
+      const amt = Number.isFinite(n.amount) ? Math.round(clamp(n.amount, -M, M)) : 40;
       if (amt >= 0) b.cash += amt; else b.cash = Math.max(0, b.cash + amt);
       oddity(st, lens, b, placeById(st, b.at), amt >= 0 ? 'windfall' : 'loss', n);
       logEvent(st, { type: amt >= 0 ? 'windfall' : 'loss', who: [b.id], where: b.at, weight: 1.5, nudge: n.id, text: amt >= 0 ? h.windfall(b, amt) : h.loss(b, -amt) });
@@ -985,7 +987,7 @@ export function applyNudge(st, lens, n) {
       const b = beingById(st, n.being);
       if (!b || b.gone) return;
       oddity(st, lens, b, placeById(st, b.at), 'stirred', n);
-      b.oddities += (n.amount ?? 1.5) - 1;
+      b.oddities += (Number.isFinite(n.amount) ? clamp(n.amount, 0, st.tuning.nudges.maxStir) : 1.5) - 1;
       logEvent(st, { type: 'stir', who: [b.id], where: b.at, weight: 1.2, hand: true, nudge: n.id, text: lens.hand.stir?.(b) ?? `${b.name} looks up, suddenly sure of something.` });
       return;
     }
@@ -1142,7 +1144,10 @@ export function replayer(lens, seed, nudges, tick, tuning, from) {
     get progress() { return tick <= t0 ? 1 : Math.min(1, (st.tick - t0) / (tick - t0)); },
     run(maxTicks = Infinity) {
       for (let i = 0; i < maxTicks && st.tick < tick; i++) {
-        while (qi < queue.length && queue[qi].t === st.tick) applyNudge(st, lens, queue[qi++]);
+        while (qi < queue.length && queue[qi].t === st.tick) {
+          const n = queue[qi++];
+          try { applyNudge(st, lens, n); } catch (err) { st.meta.badNudges = (st.meta.badNudges ?? 0) + 1; } // the same touch fails the same way every replay
+        }
         step(st, lens);
       }
       return st.tick >= tick;
