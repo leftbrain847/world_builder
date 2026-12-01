@@ -87,6 +87,7 @@ export const DEFAULT_TUNING = {
     comboMax: 11, // up to double XP
   },
   hand: { base: 600, growth: 1.8, maxLevel: 10 },
+  story: { minWeight: 2, cap: 32, keepFirst: 4, skip: ['week', 'era', 'era_goal'], always: ['possess', 'come_of_age', 'friends', 'reconcile'], keep: ['winner', 'heir', 'estate', 'skill', 'level', 'perk', 'kind', 'quest'] }, // the big beats of each life, kept past the event-log trim
   eras: { enabled: true, lengthDays: 70 }, // a chapter closes every ten game years (a week is a year)
   roads: { npcShare: 0.45, npcReward: 0.5 }, // how many of the city walk a road, and how much a step pays them
   life: { enabled: true, daysPerYear: 7, adultAge: 16, parentAge: [20, 42], birthChancePerDay: 0.08, maxPopulation: 90, deathAge: 70, deathSpread: 12, dailyDeathPastSpan: 0.12, traitNoise: 0.3, graceYears: 4 }, // a game week is a year of age
@@ -162,6 +163,7 @@ export function addBeing(st, spec) {
     lockUntil: 0,
     jailedUntil: 0,
     memories: [],
+    life: [], // big beats only: {t, id, type, age, text}
     notable: 0,
     formative: 0,
     oddities: 0,
@@ -225,12 +227,27 @@ export function believe(st, b, key, claim, strength, source) {
 }
 
 // ---------------------------------------------------------------- events (history)
+function lifeNote(st, ev) {
+  const T = st.tuning.story;
+  if (!T || !ev.text || T.skip.includes(ev.type) || (ev.weight < T.minWeight && !T.always.includes(ev.type))) return;
+  for (const id of new Set(ev.who)) {
+    const b = beingById(st, id);
+    if (!b) continue;
+    b.life ??= [];
+    const note = { t: ev.t, id: ev.id, type: ev.type, age: b.age, w: ev.weight, lead: ev.who[0] === id, with: ev.who.filter((x) => x !== id), where: ev.where ?? null, text: ev.text };
+    for (const k of T.keep) if (ev[k] != null) note[k] = ev[k];
+    b.life.push(note);
+    if (b.life.length > T.cap) b.life.splice(T.keepFirst, 1); // keep how it began and the latest
+  }
+}
+
 export function logEvent(st, e) {
   // ids keep counting even when old events are trimmed from the log, so 'events after id N' stays true
   st.eventSeq = Math.max(st.eventSeq ?? 0, st.events.length ? st.events[st.events.length - 1].id : 0) + 1;
   const ev = { id: st.eventSeq, t: st.tick, weight: 1, who: [], ...e };
   st.events.push(ev);
   st.director.tension += ev.weight;
+  lifeNote(st, ev);
   if (st.events.length > 4000) st.events.splice(0, 1000); // keep the log bounded
   return ev;
 }
@@ -843,7 +860,7 @@ function election(st, lens) {
   st.roles.mayor = winner.id;
   st.roles.race = null;
   const tally = cands.map((c) => ({ id: c.id, votes: votes.get(c.id) }));
-  logEvent(st, { type: 'election', who: cands.map((c) => c.id), where: lens.cityHall?.(st), weight: prev === winner.id ? 3 : 5, tally, text: lens.text.election(winner, beingById(st, prev), tally, st) });
+  logEvent(st, { type: 'election', who: cands.map((c) => c.id), where: lens.cityHall?.(st), weight: prev === winner.id ? 3 : 5, tally, winner: winner.id, text: lens.text.election(winner, beingById(st, prev), tally, st) });
   remember(st, winner, { kind: 'elected', valence: 0.9, text: 'Won the mayor\'s race', shapes: { ambition: +1, nerve: +1 }, weight: 3 });
   for (const c of cands) if (c !== winner) remember(st, c, { kind: 'lost', valence: -0.6, text: `Lost the mayor's race to ${winner.name}`, weight: 2 });
 }
