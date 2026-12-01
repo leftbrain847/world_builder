@@ -47,3 +47,9 @@ test('wishing for rain makes it rain on the map until the river settles', () => 
   for (let i = 0; i < 6 * TICKS_PER_DAY; i++) step(st, lens);
   assert.equal(isRaining(st.land), false, 'the rain should stop once the water goes down');
 });
+
+test('no lamps in a flooded, shut or burning building', () => {
+  const st = createWorld(lens, 'art');
+  const p = st.places.find((x) => windowsFor(x).length >= 6);
+  for (const k of [{ flooded: true }, { closed: true }, { burning: 3 }]) assert.equal(litWindows({ ...p, ...k }, 10, 0.3).length, 0, JSON.stringify(k));
+});

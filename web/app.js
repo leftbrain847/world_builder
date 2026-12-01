@@ -194,7 +194,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   const landImg = art.landCache();
   function drawLand() {
     const L = world.land;
-    const moving = ride || world.possessed != null; // the view follows someone every frame: paint directly
+    const moving = world.possessed != null || (ride && sel?.kind === 'being'); // the view follows someone every frame: paint directly
     const img = moving ? null : landImg(view.w, view.h, view.dpr ?? 1, [view.w, view.h, view.s, view.ox, view.oy, view.dpr, L.level.toFixed(3)].join(','), paintLand);
     if (img) ctx.drawImage(img, 0, 0, view.w, view.h); else paintLand(ctx);
   }

@@ -33,10 +33,10 @@ export function windowsFor(p, A = ART) {
 // a stable 0..1 per (place, window) so the same windows light each night
 const hash01 = (a, b) => { let h = Math.imul(a + 0x9e37, 0x85ebca6b) ^ Math.imul(b + 1, 0xc2b2ae35); h ^= h >>> 15; h = Math.imul(h, 0x27d4eb2d); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
 
-// which windows glow: more people inside, more light; a lived-in home keeps a lamp on
+// which windows glow: only where someone is inside, and more people light more lamps
 export function litWindows(p, inside, dark) {
   const ws = windowsFor(p);
-  if (!ws.length || dark <= 0 || inside <= 0) return [];
+  if (!ws.length || dark <= 0 || inside <= 0 || p.flooded || p.closed || p.burning > 0) return [];
   const share = Math.min(1, 0.25 + inside / Math.max(1, ws.length));
   return ws.filter((_, i) => hash01(p.id, i) < share);
 }
@@ -70,7 +70,9 @@ export function drawLights(ctx, places, insideOf, dark, sx, sy, s, A = ART) {
   ctx.save();
   ctx.fillStyle = A.litColor; ctx.shadowColor = A.litColor; ctx.shadowBlur = A.glow * Math.min(1, dark / A.night.max);
   ctx.globalAlpha = Math.min(1, 0.35 + dark * 2);
-  for (const p of places) for (const wd of litWindows(p, insideOf(p), dark)) ctx.fillRect(sx(wd.x) - k / 2, sy(wd.y) - k / 2, k, k);
+  ctx.beginPath(); // one path, one fill: a single blur pass for every lamp in the city (cheap on phones)
+  for (const p of places) for (const wd of litWindows(p, insideOf(p), dark)) ctx.rect(sx(wd.x) - k / 2, sy(wd.y) - k / 2, k, k);
+  ctx.fill();
   ctx.restore();
 }
 
