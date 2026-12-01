@@ -8,6 +8,6 @@
     "probe": "node scripts/probe.mjs"
   },
   "devDependencies": {
-    "esbuild": "^0.24.0"
+    "esbuild": "^0.28.1"
   }
 }
