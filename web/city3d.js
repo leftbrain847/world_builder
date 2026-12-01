@@ -181,11 +181,13 @@ export function createCity3D(host, world, opts) {
       rec.front.push(fm); rec.body = body; rec.h = h;
     }
     // fire: a glow and a column of smoke while it burns
-    const fire = new THREE.PointLight('#ff7a30', 0, 6, 2); fire.position.set(cx, 1.5, cz); g.add(fire);
     const smoke = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 1.0, 4, 10, 1, true), new THREE.MeshBasicMaterial({ color: '#3a3430', transparent: true, opacity: 0, depthWrite: false })); smoke.position.set(cx, 4, cz); g.add(smoke);
-    rec.fire = fire; rec.smoke = smoke;
+    rec.smoke = smoke; rec.cx = cx; rec.cz = cz;
     buildings.push(rec);
   }
+
+  // a few fire lights that go wherever something is burning (lights cost every pixel, so never one per building)
+  const firePool = Array.from({ length: C.fireLights ?? 3 }, () => { const l = new THREE.PointLight('#ff7a30', 0, 6, 2); scene.add(l); return l; });
 
   // ---- people: one instanced body, head and hat for the whole city (cheap on phones)
   const ph = C.personHeight;
@@ -197,7 +199,10 @@ export function createCity3D(host, world, opts) {
   const hats = new THREE.InstancedMesh(hatGeo, new THREE.MeshStandardMaterial({ color: '#2a2420', roughness: 0.8 }), C.maxPeople);
   for (const m of [bodies, heads, hats]) { m.castShadow = true; m.receiveShadow = false; m.instanceMatrix.setUsage(THREE.DynamicDrawUsage); scene.add(m); }
   const skins = ['#e8c0a0', '#d9a582', '#c08a64', '#8a5a3c', '#f0cdb0'].map((c) => new THREE.Color(c));
-  const tmp = new THREE.Object3D(), col = new THREE.Color();
+  const tmp = new THREE.Object3D();
+  const jobCols = new Map(); const jobCol = (hex) => jobCols.get(hex) ?? jobCols.set(hex, new THREE.Color(hex)).get(hex);
+  const WHITE = new THREE.Color('#ffffff'), SHUT = new THREE.Color('#8a8078'), WET = new THREE.Color('#9ab8c8');
+  const P = [0, 0, false, false]; // reused per person: x, y, moving, lifted
 
   // ---- light: sun by hour, sky fill, warm windows after dark
   const hemi = new THREE.HemisphereLight('#cfe0ff', '#6a5a40', 1.1); scene.add(hemi);
@@ -236,7 +241,7 @@ export function createCity3D(host, world, opts) {
     personHeight: ph,
     render(w, view, t, posOf, focusY) {
       frame(view);
-      L = w.land;
+      if (w.land !== L) { L = w.land; lastLevel = null; }
       if (w.land.level !== lastLevel) paintGround();
       water.material.opacity = Math.min(0.55, Math.max(0, (w.land.level - w.land.baseLevel) * 10));
       // daylight from the hour: sun arcs east to west, dims to moonlight at night
@@ -249,25 +254,27 @@ export function createCity3D(host, world, opts) {
       hemi.intensity = 0.9 + day * 0.4; hemi.color.set(day < 0.2 ? '#8aa0d8' : '#cfe0ff');
       scene.background.set(day < 0.2 ? '#0b1d1a' : '#0e3a34');
       const night = 1 - Math.min(1, day * 3);
+      let fires = 0;
+      for (const l of firePool) l.intensity = 0;
       for (const b of buildings) {
         b.p = w.places[b.idx] ?? b.p; // the world object is replaced on load, rebuild and shared cities
         for (const m of b.front) m.emissiveIntensity = night * 1.4;
         const burning = b.p.burning > 0, flick = burning ? 0.7 + 0.3 * Math.sin(t / 90 + b.p.id) : 0;
-        b.fire.intensity = burning ? 18 * flick : 0;
+        if (burning && fires < firePool.length) { const l = firePool[fires++]; l.position.set(b.cx, 1.5, b.cz); l.intensity = 18 * flick; }
         b.smoke.material.opacity = burning ? 0.45 : 0; b.smoke.position.y = 4 + Math.sin(t / 700) * 0.2;
-        if (b.body) { const mats = b.body.material; mats[4].color.set(b.p.closed ? '#8a8078' : b.p.flooded ? '#9ab8c8' : '#ffffff'); }
+        if (b.body) b.body.material[4].color.copy(b.p.closed ? SHUT : b.p.flooded ? WET : WHITE);
       }
       // people
       let n = 0;
       for (const b of w.beings) {
         if (b.gone || n >= C.maxPeople) continue;
-        const [x, y, moving, lifted] = posOf(b);
+        const [x, y, moving, lifted] = posOf(b, P);
         if (lifted) continue;
         const bob = moving ? Math.abs(Math.sin(t / 140 + b.id)) * 0.06 : 0;
         const sc = (b.age < 16 ? 0.7 : 1) * (b.id === w.possessed ? 1.15 : 1);
         tmp.position.set(x, bob, y); tmp.rotation.set(0, 0, 0); tmp.scale.setScalar(sc); tmp.updateMatrix();
         bodies.setMatrixAt(n, tmp.matrix); heads.setMatrixAt(n, tmp.matrix); hats.setMatrixAt(n, tmp.matrix);
-        bodies.setColorAt(n, col.set(opts.jobColor(b)));
+        bodies.setColorAt(n, jobCol(opts.jobColor(b)));
         heads.setColorAt(n, skins[b.id % skins.length]);
         n++;
       }

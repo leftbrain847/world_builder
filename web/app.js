@@ -13,6 +13,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     ticksPerSecond: 1, // 1x speed: a game day is about 2.4 minutes
     checkpointEvery: TICKS_PER_DAY,
     view3d: true, // the tilt-shift street view; falls back to the 2D map when WebGL is missing
+    streets: { x: [11.3, 22.2], y: [9.6, 17.4, 25.3, 33.8, 42.3] }, // cobbled streets in the 3D view, in map cells (match the 2D map)
     zoom3d: { start: 2.0, min: 1, max: 4.5, step: 1.35 }, // street view zoom: 1 shows the whole city
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
@@ -286,6 +287,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
   }
 
+  function outlinePlaces() {
+    for (const p of world.places) {
+      const on = drag?.over === p.id, picked = sel?.kind === 'place' && sel.id === p.id;
+      if (!on && !picked) continue;
+      const x = sx(p.x), y = sy(p.y), w = p.w * view.s, h = p.h * view.s * view.k;
+      ctx.strokeStyle = '#e4573d'; ctx.lineWidth = 3; ctx.setLineDash(on ? [] : [6, 4]); ctx.strokeRect(x - 2, y - 2, w + 4, h + 4); ctx.setLineDash([]);
+    }
+  }
   function drawLabels() {
     const fs = Math.max(11, Math.min(13, view.s * 0.9));
     ctx.font = `700 ${fs}px "Futura","Avenir Next",system-ui,sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
@@ -354,9 +363,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (ride || world.possessed != null) layout();
     if (city) {
       const focus = world.possessed != null ? B(world.possessed) : sel?.kind === 'being' ? B(sel.id) : null;
-      city.render(world, view, time, (b) => { const pp = prevPos.get(b.id) ?? [b.x, b.y]; return [pp[0] + (b.x - pp[0]) * alpha, pp[1] + (b.y - pp[1]) * alpha, b.at !== b.goal, drag?.lifted && drag.id === b.id]; }, focus ? 1 - sy(focus.y) / view.h : 0.5);
+      city.render(world, view, time, (b, out) => { const pp = prevPos.get(b.id); out[0] = pp ? pp[0] + (b.x - pp[0]) * alpha : b.x; out[1] = pp ? pp[1] + (b.y - pp[1]) * alpha : b.y; out[2] = b.at !== b.goal; out[3] = !!(drag?.lifted && drag.id === b.id); return out; }, focus ? 1 - sy(focus.y) / view.h : 0.5);
       ctx.clearRect(0, 0, view.w, view.h);
-      drawLabels(); drawPeople(alpha, time);
+      outlinePlaces(); drawLabels(); drawPeople(alpha, time);
       you.drawOverlay(ctx, sx, sy, time);
       if (art.isRaining(world.land)) art.drawRain(ctx, view, time, reduceMotion);
       return;
@@ -382,7 +391,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
     let best = null, bd = 18;
     for (const b of world.beings) {
       if (b.gone) continue;
-      const d = Math.hypot(sx(b.x) - px, sy(b.y) - py);
+      let d = Math.hypot(sx(b.x) - px, sy(b.y) - py);
+      if (city) d = Math.min(d, Math.hypot(sx(b.x) - px, sy(b.y) - city.heightPx(city.personHeight / 2, view) - py));
       if (d < bd) { bd = d; best = b; }
     }
     return best;
@@ -870,7 +880,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   checkpoints.set(world.tick, structuredClone(world));
   if (CFG.view3d && ALLOW_3D) {
     import('./city3d.js').then(({ createCity3D }) => {
-      city = createCity3D($('#mapwrap'), world, { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] });
+      city = createCity3D($('#mapwrap'), world, { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: CFG.streets.x, streetsY: CFG.streets.y });
       $('#mapwrap').classList.add('three'); $('#zoom').hidden = false;
       layout();
     }).catch((err) => { console.warn('3D view unavailable, using the map', err); city = null; });
