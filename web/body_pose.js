@@ -13,7 +13,7 @@ export const POSE = {
   lie: { top: 0.5, lift: 0.1, feet: 0.9 }, // on a bed: mattress top (m, when unknown), back above it, feet this far from the bed's middle
   lean: { bow: 0.22, reach: 0.04, apart: 0.2 }, // on a counter: spine bow, hands past its front edge (m), hands apart
   desk: { bow: 0.2, reach: 0.02, apart: 0.17, far: 0.5 }, // hands on a desk or table; no surface nearer than `far`: hands in the lap
-  mouth: { fwd: 0.1, up: 0.04, wrist: [0.1, 0.04, 0.03] }, // from the head bone; the wrist this far below, to the side and ahead of it, so the cup is at the lips
+  mouth: { fwd: 0.1, up: 0.04, wrist: [0.14, 0.05, 0.02] }, // from the head bone; the wrist this far below, to the side and ahead of it, so the cup is at the lips
   reach: 0.44, // m: the furthest a resting hand goes ahead of the shoulders (beyond it, short of the surface)
   hands: { lap: 0.62, chest: 0.28, carry: [0.34, 0.12, 0.21], waist: 0.98, give: 0.45, guard: 0.3, point: 0.5 },
   wipe: [0.12, 0.06], stir: 0.05, write: [0.035, 0.012], bench: 0.07, sweep: { reach: 0.75, swing: 0.32 },
@@ -28,6 +28,7 @@ const PROPS = (() => {
     pen: [new THREE.CylinderGeometry(0.005, 0.005, 0.14, 6).rotateX(Math.PI / 2), m(0x1d1a17, 0.4), [0, -0.02, 0.05]],
     rag: [new THREE.BoxGeometry(0.16, 0.015, 0.12), m(0xd8d2c0, 0.95), [0, -0.05, 0]],
     pan: [new THREE.CylinderGeometry(0.008, 0.008, 0.32, 6), m(0x6e5a44, 0.7), [0, -0.12, 0.02]],
+    pot: [new THREE.CylinderGeometry(0.13, 0.11, 0.14, 14), m(0x3a3632, 0.45), null],
     crate: [new THREE.BoxGeometry(0.46, 0.3, 0.34), m(0x8a6a44, 0.85), [0, 0, 0]],
     bills: [new THREE.BoxGeometry(0.14, 0.008, 0.07), m(0x8fa27c, 0.9), [0, -0.03, 0.05]],
     broom: [new THREE.CylinderGeometry(0.014, 0.014, 1, 6), m(0x9a7a52, 0.8), null],
@@ -157,6 +158,12 @@ export function createBodies(parent, C = BODY, P = POSE) {
       qa.setFromEuler(new THREE.Euler(-Math.PI / 2, Math.atan2(-ax, -az), 0, 'YXZ'));
       qb.setFromEuler(new THREE.Euler(0, it.heading, 0)); n.root.quaternion.copy(qb).slerp(qa, w);
       n.root.position.lerp(feet, w); n.root.updateMatrixWorld(true);
+      const b = n.bones; wp(b.hips, v1); wp(b.chest, v2); const belly = v1.lerp(v2, 0.55).addScaledVector(UP, 0.14 * it.sc); // hands folded on the stomach
+      const side = new THREE.Vector3(Math.cos(hd), 0, -Math.sin(hd));
+      weighted(n, ARMS, w, () => {
+        ik(b.la, b.lfa, b.lh, belly.clone().addScaledVector(side, 0.05 * it.sc), dir.copy(side).addScaledVector(DOWN, 0.5).normalize().clone());
+        ik(b.ra, b.rfa, b.rh, belly.clone().addScaledVector(side, -0.05 * it.sc), dir.copy(side).multiplyScalar(-1).addScaledVector(DOWN, 0.5).normalize().clone());
+      });
     },
     // forearms on the counter ahead (it.front: { ahead, top })
     lean(n, it, w) { surfaceHands(n, it, w, P.lean, true); },
@@ -194,8 +201,8 @@ export function createBodies(parent, C = BODY, P = POSE) {
       weighted(n, SPINE, w, () => turn(b.chest, PITCH, -P.desk.bow));
       const [ax, az] = P.write, dx = wave(it.seed, t, C.rhythm.write) * ax, dz = wave(it.seed, t * 0.23, C.rhythm.write, 1) * az;
       weighted(n, ARMS, w, () => {
-        ik(b.la, b.lfa, b.lh, s.clone().addScaledVector(R, -0.2 * it.sc), dir.copy(R).multiplyScalar(-1).addScaledVector(F, -0.5).normalize().clone());
-        ik(b.ra, b.rfa, b.rh, s.clone().addScaledVector(R, (0.1 + dx) * it.sc).addScaledVector(F, dz * it.sc).addScaledVector(UP, 0.03 * it.sc), dir.copy(R).addScaledVector(F, -0.5).normalize().clone());
+        ik(b.la, b.lfa, b.lh, within(n, it, s.clone().addScaledVector(R, -0.2 * it.sc)), dir.copy(R).multiplyScalar(-1).addScaledVector(F, -0.5).normalize().clone());
+        ik(b.ra, b.rfa, b.rh, within(n, it, s.clone().addScaledVector(R, (0.1 + dx) * it.sc).addScaledVector(F, dz * it.sc).addScaledVector(UP, 0.03 * it.sc)), dir.copy(R).addScaledVector(F, -0.5).normalize().clone());
       });
     },
     wipe(n, it, w, t) {
@@ -210,6 +217,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
     stir(n, it, w, t) {
       const b = n.bones, s = surface(it, P.lean); if (!s) return;
       const a = (t / C.rhythm.stir[0] + it.seed * 0.17) * Math.PI * 2, r = P.stir;
+      within(n, it, s); n.potAt = s.clone().addScaledVector(R, 0.1 * it.sc);
       weighted(n, ARMS, w, () => {
         ik(b.la, b.lfa, b.lh, s.clone().addScaledVector(R, -0.22 * it.sc).addScaledVector(UP, 0.06 * it.sc), dir.copy(R).multiplyScalar(-1).addScaledVector(DOWN, 0.7).normalize().clone());
         ik(b.ra, b.rfa, b.rh, s.clone().addScaledVector(R, (0.1 + Math.cos(a) * r) * it.sc).addScaledVector(F, Math.sin(a) * r * it.sc).addScaledVector(UP, 0.12 * it.sc), dir.copy(R).addScaledVector(DOWN, 0.7).normalize().clone());
@@ -330,12 +338,13 @@ export function createBodies(parent, C = BODY, P = POSE) {
     if (!m && on) {
       const [g, mat] = PROPS[name]; m = new THREE.Mesh(g, mat); m.castShadow = true; m.userData.prop = 1; parent.add(m); n.props[name] = m;
       if (name === 'broom') { const [bg, bm] = PROPS.bristles; m.bristles = new THREE.Mesh(bg, bm); m.bristles.castShadow = true; parent.add(m.bristles); }
+      if (name === 'pan') { const [pg, pm] = PROPS.pot; m.bristles = new THREE.Mesh(pg, pm); m.bristles.castShadow = true; parent.add(m.bristles); } // the pot on the stove under the ladle
     }
     if (m) { m.visible = !!on; if (m.bristles) m.bristles.visible = !!on; }
     return on ? m : null;
   }
   function placeProps(n, it, want) {
-    for (const k of Object.keys(PROPS)) if (k !== 'bristles' && k !== want) prop(n, k, false);
+    for (const k of Object.keys(PROPS)) if (k !== 'bristles' && k !== 'pot' && k !== want) prop(n, k, false);
     if (!want) return;
     const m = prop(n, want, true), b = n.bones; m.scale.setScalar(it.sc);
     if (want === 'crate') { m.position.copy(n.carryAt ?? wp(b.rh, v1)); m.position.addScaledVector(UP, 0.04 * it.sc); m.rotation.set(0, it.heading, 0); return; }
@@ -350,6 +359,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
     m.position.copy(v1).addScaledVector(F, off[2] * it.sc).addScaledVector(UP, off[1] * it.sc).addScaledVector(R, off[0] * it.sc);
     m.rotation.set(0, it.heading, 0);
     if (want === 'cup') m.rotateOnWorldAxis(PITCH, -(n.cupTilt ?? 0) * 0.9);
+    if (want === 'pan') { if (n.potAt) { m.bristles.position.copy(n.potAt).addScaledVector(UP, 0.04 * it.sc); m.bristles.scale.setScalar(it.sc); } else m.bristles.visible = false; }
   }
 
   const off = new THREE.Vector3();
@@ -379,7 +389,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
       n.root.quaternion.setFromEuler(new THREE.Euler(0, it.heading, 0));
       n.root.updateMatrixWorld(true);
       frame(n, it);
-      n.carryAt = null; n.broom = null; n.cupTilt = 0;
+      n.carryAt = null; n.broom = null; n.cupTilt = 0; n.potAt = null;
       const order = ['lie', 'sit', 'kneel', ...Object.keys(L).filter((k) => !['lie', 'sit', 'kneel'].includes(k))];
       for (const l of order) { const w = n.lw.get(l); if (w > 0 && L[l]) L[l](n, it, ease(w), t); }
       const lw = n.lw.get('look'); if (lw > 0) look(n, it, ease(lw), lookMode ?? n.lastLook); if (lookMode) n.lastLook = lookMode;

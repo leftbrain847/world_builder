@@ -131,6 +131,8 @@ test('talks come from the sim: an encounter shows as a bond met going up, with t
   assert.equal(T.of(1).role, 1); assert.equal(now.has(3), false);
   world.tick = 11 + BODY.talk.ticks; T.sync(world);
   assert.equal(T.of(1), null, 'over after BODY.talk.ticks');
+  world.bonds['1|2'].met = 3; world.tick += 1; T.sync(world); assert.equal(T.of(1)?.with, 2, 'they talk again');
+  world.beings[1].goal = 6; world.beings[1].at = null; T.sync(world); assert.equal(T.of(1), null, 'over as soon as one leaves');
   T.start(3, null, 'swindle_caught', world.tick, 5); T.sync(world, 4.9);
   assert.equal(T.of(3).kind, 'swindle_caught', 'a Watched act runs on the street clock');
   T.sync(world, 5); assert.equal(T.of(3), null);

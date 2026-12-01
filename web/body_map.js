@@ -81,7 +81,7 @@ export const BODY = {
     loan: ['give', 'talk'], tip: ['give', 'talk'], repaid: ['give', 'talk'], collect: ['talk', 'give'], bribe: ['give', 'talk'],
     swindle: ['lift', 'idle'], swindle_caught: ['lift', 'argue'],
   },
-  talk: { dist: 1.2, ticks: 10, reach: 6, seatedReach: 3.5 }, // m apart; sim ticks a talk lasts; how far a standing one walks over, how far seated ones talk across
+  talk: { dist: 1.2, ticks: 14, reach: 6, seatedReach: 3.5 }, // m apart; sim ticks a talk lasts at most (it ends when either leaves); how far a standing one walks over, how far seated ones talk across
   perform: { seconds: 12 }, // a Watched event is acted out this long (street seconds)
   // the head: how far it turns (rad) and to what
   look: { yaw: 1.15, pitch: 0.45, down: 0.3, player: 3.5, neck: 0.4, away: 1.0 },
@@ -188,7 +188,7 @@ export function talkSpot(other, me, C = BODY) {
 /**
  * Who is talking to whom: each sync, a bond whose `met` count went up between two beings at the same place is a talk
  * that just happened; it lasts C.talk.ticks sim ticks. The latest event between the two names its kind (an argument,
- * a loan), else it's a chat. A talk started by hand (start: a Watched event) lasts until a street-clock time instead.
+ * a loan), else it's a chat; it ends after C.talk.ticks or when either of them leaves. A talk started by hand (start: a Watched event) lasts until a street-clock time instead.
  * Returns { sync(world, clock) -> Map(id -> { with, kind, role, t, until? }), of(id), start(), end(id) }.
  */
 export function createTalks(C = BODY) {
@@ -205,7 +205,12 @@ export function createTalks(C = BODY) {
         seen.set(k, met);
       }
       primed = true;
-      for (const [id, x] of now) if ((x.until != null ? clock >= x.until : world.tick - x.t >= C.talk.ticks) || (x.with != null && !world.beings.find((q) => q.id === x.with && !q.gone))) now.delete(id);
+      const here = (id) => world.beings.find((q) => q.id === id && !q.gone);
+      const apart = (x, id) => { const a = here(id), b = here(x.with); return !a || !b || a.at == null || a.at !== a.goal || b.at !== a.at || b.goal !== a.at; }; // one of them left
+      for (const [id, x] of now) {
+        const over = x.until != null ? clock >= x.until || (x.with != null && !here(x.with)) : world.tick - x.t >= C.talk.ticks || apart(x, id);
+        if (over) now.delete(id);
+      }
       for (const [a, b] of fresh) {
         if (now.has(a) || now.has(b)) continue; // one talk at a time
         const ev = [...(world.events ?? [])].reverse().find((e) => e.t >= world.tick - 1 && e.who?.length >= 2 && e.who.includes(a) && e.who.includes(b));

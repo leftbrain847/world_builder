@@ -594,6 +594,8 @@ export function createCrowd(parent, o) {
     advanceClock(s) { clock += s; },
     /** Bake one queued pose (call once a frame, so loading never stalls the page). */
     work() { jobs.shift()?.(); },
+    /** What a rigged body is doing now: { body, layers: { name: weight } } (UAT, screenshots), or null. */
+    bodyOf(id) { const n = per.get(id)?.near; return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
     rootOf(id) { const pp = per.get(id); return pp?.near?.root?.visible ? pp.near.root : null; },
     /**
@@ -624,6 +626,7 @@ export function createCrowd(parent, o) {
           n.talk.timeScale = body.gesture ?? 1;
           bodies.restore(n); n.mixer.update(dt);
           bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, settle, clock); // after the clip: the layers
+          n.body = body.name;
           continue;
         }
         const pose = moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;

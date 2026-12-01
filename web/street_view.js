@@ -501,6 +501,10 @@ export async function mountStreet(host, o) {
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
       debug: { plan, walkers, talks, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+        /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
+        body: (id) => crowd.bodyOf(id),
+        joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
+        hips(id) { const r = crowd.rootOf(id), h = r?.getObjectByName('Hips'); if (!h) return null; const v = new THREE.Vector3(); h.getWorldPosition(v); return +v.y.toFixed(2); },
         /** where a ground point is on screen (client px) */
         screen(x, y, z) { const v = new THREE.Vector3(x, y, z).project(cam), r = el.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; },
         /** stand whoever the camera is with at (x, z) facing heading, stopped (screenshots, UAT) */
