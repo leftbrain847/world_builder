@@ -86,6 +86,9 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 400px;min-height:0}
 .handbar b{font:800 15px system-ui;color:var(--coral)}
 .nextup{margin:6px 0 0;font-size:13.5px}
 .rung b.tl{display:inline;background:none;color:var(--ink);width:auto;height:auto;font:700 13px system-ui;margin-right:4px}
+.champs{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:8px;margin:4px 0 8px}
+.champ{display:grid;gap:3px;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--card);font-size:13.5px}
+.champ a{text-decoration:none}
 .trophies{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:6px}
 .trophy{display:grid;gap:2px;padding:8px;border-radius:8px;border:1px dashed var(--line);font-size:13px;color:var(--soft)}
 .trophy.got{border:1px solid var(--brass);background:var(--card);color:var(--ink)}
@@ -198,7 +201,7 @@ body{margin:0}
     <p>Tap anyone to see what they want, who they trust and what they remember. Hold and drag a person to drop them somewhere they shouldn't be, then watch what happens. They won't know it was you. They'll make up their own reasons.</p>
     <p>Or <b>take someone over</b>. Pick any nobody and play as them: walk them around, talk, lend, grift, flirt, fight. Every skill (charisma, kindness, curiosity, grit, cunning, hustle, faith, craft) levels up with use and branches into perks you choose. Let go and they carry on with everything you built.</p>
     <p class="muted">Everyone else levels up on their own. Every touch is kept in the Hand tab; take one back and the city replays without it.</p>
-    <div class="tools"><button class="btn on" id="go">Open the city</button></div>
+    <div class="tools"><button class="btn hand big" id="become" style="width:auto">Become someone</button><button class="btn" id="go" style="height:46px">Just watch</button></div>
   </div>
 </div>
 
@@ -2869,7 +2872,13 @@ body{margin:0}
         nudges = saved.nudges ?? [];
         follows = new Set(saved.follows ?? []);
         nextNudge = nudges.reduce((m, n) => Math.max(m, n.id), 0) + 1;
-        world = runTo(boomtown, seed, nudges, saved.tick ?? boomtown.startHour * 6);
+        let snap = null;
+        try {
+          snap = JSON.parse(localStorage.getItem(CFG.storageKey + ".world") || "null");
+        } catch {
+          snap = null;
+        }
+        world = snap && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length ? snap : runTo(boomtown, seed, nudges, saved.tick ?? boomtown.startHour * 6);
         return true;
       }
       fresh(String(Date.now() % 1e9));
@@ -2889,6 +2898,14 @@ body{margin:0}
       try {
         localStorage.setItem(CFG.storageKey, JSON.stringify(data));
       } catch {
+      }
+      try {
+        localStorage.setItem(CFG.storageKey + ".world", JSON.stringify(world));
+      } catch {
+        try {
+          localStorage.removeItem(CFG.storageKey + ".world");
+        } catch {
+        }
       }
       return data;
     }, advance = function(n) {
@@ -3112,6 +3129,13 @@ body{margin:0}
           ctx.fillStyle = "#1d1b17";
           ctx.fill();
         }
+        if (b.possessedTimes && b.id !== world.possessed) {
+          ctx.beginPath();
+          ctx.arc(x, y, r + 2.5, 0, 7);
+          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = "#e4573d";
+          ctx.stroke();
+        }
         if (follows.has(b.id)) star(x, y - r - 6, 5);
         if (sel?.kind === "being" && sel.id === b.id) {
           ctx.beginPath();
@@ -3217,14 +3241,21 @@ body{margin:0}
     }, people = function() {
       const q = peopleQuery.toLowerCase();
       let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? "").includes(q)));
-      const key = { watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
+      const key = { champs: () => 0, yours: (b) => -(b.possessedTimes ? 1e3 + totalLevel(b) : 0), watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
       list.sort((a, b) => {
         const x = key(a), y = key(b);
         return x < y ? -1 : x > y ? 1 : a.id - b.id;
       });
       return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
-      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
-      ${list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? "#888"}"></span><span><b>${follows.has(b.id) ? "\u2605 " : ""}${esc(b.name)}</b><br><small>${esc(jobName(b))} \xB7 ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join("")}`;
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">People you've run</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
+      ${peopleSort === "champs" ? champions() : ""}
+      ${peopleSort === "champs" ? "" : list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? "#888"}"></span><span><b>${follows.has(b.id) ? "\u2605 " : ""}${esc(b.name)}</b><br><small>${esc(jobName(b))} \xB7 ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join("")}`;
+    }, champions = function() {
+      const alive = world.beings.filter((b) => !b.gone);
+      return `<div class="champs">${boomtown.skills.map((s) => {
+        const top = [...alive].sort((x, y) => y.skills[s.id].xp - x.skills[s.id].xp || x.id - y.id).slice(0, 3);
+        return `<div class="champ"><b>${esc(s.icon)} ${esc(s.name)}</b>${top.map((b, i) => `<a class="who" data-id="${b.id}">${i + 1}. ${esc(b.name)}${b.possessedTimes ? " \u25C6" : ""} <span class="muted">${b.skills[s.id].level}</span></a>`).join("")}</div>`;
+      }).join("")}</div><p class="muted">\u25C6 someone you've run</p>`;
     }, jobName = function(b) {
       const map = { dockworker: "Dockworker", hand: "Warehouse hand", railman: "Rail man", ironworker: "Ironworker", clerk: "City clerk", banker: "Banker", reporter: "Reporter", patrolman: "Police officer", cook: "Diner cook", musician: "Musician", barber: "Barber", preacher: "Preacher", grocer: "Grocer", drifter: "Out of work", heir: "Family money" };
       let s = map[b.job] ?? b.job;
@@ -3355,6 +3386,13 @@ body{margin:0}
       clearTimeout(toastTimer);
       toastTimer = setTimeout(() => el.classList.remove("on"), 4200);
     }, frame = function(now) {
+      try {
+        frameBody(now);
+      } catch (err) {
+        console.error(err);
+      }
+      requestAnimationFrame(frame);
+    }, frameBody = function(now) {
       const dt = Math.min(0.25, (now - last) / 1e3);
       last = now;
       if (speed > 0 && !drag?.lifted) {
@@ -3379,7 +3417,6 @@ body{margin:0}
         saveAt = now;
         save();
       }
-      requestAnimationFrame(frame);
     };
     const CFG = {
       ticksPerSecond: 1,
@@ -3438,6 +3475,10 @@ body{margin:0}
     const B = (id) => world.beings.find((b) => b.id === id);
     const P = (id) => world.places.find((p) => p.id === id);
     window.claude?.hot?.snapshot?.(() => save());
+    addEventListener("pagehide", () => save());
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) save();
+    });
     let lastEventCount = 0;
     const DOW = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
     const stamp = (t) => `Day ${dayOf(t) + 1} \xB7 ${timeOf(t)}`;
@@ -3635,6 +3676,13 @@ body{margin:0}
     }
     $("#go").addEventListener("click", () => {
       $("#intro").hidden = true;
+      setSpeed(1);
+    });
+    $("#become").addEventListener("click", () => {
+      $("#intro").hidden = true;
+      const cand = world.beings.filter((x) => !x.gone && x.at != null && x.at !== x.home && x.jailedUntil <= world.tick).sort((x, y) => totalLevel(x) - totalLevel(y) || x.id - y.id);
+      const pick2 = cand[Math.floor(cand.length * 0.3)] ?? cand[0];
+      you.possess(pick2.id);
       setSpeed(1);
     });
     requestAnimationFrame(frame);

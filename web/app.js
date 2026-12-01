@@ -45,7 +45,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (saved?.seed) {
       seed = saved.seed; nudges = saved.nudges ?? []; follows = new Set(saved.follows ?? []);
       nextNudge = nudges.reduce((m, n) => Math.max(m, n.id), 0) + 1;
-      world = runTo(lens, seed, nudges, saved.tick ?? lens.startHour * 6);
+      // fast path: a saved copy of the whole world at the same tick; otherwise replay history from the seed
+      let snap = null;
+      try { snap = JSON.parse(localStorage.getItem(CFG.storageKey + '.world') || 'null'); } catch { snap = null; }
+      world = snap && snap.seed === seed && snap.tick === saved.tick && snap.meta?.appliedNudges?.length === nudges.filter((n) => !n.removed).length ? snap : runTo(lens, seed, nudges, saved.tick ?? lens.startHour * 6);
       return true;
     }
     fresh(String(Date.now() % 1e9));
@@ -59,9 +62,12 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function save() {
     const data = { seed, nudges, tick: world.tick, follows: [...follows] };
     try { localStorage.setItem(CFG.storageKey, JSON.stringify(data)); } catch {}
+    try { localStorage.setItem(CFG.storageKey + '.world', JSON.stringify(world)); } catch { try { localStorage.removeItem(CFG.storageKey + '.world'); } catch {} }
     return data;
   }
   window.claude?.hot?.snapshot?.(() => save());
+  addEventListener('pagehide', () => save());
+  document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 
   // ------------------------------------------------------------ time
   let lastEventCount = 0;
@@ -252,6 +258,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       ctx.fillStyle = GROUP[b.job] ?? '#888'; ctx.fill();
       ctx.lineWidth = 1.5; ctx.strokeStyle = '#1d1b17'; ctx.stroke();
       if (b.tags.includes('stranger')) { ctx.beginPath(); ctx.arc(x, y, r * 0.4, 0, 7); ctx.fillStyle = '#1d1b17'; ctx.fill(); }
+      if (b.possessedTimes && b.id !== world.possessed) { ctx.beginPath(); ctx.arc(x, y, r + 2.5, 0, 7); ctx.lineWidth = 1.5; ctx.strokeStyle = '#e4573d'; ctx.stroke(); }
       if (follows.has(b.id)) star(x, y - r - 6, 5);
       if (sel?.kind === 'being' && sel.id === b.id) {
         ctx.beginPath(); ctx.arc(x, y, r + 5, 0, 7); ctx.lineWidth = 2.5; ctx.strokeStyle = '#e4573d'; ctx.stroke();
@@ -373,11 +380,16 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function people() {
     const q = peopleQuery.toLowerCase();
     let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? '').includes(q)));
-    const key = { watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
+    const key = { champs: () => 0, yours: (b) => -(b.possessedTimes ? 1000 + totalLevel(b) : 0), watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
     list.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.id - b.id; });
     return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
-      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
-      ${list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join('')}`;
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">People you've run</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
+      ${peopleSort === 'champs' ? champions() : ''}
+      ${peopleSort === 'champs' ? '' : list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join('')}`;
+  }
+  function champions() {
+    const alive = world.beings.filter((b) => !b.gone);
+    return `<div class="champs">${lens.skills.map((s) => { const top = [...alive].sort((x, y) => y.skills[s.id].xp - x.skills[s.id].xp || x.id - y.id).slice(0, 3); return `<div class="champ"><b>${esc(s.icon)} ${esc(s.name)}</b>${top.map((b, i) => `<a class="who" data-id="${b.id}">${i + 1}. ${esc(b.name)}${b.possessedTimes ? ' ◆' : ''} <span class="muted">${b.skills[s.id].level}</span></a>`).join('')}</div>`; }).join('')}</div><p class="muted">◆ someone you've run</p>`;
   }
   const rungDots = (b) => [1, 2, 3, 4].map((r) => `<i class="${b.awareness >= r ? 'f' : ''}"></i>`).join('');
   function jobName(b) {
@@ -542,6 +554,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
   // ------------------------------------------------------------ loop
   let last = performance.now(), saveAt = 0;
   function frame(now) {
+    try { frameBody(now); } catch (err) { console.error(err); }
+    requestAnimationFrame(frame);
+  }
+  function frameBody(now) {
     const dt = Math.min(0.25, (now - last) / 1000); last = now;
     if (speed > 0 && !drag?.lifted) {
       acc += dt * CFG.ticksPerSecond * speed;
@@ -556,7 +572,6 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const interacting = document.activeElement?.id === 'q' || document.activeElement?.id === 'sort';
     if (dirty && !interacting && !you.isModal() && now - lastRender > (tab === 'look' || tab === 'you' ? 700 : 1200)) { dirty = false; render(); }
     if (now - saveAt > 10000) { saveAt = now; save(); }
-    requestAnimationFrame(frame);
   }
 
   // ------------------------------------------------------------ you (taking someone over)
@@ -576,6 +591,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
   layout(); render();
   if (!returning) { $('#intro').hidden = false; setSpeed(0); }
   $('#go').addEventListener('click', () => { $('#intro').hidden = true; setSpeed(1); });
+  // the fastest way in: become a nobody right away
+  $('#become').addEventListener('click', () => {
+    $('#intro').hidden = true;
+    const cand = world.beings.filter((x) => !x.gone && x.at != null && x.at !== x.home && x.jailedUntil <= world.tick).sort((x, y) => totalLevel(x) - totalLevel(y) || x.id - y.id);
+    const pick = cand[Math.floor(cand.length * 0.3)] ?? cand[0];
+    you.possess(pick.id);
+    setSpeed(1);
+  });
   requestAnimationFrame(frame);
   window.__wb = { get world() { return world; }, nudge, removeNudge, advance, select, setTab };
 }
