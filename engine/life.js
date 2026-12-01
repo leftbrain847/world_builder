@@ -42,7 +42,10 @@ function born(st, lens, a, b) {
   const mix = (t) => clamp((a.traits[t] + b.traits[t]) / 2 + (rand(st) - 0.5) * L.traitNoise);
   const traits = Object.fromEntries(Object.keys(a.traits).map((t) => [t, Math.round(mix(t) * 100) / 100]));
   const last = (rand(st) < 0.5 ? a : b).name.split(' ').slice(1).join(' ');
-  const kid = addBeing(st, { name: `${lens.firstName(st, api_())} ${last}`, age: 0, job: null, work: null, home: a.home, traits, cash: 0, tags: ['born'] });
+  // no two living people share a full name (siblings especially): try a few first names before settling
+  let name = `${lens.firstName(st, api_())} ${last}`;
+  for (let i = 0; i < st.tuning.life.nameTries && st.beings.some((x) => !x.gone && x.name === name); i++) name = `${lens.firstName(st, api_())} ${last}`;
+  const kid = addBeing(st, { name, age: 0, job: null, work: null, home: a.home, traits, cash: 0, tags: ['born'] });
   kid.parents = [a.id, b.id];
   kid.span = L.deathAge + Math.floor((rand(st) - 0.5) * 2 * L.deathSpread);
   // talent runs in families: a head start in each parent's best skill
@@ -62,6 +65,7 @@ function born(st, lens, a, b) {
 
 function comeOfAge(st, lens, b) {
   b.cash += 5;
+  lens.firstJob?.(st, api_(), b); // the lens decides what work there is
   logEvent(st, { type: 'come_of_age', who: [b.id], where: b.at, weight: b.parents?.some((id) => beingById(st, id)?.possessedTimes) ? 3 : 1.2, text: lens.text.comeOfAge(b) });
   remember(st, b, { kind: 'grown', valence: 0.6, text: 'Old enough to make my own way' });
 }

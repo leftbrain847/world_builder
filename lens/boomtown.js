@@ -116,6 +116,17 @@ export const boomtown = {
     }
   },
 
+  // coming of age: a parent's trade if there's an opening, else any opening, else out of work (hiring picks from those)
+  firstJob(st, api, b) {
+    if (b.job) return;
+    const alive = st.beings.filter((x) => !x.gone);
+    const open = JOBS.filter(([id, key, n]) => key && alive.filter((x) => x.job === id).length < n);
+    const parentJobs = (b.parents ?? []).map((id) => api.beingById(st, id)?.job).filter(Boolean);
+    const pick = open.find((j) => parentJobs.includes(j[0])) ?? (open.length ? open[Math.floor(api.rand(st) * open.length)] : null);
+    if (!pick) { b.job = 'drifter'; b.work = null; return; }
+    b.job = pick[0];
+    b.work = st.places.find((p) => p.key === pick[1])?.id ?? null;
+  },
   shiftFor(b) {
     const j = JOBS.find((x) => x[0] === b.job);
     if (!j || !j[3]) return null;
