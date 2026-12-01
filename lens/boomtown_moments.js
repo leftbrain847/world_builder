@@ -127,9 +127,9 @@ export const MOMENTS = [
       spread('crook', 0.35);
       return { text: `The Clarion prints ${b.name}'s tall tales, then prints the corrections.`, xp: { charisma: 8 }, who: [r.id], weight: 3, valence: -0.7 };
     } },
-  { kind: 'spark', weight: 1.3, when: (st, api, b) => others(st, api, b).some((o) => (api.peekBond(st, b.id, o.id)?.trust ?? 0) > 0.25 && api.canCouple(st, b, o)),
+  { kind: 'spark', weight: 1.3, when: (st, api, b) => others(st, api, b).some((o) => (api.peekBond(st, b.id, o.id)?.trust ?? 0) > 0.25 && !api.peekBond(st, b.id, o.id)?.couple && api.canCouple(st, b, o)),
     make(st, api, b) {
-      const o = others(st, api, b).filter((x) => (api.peekBond(st, b.id, x.id)?.trust ?? 0) > 0.25 && api.canCouple(st, b, x)).sort((x, y) => api.peekBond(st, b.id, y.id).trust - api.peekBond(st, b.id, x.id).trust)[0];
+      const o = others(st, api, b).filter((x) => (api.peekBond(st, b.id, x.id)?.trust ?? 0) > 0.25 && !api.peekBond(st, b.id, x.id)?.couple && api.canCouple(st, b, x)).sort((x, y) => api.peekBond(st, b.id, y.id).trust - api.peekBond(st, b.id, x.id).trust)[0];
       return { title: 'Lingering', other: o.id, text: `${o.name} lingers after everyone else has gone, turning their hat in their hands.`,
         options: [{ id: 'ask', label: 'Ask them to the pictures', check: { skill: 'charisma', base: 0.3, mod: 'charm' } }, { id: 'walk', label: 'Offer to walk them home', check: { skill: 'kindness', base: 0.35 } }, { id: 'night', label: 'Say goodnight' }] };
     },

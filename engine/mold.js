@@ -131,19 +131,36 @@ export function createWorld(lens, seed, tuning = {}) {
 }
 
 // ---------------------------------------------------------------- bonds
+// RULE: create bonds only through bond(), and drop the index (ADJ.delete) before deleting any; the index is derived
 const bondKey = (a, b) => (a < b ? `${a}|${b}` : `${b}|${a}`);
+// who each being has a bond with: derived from st.bonds, never saved, rebuilt in the same key order after a load
+const ADJ = new WeakMap();
+function bondIndex(st) {
+  let m = ADJ.get(st);
+  if (!m) {
+    m = new Map();
+    for (const k in st.bonds) { const i = k.indexOf('|'); const x = +k.slice(0, i), y = +k.slice(i + 1); (m.get(x) ?? m.set(x, []).get(x)).push(k); (m.get(y) ?? m.set(y, []).get(y)).push(k); }
+    ADJ.set(st, m);
+  }
+  return m;
+}
+const keysOf = (st, id) => bondIndex(st).get(id) ?? [];
 export function bond(st, a, b) {
   const k = bondKey(a, b);
   let bd = st.bonds[k];
-  if (!bd) bd = st.bonds[k] = { trust: 0, grudge: 0, met: 0, kin: 0, romance: 0 };
+  if (!bd) {
+    bd = st.bonds[k] = { trust: 0, grudge: 0, met: 0, kin: 0, romance: 0 };
+    const m = ADJ.get(st);
+    if (m) for (const id of [a, b]) (m.get(id) ?? m.set(id, []).get(id)).push(k);
+  }
   return bd;
 }
 export const peekBond = (st, a, b) => st.bonds[bondKey(a, b)];
 export function bondsOf(st, id) {
   const out = [];
-  for (const k in st.bonds) {
+  for (const k of keysOf(st, id)) {
     const [a, b] = k.split('|').map(Number);
-    if (a === id || b === id) out.push({ other: a === id ? b : a, ...st.bonds[k] });
+    out.push({ other: a === id ? b : a, ...st.bonds[k] });
   }
   return out;
 }
@@ -187,7 +204,13 @@ export function addBeing(st, spec) {
   initSkills(st, b);
   return b;
 }
-export const beingById = (st, id) => st.beings.find((b) => b.id === id);
+// RULE: never replace or remove beings (mark them gone). Beings are only ever appended, so an id index stays valid while its size matches; derived, never saved
+const BYID = new WeakMap();
+export const beingById = (st, id) => {
+  let m = BYID.get(st);
+  if (!m || m.n !== st.beings.length) { m = { n: st.beings.length, map: new Map(st.beings.map((b) => [b.id, b])) }; BYID.set(st, m); }
+  return m.map.get(id);
+};
 export const placeById = (st, id) => st.places.find((p) => p.id === id);
 export const present = (st, placeId) => st.beings.filter((b) => !b.gone && b.at === placeId && b.goal === placeId);
 
@@ -359,10 +382,13 @@ function chooseGoal(st, lens, b, hour) {
   else if (onShift && b.needs.hunger < 0.9) goal = b.work;
   else if (b.needs.hunger > 0.6) {
     const food = st.places.filter((p) => p.props?.includes('food') && placeOpen(p));
-    goal = pickWeighted(st, food, (p) => scorePlace(st, b, p) / (1 + dist(b, p) / 20))?.id ?? b.home;
+    const pull = bondPull(st, b);
+    goal = pickWeighted(st, food, (p) => scorePlace(st, b, p, pull) / (1 + dist(b, p) / 20))?.id ?? b.home;
   } else {
-    const opts = st.places.filter((p) => placeOpen(p) && (p.props?.includes('leisure') || p.id === b.home || (b.movement && p.id === movementHall(st, b))));
-    goal = pickWeighted(st, opts, (p) => (scorePlace(st, b, p) * lens.affinity(b, p, hour)) / (1 + dist(b, p) / 25))?.id ?? b.home;
+    const hall = b.movement ? movementHall(st, b) : null;
+    const opts = st.places.filter((p) => placeOpen(p) && (p.props?.includes('leisure') || p.id === b.home || (hall != null && p.id === hall)));
+    const pull = bondPull(st, b);
+    goal = pickWeighted(st, opts, (p) => (scorePlace(st, b, p, pull) * lens.affinity(b, p, hour)) / (1 + dist(b, p) / 25))?.id ?? b.home;
   }
   if (goal != null && goal !== b.goal) b.goal = goal;
 }
@@ -371,17 +397,23 @@ function movementHall(st, b) {
   return st.movements.find((m) => m.id === b.movement)?.hall;
 }
 
-function scorePlace(st, b, p) {
-  let s = 1;
-  if (b.awareness >= 1) {
-    s += (b.likes[p.id] ?? 0) - (b.avoid[p.id] ?? 0) * 1.5;
-    // bonds pull: friends there draw you in, enemies push you away
-    for (const o of st.beings) {
-      if (o.gone || o.at !== p.id || o === b) continue;
-      const bd = peekBond(st, b.id, o.id);
-      if (bd) s += bd.trust * 0.5 + bd.romance - bd.grudge * (1 - b.traits.nerve) * 0.6;
-    }
+// bonds pull: friends draw you to where they are, enemies push you away. One pass over b's own bonds, by place.
+function bondPull(st, b) {
+  const pull = new Map();
+  if (b.awareness < 1) return pull;
+  for (const k of keysOf(st, b.id)) {
+    const i = k.indexOf('|'), x = +k.slice(0, i), y = +k.slice(i + 1);
+    const o = beingById(st, x === b.id ? y : x);
+    if (!o || o.gone || o.at == null) continue;
+    const bd = st.bonds[k];
+    pull.set(o.at, (pull.get(o.at) ?? 0) + bd.trust * 0.5 + bd.romance - bd.grudge * (1 - b.traits.nerve) * 0.6);
   }
+  return pull;
+}
+
+function scorePlace(st, b, p, pull = bondPull(st, b)) {
+  let s = 1;
+  if (b.awareness >= 1) s += (b.likes[p.id] ?? 0) - (b.avoid[p.id] ?? 0) * 1.5 + (pull.get(p.id) ?? 0);
   return Math.max(0.05, s);
 }
 
@@ -717,11 +749,11 @@ export function canCouple(st, a, b) {
 }
 
 function hasPartner(st, a, except) {
-  for (const k in st.bonds) {
-    const bd = st.bonds[k];
-    if (!bd.couple) continue;
-    const [x, y] = k.split('|').map(Number);
-    if ((x === a.id || y === a.id) && x !== except.id && y !== except.id) return true;
+  const ex = bondKey(a.id, except.id);
+  for (const k of keysOf(st, a.id)) {
+    if (k === ex || !st.bonds[k].couple) continue;
+    const i = k.indexOf('|'), x = +k.slice(0, i), y = +k.slice(i + 1);
+    if (!beingById(st, x === a.id ? y : x)?.gone) return true; // a late spouse doesn't count: widows may marry again
   }
   return false;
 }
@@ -790,6 +822,7 @@ function tidy(st) {
     b.settled = true; settled.add(b.id);
   }
   if (!settled.size) return;
+  ADJ.delete(st); // bonds are about to go: rebuild the index on next use
   for (const k in st.bonds) {
     const [a, c] = k.split('|').map(Number);
     if ((settled.has(a) || settled.has(c)) && !st.bonds[k].kin && !st.bonds[k].couple) delete st.bonds[k]; // family and spouses stay: succession and widowhood read them
@@ -860,11 +893,7 @@ function endOfDay(st, lens) {
 
 export function standing(st, b) {
   let s = 0;
-  for (const k in st.bonds) {
-    const [x, y] = k.split('|').map(Number);
-    if (x !== b.id && y !== b.id) continue;
-    s += st.bonds[k].trust - st.bonds[k].grudge * 0.5;
-  }
+  for (const k of keysOf(st, b.id)) s += st.bonds[k].trust - st.bonds[k].grudge * 0.5;
   return s + Math.log10(1 + b.cash) * 0.5 + mod(b, 'standing') + totalLevel(b) * 0.05;
 }
 function standingInside(st, b, ids) {

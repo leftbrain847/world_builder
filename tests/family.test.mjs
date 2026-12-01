@@ -35,7 +35,8 @@ test('coming of age means finding work: a parent\'s trade if there is room, else
   run(st, st.tuning.life.daysPerYear + 1);
   assert.equal(kid.age >= st.tuning.life.adultAge, true);
   assert.ok(kid.job, 'everyone who comes of age has a job, even if it is looking for one');
-  if (a.work != null) { assert.ok([a.job, b.job].includes(kid.job), `${kid.name} (${kid.job}) should follow a parent (${a.job}/${b.job})`); assert.ok(kid.work != null); }
+  assert.ok(a.work != null || b.work != null, 'the test needs a working parent');
+  { assert.ok([a.job, b.job].includes(kid.job), `${kid.name} (${kid.job}) should follow a parent (${a.job}/${b.job})`); assert.ok(kid.work != null); }
 });
 
 test('the city keeps its workforce across generations', () => {
@@ -60,6 +61,8 @@ test('family never pairs off: siblings, parents, grandparents and cousins cannot
   if (kid) assert.equal(canCouple(st, kid, stranger), false, 'children never');
   Object.assign(bond(st, stranger.id, adults[8].id), { couple: true });
   assert.equal(canCouple(st, c1, stranger), false, 'someone already spoken for');
+  adults[8].gone = true; adults[8].died = st.tick;
+  assert.equal(canCouple(st, c1, stranger), true, 'a widow may marry again');
 });
 
 test('over a long run, no couple is family and nobody has two partners', async () => {

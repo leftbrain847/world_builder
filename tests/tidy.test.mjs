@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createWorld, step, fingerprint, TICKS_PER_DAY } from '../engine/mold.js';
+import { createWorld, step, fingerprint, bond, TICKS_PER_DAY } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 
 const run = (st, days) => { for (let i = 0; i < days * TICKS_PER_DAY; i++) step(st, lens); };
@@ -24,7 +24,7 @@ test('a week after a death the city settles: story, kin and a few vivid memories
   // give them a spouse too, so we can check the widow keeps the tie
   const spouse = st.beings.find((b) => !b.gone && b.id !== old.id && b.age > 18);
   const sk = [old.id, spouse.id].sort((x, y) => x - y).join('|');
-  st.bonds[sk] = { ...(st.bonds[sk] ?? { trust: 0, grudge: 0, met: 1, kin: 0, romance: 0 }), couple: true, romance: 1 };
+  Object.assign(bond(st, old.id, spouse.id), { couple: true, romance: 1, met: 1 });
   const kin = Object.keys(st.bonds).filter((k) => k.split('|').map(Number).includes(old.id) && (st.bonds[k].kin || st.bonds[k].couple));
   const lifeBefore = old.life.length;
   run(st, 2);
@@ -42,6 +42,24 @@ test('a week after a death the city settles: story, kin and a few vivid memories
 test('tidying is part of history: same seed, same city', () => {
   const a = createWorld(lens, 'tidy-det', { tidy: { settleDays: 1 } }), b = createWorld(lens, 'tidy-det', { tidy: { settleDays: 1 } });
   run(a, 20); run(b, 20);
+  assert.equal(fingerprint(a), fingerprint(b));
+  assert.equal(JSON.stringify(a.bonds), JSON.stringify(b.bonds));
+});
+
+test('the bond index never changes history: a save and reload mid-run lands on the same city', async () => {
+  const { die } = await import('../engine/mold.js');
+  const a = createWorld(lens, 'idx', { tidy: { settleDays: 1 } });
+  run(a, 3);
+  for (const x of a.beings.filter((b) => !b.gone).slice(0, 4)) die(a, lens, x); // early deaths, so tidy drops bonds
+  run(a, 3);
+  const dead = a.beings.find((b) => b.gone && b.settled), live = a.beings.find((b) => !b.gone);
+  bond(a, dead.id, live.id).met = 1; // a re-added key goes to the end of st.bonds
+  run(a, 2);
+  const b = JSON.parse(JSON.stringify(a)); // a fresh object: its index is rebuilt from the saved bonds
+  const c = structuredClone(a);
+  for (const x of a.beings.filter((q) => !q.gone).slice(0, 2)) { die(a, lens, x); die(b, lens, b.beings.find((q) => q.id === x.id)); die(c, lens, c.beings.find((q) => q.id === x.id)); }
+  run(a, 25); run(b, 25); run(c, 25);
+  assert.equal(fingerprint(a), fingerprint(c));
   assert.equal(fingerprint(a), fingerprint(b));
   assert.equal(JSON.stringify(a.bonds), JSON.stringify(b.bonds));
 });
