@@ -1948,6 +1948,12 @@ body{margin:0}
     return { render, lookBlock, handleClick, tick, drawOverlay, possess, me, isModal: () => modalOpen };
   }
 
+  // web/save_shape.json
+  var save_shape_default = {
+    saveVersion: 4,
+    signature: "3c9d5d34"
+  };
+
   // lens/boomtown_skills.js
   var SKILLS = [
     { id: "charisma", name: "Charisma", icon: "\u2726", blurb: "Making people like you, and making them listen.", seed: { warmth: 0.5, ambition: 0.5 }, perks: [
@@ -3825,8 +3831,8 @@ body{margin:0}
       // big events drop fast-forward back to 1x
       paperMinWeight: 1.5,
       storageKey: "world_builder.v1",
-      saveVersion: 3,
-      // bump whenever the world's shape changes; older saved worlds are replayed instead of loaded
+      saveVersion: save_shape_default.saveVersion,
+      // from web/save_shape.json; a test fails if the world's shape changes without a bump
       fortune: 40,
       misfortune: -25
     };

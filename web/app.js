@@ -1,5 +1,6 @@
 import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bondsOf, standing, totalLevel } from '../engine/mold.js';
 import { makeYou } from './you.js';
+import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 
 {
@@ -11,7 +12,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     slowDownWeight: 4, // big events drop fast-forward back to 1x
     paperMinWeight: 1.5,
     storageKey: 'world_builder.v1',
-    saveVersion: 3, // bump whenever the world's shape changes; older saved worlds are replayed instead of loaded
+    saveVersion: SAVE_SHAPE.saveVersion, // from web/save_shape.json; a test fails if the world's shape changes without a bump
     fortune: 40,
     misfortune: -25,
   };
