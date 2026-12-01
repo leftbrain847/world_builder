@@ -2,6 +2,7 @@ import { createWorld, step, applyNudge, runTo, TICKS_PER_DAY, hourOf, dayOf, bon
 import { makeYou } from './you.js';
 import { awayTicks } from './away.js';
 import { coachState } from './coach.js';
+import * as art from './art.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 
@@ -170,6 +171,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
 
   // ------------------------------------------------------------ map drawing
   const cv = $('#map'), ctx = cv.getContext('2d');
+  const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
   let view = { s: 10, ox: 0, oy: 0 }, dirty = true, drag = null;
   function layout() {
     const r = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -184,12 +186,19 @@ import { boomtown as lens } from '../lens/boomtown.js';
       s *= z;
       ox = r.width / 2 - b.x * s; oy = r.height / 2 - b.y * s;
     }
-    view = { s, ox, oy, w: r.width, h: r.height };
+    view = { s, ox, oy, w: r.width, h: r.height, dpr };
     dirty = true;
   }
   const sx = (x) => view.ox + x * view.s, sy = (y) => view.oy + y * view.s;
 
+  const landImg = art.landCache();
   function drawLand() {
+    const L = world.land;
+    const moving = world.possessed != null || (ride && sel?.kind === 'being'); // the view follows someone every frame: paint directly
+    const img = moving ? null : landImg(view.w, view.h, view.dpr ?? 1, [view.w, view.h, view.s, view.ox, view.oy, view.dpr, L.level.toFixed(3)].join(','), paintLand);
+    if (img) ctx.drawImage(img, 0, 0, view.w, view.h); else paintLand(ctx);
+  }
+  function paintLand(ctx) {
     const L = world.land, s = view.s;
     for (let y = 0; y < L.h; y++) for (let x = 0; x < L.w; x++) {
       const h = L.height[y * L.w + x];
@@ -219,6 +228,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       ctx.fillStyle = home ? '#cbbd98' : PLACE_FILL[p.key] ?? '#555';
       ctx.fillRect(x, y, w, h);
       if (home) { ctx.fillStyle = '#b4a47c'; for (let i = 0; i < p.w; i++) ctx.fillRect(x + i * s + s * 0.15, y + s * 0.15, s * 0.7, h - s * 0.3); }
+      else art.drawFacade(ctx, p, x, y, w, h, s, PLACE_FILL[p.key] ?? '#555');
       // deco inner rule
       ctx.strokeStyle = sel?.kind === 'place' && sel.id === p.id ? '#e4573d' : '#d9b45b';
       ctx.lineWidth = sel?.kind === 'place' && sel.id === p.id ? 3 : 1.2;
@@ -305,8 +315,15 @@ import { boomtown as lens } from '../lens/boomtown.js';
     you.drawOverlay(ctx, sx, sy, time);
     // night falls over the city
     const h = hourOf(world.tick) + (world.tick % 6) / 6;
-    const dark = h >= 20 || h < 5 ? 0.32 : h >= 18 ? (h - 18) * 0.16 : h < 7 ? (7 - h) * 0.16 : 0;
-    if (dark > 0) { ctx.fillStyle = `rgba(10,20,40,${dark})`; ctx.fillRect(0, 0, view.w, view.h); }
+    const dark = art.darkness(h);
+    if (dark > 0) {
+      ctx.fillStyle = `rgba(10,20,40,${dark})`; ctx.fillRect(0, 0, view.w, view.h);
+      // lamps come on where people are: drawn above the dark so they glow
+      const inside = new Map();
+      for (const b of world.beings) if (!b.gone && b.at != null) inside.set(b.at, (inside.get(b.at) ?? 0) + 1);
+      art.drawLights(ctx, world.places, (p) => inside.get(p.id) ?? 0, dark, sx, sy, view.s);
+    }
+    if (art.isRaining(world.land)) art.drawRain(ctx, view, time, reduceMotion);
   }
 
   // ------------------------------------------------------------ input: tap, hold, drag, drop
@@ -454,6 +471,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       return par.length || kids.length ? `<p data-css="margin:6px 0 0">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
     };
     if (b.gone) return `<h2 class="disp">${esc(b.name)} †</h2><p class="muted" data-css="margin:0">Died at ${b.age}, ${esc(stamp(b.died ?? world.tick))}. ${b.possessedTimes ? 'You ran them once.' : ''}</p>${fam()}
+      ${lens.lifeStory ? '<div class="tools"><button class="btn on" data-act="story">Read their life story</button></div>' : ''}
       <h3>What they remembered</h3><ul class="plain">${[...b.memories].reverse().slice(0, 10).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('')}</ul>`;
     const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => (Math.abs(y.trust) + y.grudge + y.romance + y.kin) - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
     const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
@@ -471,6 +489,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools">
         <button class="btn ${follows.has(b.id) ? 'on' : ''}" data-act="follow">${follows.has(b.id) ? '★ Following' : '☆ Follow'}</button>
         <button class="btn ${ride ? 'on' : ''}" data-act="ride">${ride ? 'Back to city' : 'Ride along'}</button>
+        ${lens.lifeStory ? '<button class="btn" data-act="story">Life story</button>' : ''}
       </div>
       <h3>Your hand</h3>
       <div class="tools">
@@ -550,7 +569,24 @@ import { boomtown as lens } from '../lens/boomtown.js';
       <div class="tools"><button class="btn on" id="eraok">The next decade</button></div>`;
     el.hidden = false; awayOpen = true;
     const prev = speed; setSpeed(0);
-    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev || 1); render(); }, { once: true });
+    $('#eraok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
+  }
+  // a life, start to now, as a card you can copy and send to someone
+  function openStory(b) {
+    if (!b || !lens.lifeStory) return;
+    const s = lens.lifeStory(world, b, { job: b.gone ? null : jobName(b) });
+    const el = $('#modal');
+    el.querySelector('.card').innerHTML = `<p class="muted" data-css="margin:0">A life in ${esc(lens.title.split(',')[0])}</p><h2 class="disp">${esc(s.title)}</h2>
+      ${s.lede ? `<p class="mtext">${esc(s.lede)}</p>` : ''}
+      ${s.chapters.length ? `<ol class="life">${s.chapters.map((c, i) => `<li><span class="yr">${i && s.chapters[i - 1].year === c.year ? '' : c.year}</span><span>${esc(c.text)}${c.count > 1 ? ` <span class="muted">×${c.count}</span>` : ''}<br><small class="muted">age ${c.age}</small></span></li>`).join('')}</ol>` : '<p class="empty">A quiet life so far. Give it time.</p>'}
+      <div class="tools"><button class="btn on" id="storyok">Close</button><button class="btn" id="storycopy">Copy as text</button></div>`;
+    el.hidden = false; awayOpen = true;
+    const prev = speed; setSpeed(0);
+    $('#storyok').addEventListener('click', () => { el.hidden = true; awayOpen = false; setSpeed(prev); render(); }, { once: true });
+    $('#storycopy').addEventListener('click', (ev) => {
+      const btn = ev.currentTarget;
+      Promise.resolve().then(() => navigator.clipboard.writeText(s.text)).then(() => { btn.textContent = 'Copied'; }, () => { btn.textContent = "Couldn't copy here"; });
+    });
   }
   function makeWish(text) {
     const r = lens.readWish(world, text);
@@ -585,6 +621,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (a === 'newcity') { if (!confirmNew) { confirmNew = true; render(); setTimeout(() => { confirmNew = false; }, 4000); return; } confirmNew = false; fresh(String(Date.now() % 1e9)); save(); layout(); setTab('paper'); return; }
     if (sel?.kind === 'being') {
       const id = sel.id;
+      if (a === 'story') return openStory(B(id));
       if (a === 'follow') { follows.has(id) ? follows.delete(id) : follows.add(id); save(); }
       if (a === 'ride') { ride = !ride; layout(); }
       if (a === 'give') nudge({ type: 'fortune', being: id, amount: CFG.fortune });
