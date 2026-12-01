@@ -21,3 +21,10 @@ run it by hand when the cast, clips or materials change, then commit the packed 
 - `slide.sh`: foot-slide test on the animation (serve the work folder, open `lab/char.html`); pass = median slide < 0.05 m/s.
 - `metrics.py ref shots...`: image statistics against reference frames; `blind.py`: a shuffled, HUD-masked set for a
   blind judge that has not seen the work.
+
+## Memory budget (phones)
+
+iOS Safari kills a page that holds too much memory. `node tools/street/mem_budget.cjs [budgetMB]` (after `npm run build`)
+plays the phone flow: city, select, Walk with, back to the city, someone else, Eyes, city, then two more round trips.
+It fails if the GPU memory peak goes over the budget (default 350 MB; textures + buffers, counted by `gpumem.js`) or the
+JS heap grows more than 40 MB over the round trips. Before the fix in this folder's history it measured 1066 MB.

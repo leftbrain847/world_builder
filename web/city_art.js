@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { setBase, loadSky, streetMaterials, texturesReady, pbr, box, plane, building, clutter, awningTex, gradTex, rng, makeComposer, prepPerson, dress, outfit } from './street3d.js';
+import { setBase, loadSky, streetMaterials, texturesReady, pbr, box, plane, building, clutter, awningTex, gradTex, rng, makeComposer, prepPerson, dress, outfit, capTextures, BUDGET, PHONE, releaseScene } from './street3d.js';
 import { lookFor } from './street_cast.js';
 
 export const CITY_ART = {
@@ -443,7 +443,7 @@ export async function createCityArt(host, world, opts) {
     const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
     const lampGlass = [];
     await Promise.all(Object.keys(props).filter((n) => PROPS.includes(n)).map(async (n) => {
-      const root = (await gl.loadAsync(`${base}models/${n}/${n}_1k.gltf`)).scene;
+      const root = (await gl.loadAsync(`${base}models/${n}/${n}_1k.gltf`)).scene; capTextures(root, BUDGET.props);
       if (n === 'fire_hydrant') { // the pack holds several versions side by side: keep the first aged one
         const keep = root.children.find((c) => /aged/.test(c.name)) ?? root.children[0]; root.children.slice().forEach((c) => { if (c !== keep) c.removeFromParent(); }); keep.position.set(0, keep.position.y, 0);
       }
@@ -472,7 +472,7 @@ export async function createCityArt(host, world, opts) {
 
     // ---- light: the sky's light all day, a sun that crosses it, moonlight and lit windows at night
     const sun = new THREE.DirectionalLight(0xfff0dc, C.sun); sun.castShadow = true;
-    const sm = small ? C.shadowMap.small : C.shadowMap.big; sun.shadow.mapSize.set(sm, sm);
+    const sm = PHONE ? BUDGET.shadow : small ? C.shadowMap.small : C.shadowMap.big; sun.shadow.mapSize.set(sm, sm);
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 2;
     scene.add(sun, sun.target);
     const moon = new THREE.HemisphereLight(0x8aa0d8, 0x2a2a30, 0); scene.add(moon);
@@ -489,6 +489,7 @@ export async function createCityArt(host, world, opts) {
       if (loading.has(name)) return; loading.add(name);
       gl.loadAsync(`${base}people/${name}/${name}.gltf`).then((g) => {
         if (!alive) return;
+        capTextures(g.scene, BUDGET.people);
         prepPerson(g.scene);
         const slots = new Map(); for (const o of outfit(g.scene, name, 1).keys()) slots.set(o.name, /hat/.test(o.name) ? 2 : 1); // recoloured per person
         const rig = SkeletonUtils.clone(g.scene), mixer = new THREE.AnimationMixer(rig);
@@ -644,7 +645,7 @@ export async function createCityArt(host, world, opts) {
         fitShadow();
         comp.render();
       },
-      dispose() { alive = false; comp.dispose?.(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
+      dispose() { alive = false; comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); throw err; }
 }

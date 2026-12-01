@@ -19,6 +19,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     roofroom: 3.6, // cells of building height to leave room for above the top row in the 3D view
     gripSwipe: 24, // px of drag on the sheet grip that counts as a swipe
     sheetStart: 0, // the panel starts tucked away so the view is full screen (0 tucked, 1 small, 2 middle, 3 tall)
+    oneView: 'auto', // one 3D view (city or street) alive at a time: 'auto' = phones only, true = always, false = never
     phoneQuery: '(max-width: 820px)', // where the panel is a bottom sheet (matches styles.css)
     lookOpen: [], // person-card sections open by default: skills, mind, traits, needs, beliefs, bonds, mem
     rebuildBudgetMs: 14, // per frame while replaying a city, so the page never freezes
@@ -221,7 +222,11 @@ import { boomtown as lens } from '../lens/boomtown.js';
     viewMode = v;
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
-    if (city2d) { street?.setPaused(true); showViewButtons(); layout(); return; }
+    if (city2d) {
+      if (oneView()) { streetSeq++; street?.dispose(); street = null; $('#streetwait').hidden = true; if (!city) makeCity(); } // phones: free the street before the city comes back
+      else street?.setPaused(true);
+      showViewButtons(); layout(); return;
+    }
     if (!street && streetSeq && !who && !$('#streetwait').hidden) { wantMode = v; showViewButtons(); return; } // still loading: apply when it lands
     const b = who || (street ? null : followTarget());
     if (street && (!b || street.has(b.id))) { street.setPaused(false); street.setMode(v); if (b) street.follow(b.id); street.select(sel?.kind === 'being' ? sel.id : null); showViewButtons(); return; }
@@ -231,12 +236,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (!b) { setView('city'); toast('Nobody is out on the street right now.'); return; }
     const tok = ++streetSeq, el = $('#street');
     street?.dispose(); street = null; wantMode = null;
+    if (oneView() && city) { cityGen++; city.dispose(); city = null; $('#mapwrap').classList.remove('three'); } // phones: free the city before the street loads
     $('#streetwait').hidden = false; showViewButtons();
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
       import('./street3d.js').then(({ mountStreet }) => mountStreet(el, {
         base: `${import.meta.env.BASE_URL}street/`, being: b, cast: streetCast(), mode,
         onReady: () => { if (tok === streetSeq) $('#streetwait').hidden = true; },
+        onLost: () => { if (tok !== streetSeq) return; streetSeq++; street?.dispose(); street = null; setView('city'); toast('The street view ran out of memory on this device.'); },
         onPick: (id) => {
           // tap once to look inside someone; tap them again to walk with them
           if (sel?.kind === 'being' && sel.id === id) { street?.follow(id); showViewButtons(); }
@@ -249,7 +256,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
   }
   /** "Walk with them": go down to the street behind this person (or through their eyes, if that's the view) */
-  function walkWith(b) { if (b) setView(viewMode === 'pov' ? 'pov' : 'behind', b); }
+  function walkWith(b) { if (!b) return; if (sheet && matchMedia(CFG.phoneQuery).matches) setSheet(0); setView(viewMode === 'pov' ? 'pov' : 'behind', b); } // phones: tuck the panel so the street is full screen
   document.querySelectorAll('#views button').forEach((bt) => bt.addEventListener('click', () => setView(bt.dataset.v)));
   if (!STREET_OK) $('#views').hidden = true; // the street needs its asset folder: only the hosted build has one
   function layout() {
@@ -967,7 +974,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
   try { returning = load(); } catch (err) { console.error(err); fresh(String(Date.now() % 1e9)); returning = false; }
   lastSeenId = lastId();
   checkpoints.set(world.tick, structuredClone(world));
-  if (CFG.view3d && ALLOW_3D) {
+  // Phones hold one 3D view at a time: iOS Safari kills a page that keeps the city and the street in memory together.
+  // CFG.oneView: 'auto' (phones only), true (always) or false (never).
+  let cityGen = 0;
+  function oneView() { const v = CFG.oneView; if (v !== 'auto') return !!v; try { return matchMedia('(max-width: 820px)').matches || (navigator.deviceMemory ?? 8) <= 4 || /iPhone|iPad|iPod|Android/.test(navigator.userAgent); } catch { return false; } }
+  function makeCity() {
+    if (!(CFG.view3d && ALLOW_3D)) return;
+    const gen = ++cityGen;
     const opts3d = { placeFill: PLACE_FILL, short: SHORT, jobColor: (b) => GROUP[b.job] ?? '#888', hourOf, streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
     const light = () => import('./city3d.js').then(({ createCity3D }) => createCity3D($('#mapwrap'), world, opts3d));
     let made = null;
@@ -978,11 +991,13 @@ import { boomtown as lens } from '../lens/boomtown.js';
         .catch((err) => { console.warn('art city unavailable, using the light city', err); return light(); });
     } else made = light();
     made.then((c) => {
+      if (gen !== cityGen || (oneView() && viewMode !== 'city')) { c.dispose?.(); return; } // the player went down to the street meanwhile
       city = c;
       $('#mapwrap').classList.add('three'); $('#zoom').hidden = viewMode !== 'city';
       layout();
     }).catch((err) => { console.warn('3D view unavailable, using the map', err); city = null; });
   }
+  makeCity();
   new ResizeObserver(() => layout()).observe($('#mapwrap'));
   layout(); render();
   try { const m = JSON.parse(localStorage.getItem(CFG.storageKey + '.mine') || 'null'); if (m && m.landed === false) localStorage.removeItem(CFG.storageKey + '.mine'); } catch {}
