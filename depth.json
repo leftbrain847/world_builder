@@ -1,0 +1,14 @@
+{
+  "$comment": "This app's depth spec, scored 0-3 per pillar against platform/depth.config.json. Fill in a plan for every pillar, even ones day one doesn't build. `npm run depth` prints the score and any warnings.",
+  "pillars": {
+    "mastery":     { "score": 2, "plan": "Odds on every act and moment reward reading people and building the right perks; streaks reward rhythm. Next: deeper perk synergies." },
+    "open_loop":   { "score": 3, "plan": "Always a road step, three goals, a pending perk and a rival in motion; the weekly paper and catch-up card end sessions on what's next." },
+    "progression": { "score": 3, "plan": "8 skills to 10 on a steep curve, 48 perks, five-step roads, Hand levels 1-10, 30+ trophies, generations." },
+    "ownership":   { "score": 3, "plan": "The people you've run (coral ring), their families and the city's history are yours; one seed, one log of touches." },
+    "consequence": { "score": 3, "plan": "Perks are permanent, touches are logged and can be taken back with a replay, deaths and estates outlive you." },
+    "runway":      { "score": 3, "plan": "Generations make a city last months; the mold takes new lenses (ruined city next) as a content generator." },
+    "habit":       { "score": 2, "plan": "Catch-up summary on return, weekly recap, rivals racing your road. No streak-loss guilt or timers." },
+    "stories":     { "score": 3, "plan": "Feuds, elections, movements, a stranger off the train, succession: the paper writes itself. Next: shareable story card." },
+    "social":      { "score": 0, "plan": "Later: share a seed and a touch log so a friend can replay your city; compare people across cities." }
+  }
+}

@@ -392,7 +392,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     return `<div class="tools"><input id="q" placeholder="Find someone" value="${esc(peopleQuery)}" aria-label="Search people">
       <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">People you've run</option><option value="level">Highest level</option><option value="rising">Rising fastest</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A to Z</option></select></div>
       ${peopleSort === 'champs' ? champions() : ''}
-      ${peopleSort === 'champs' ? '' : list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join('')}`;
+      ${peopleSort === 'champs' ? '' : list.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" data-s="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</b><br><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b class="tl">${totalLevel(b)}</b> ${rungDots(b)}</span></div>`).join('')}`;
   }
   function champions() {
     const alive = world.beings.filter((b) => !b.gone);
@@ -445,9 +445,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const fam = () => {
       const kids = (b.children ?? []).map(B).filter(Boolean), par = (b.parents ?? []).map(B).filter(Boolean);
       const link = (x) => `<a class="who" data-id="${x.id}">${esc(x.name)}</a>${x.gone ? ' †' : ''}`;
-      return par.length || kids.length ? `<p style="margin:6px 0 0">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
+      return par.length || kids.length ? `<p data-s="margin:6px 0 0">${par.length ? `Child of ${par.map(link).join(' and ')}. ` : ''}${kids.length ? `Parent of ${kids.map(link).join(', ')}.` : ''}</p>` : '';
     };
-    if (b.gone) return `<h2 class="disp">${esc(b.name)} †</h2><p class="muted" style="margin:0">Died at ${b.age}, ${esc(stamp(b.died ?? world.tick))}. ${b.possessedTimes ? 'You ran them once.' : ''}</p>${fam()}
+    if (b.gone) return `<h2 class="disp">${esc(b.name)} †</h2><p class="muted" data-s="margin:0">Died at ${b.age}, ${esc(stamp(b.died ?? world.tick))}. ${b.possessedTimes ? 'You ran them once.' : ''}</p>${fam()}
       <h3>What they remembered</h3><ul class="plain">${[...b.memories].reverse().slice(0, 10).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('')}</ul>`;
     const bonds = bondsOf(world, b.id).filter((x) => x.met > 0).sort((x, y) => (Math.abs(y.trust) + y.grudge + y.romance + y.kin) - (Math.abs(x.trust) + x.grudge + x.romance + x.kin)).slice(0, 8);
     const beliefs = Object.entries(b.beliefs).sort((x, y) => y[1].strength - x[1].strength).slice(0, 6);
@@ -457,9 +457,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
     };
     const m = world.movements.find((x) => x.id === b.movement);
     return `<h2 class="disp">${follows.has(b.id) ? '★ ' : ''}${esc(b.name)}</h2>
-      <p class="muted" style="margin:0">${esc(jobName(b))}, ${b.age}${b.age < world.tuning.life.adultAge ? ' (a child)' : ''} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
-      <p style="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
-      ${m ? `<p style="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ', and leads it' : ''}.</p>` : ''}
+      <p class="muted" data-s="margin:0">${esc(jobName(b))}, ${b.age}${b.age < world.tuning.life.adultAge ? ' (a child)' : ''} · lives at ${esc(P(b.home)?.name)} · $${b.cash}</p>
+      <p data-s="margin:8px 0 0"><b>${esc(whereNow(b)[0].toUpperCase() + whereNow(b).slice(1))}.</b> ${esc(thought(b))}</p>
+      ${m ? `<p data-s="margin:6px 0 0">Member of <b>${esc(m.name)}</b>${m.leader === b.id ? ', and leads it' : ''}.</p>` : ''}
       ${fam()}
       ${you.lookBlock(b)}
       <div class="tools">
@@ -473,18 +473,18 @@ import { boomtown as lens } from '../lens/boomtown.js';
         <button class="btn hand" data-act="good">Good rumor</button>
         <button class="btn hand" data-act="bad">Bad rumor</button>
       </div>
-      <p class="muted" style="margin:-4px 0 0">To move them, hold and drag their dot on the map.</p>
+      <p class="muted" data-s="margin:-4px 0 0">To move them, hold and drag their dot on the map.</p>
       <h3>Waking up</h3>
       <div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? 'f' : ''} ${b.awareness === i ? 'now' : ''}">${r}</div>`).join('')}</div>
-      <p class="muted" style="margin:6px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>
+      <p class="muted" data-s="margin:6px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>
       <h3>Who they are now ${b.formative ? `<span class="muted">(changed by ${b.formative} moments)</span>` : ''}</h3>
-      <div class="bars">${TRAITS.map((t) => `<span>${t[0].toUpperCase() + t.slice(1)}</span><div class="bar"><b style="width:${Math.round(b.traits[t] * 100)}%"></b></div>`).join('')}</div>
+      <div class="bars">${TRAITS.map((t) => `<span>${t[0].toUpperCase() + t.slice(1)}</span><div class="bar"><b data-s="width:${Math.round(b.traits[t] * 100)}%"></b></div>`).join('')}</div>
       <h3>What they need</h3>
-      <div class="bars">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}</span><div class="bar need"><b style="width:${Math.round(v * 100)}%"></b></div>`).join('')}</div>
+      <div class="bars">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => `<span>${k}</span><div class="bar need"><b data-s="width:${Math.round(v * 100)}%"></b></div>`).join('')}</div>
       <h3>What they believe</h3>
-      ${beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join('')}</ul>` : '<p class="empty" style="padding:4px 0">Nothing they would swear to.</p>'}
+      ${beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join('')}</ul>` : '<p class="empty" data-s="padding:4px 0">Nothing they would swear to.</p>'}
       <h3>People</h3>
-      ${bonds.length ? `<ul class="plain">${bonds.map((x) => `<li><a class="who" data-id="${x.other}">${esc(B(x.other)?.name)}</a> <span class="muted">${bondLabel(x)}${b.owes[x.other] ? ` · owes $${b.owes[x.other]}` : ''}${B(x.other)?.owes?.[b.id] ? ` · is owed $${B(x.other).owes[b.id]}` : ''}</span></li>`).join('')}</ul>` : '<p class="empty" style="padding:4px 0">Keeps to themselves.</p>'}
+      ${bonds.length ? `<ul class="plain">${bonds.map((x) => `<li><a class="who" data-id="${x.other}">${esc(B(x.other)?.name)}</a> <span class="muted">${bondLabel(x)}${b.owes[x.other] ? ` · owes $${b.owes[x.other]}` : ''}${B(x.other)?.owes?.[b.id] ? ` · is owed $${B(x.other).owes[b.id]}` : ''}</span></li>`).join('')}</ul>` : '<p class="empty" data-s="padding:4px 0">Keeps to themselves.</p>'}
       <h3>What they remember</h3>
       <ul class="plain">${[...b.memories].reverse().slice(0, 14).map((mm) => `<li><span class="muted">${stamp(mm.t)}</span><br>${esc(mm.text)}</li>`).join('') || '<li class="muted">Nothing yet.</li>'}</ul>`;
   }
@@ -494,10 +494,10 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const status = p.burning > 0 ? 'Burned out, rebuilding' : p.flooded ? 'Under water' : p.closed ? 'Shut by the police' : 'Open';
     const work = p.props.includes('work');
     return `<h2 class="disp">${esc(p.name)}</h2>
-      <p class="muted" style="margin:0">${status}${p.boss ? ` · ${esc(B(p.boss)?.name)} calls the shots` : ''}${staff.length ? ` · ${staff.length} on the payroll` : ''}</p>
+      <p class="muted" data-s="margin:0">${status}${p.boss ? ` · ${esc(B(p.boss)?.name)} calls the shots` : ''}${staff.length ? ` · ${staff.length} on the payroll` : ''}</p>
       ${work ? `<h3>Your hand</h3><div class="tools"><button class="btn hand" data-act="boom">Send a boom</button><button class="btn hand" data-act="fire">Start a fire</button></div>` : ''}
       <h3>Here now (${here.length})</h3>
-      ${here.length ? here.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" style="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${esc(b.name)}</b><br><small>${esc(jobName(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join('') : '<p class="empty">Empty.</p>'}
+      ${here.length ? here.map((b) => `<div class="row" data-id="${b.id}"><span class="dot" data-s="background:${GROUP[b.job] ?? '#888'}"></span><span><b>${esc(b.name)}</b><br><small>${esc(jobName(b))}</small></span><span class="rung">${rungDots(b)}</span></div>`).join('') : '<p class="empty">Empty.</p>'}
       <h3>Lately</h3>
       <ul class="plain">${world.events.filter((e) => e.where === p.id && e.weight >= 0.8).slice(-10).reverse().map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${linkNames(e.text, e.who)}</li>`).join('') || '<li class="muted">Quiet.</li>'}</ul>`;
   }
@@ -505,14 +505,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const list = [...nudges].filter((n) => !['act', 'solo', 'walk', 'perk'].includes(n.type)).reverse();
     const acts = nudges.filter((n) => ['act', 'solo', 'walk', 'perk'].includes(n.type)).length;
     return `<h2 class="disp">Your hand</h2>
-      <p class="muted" style="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
+      <p class="muted" data-s="margin:4px 0 10px">Every touch you've made. Take one back and the city replays from that moment without it. Your later touches still land, but whoever is there reacts in their own way. People who are awake may notice.</p>
       ${list.length ? list.map((n) => `<div class="nudge ${n.removed ? 'off' : ''}"><span><span class="muted">#${n.id} · ${stamp(n.t)}</span><br>${esc(describe(n))}</span>${n.removed || n.type === 'ripple' ? '' : `<button class="btn" data-undo="${n.id}">Take back</button>`}</div>`).join('') : '<p class="empty">No touches yet. Hold and drag someone on the map.</p>'}
       ${acts ? `<p class="muted">Plus ${acts} moves made while you ran someone (kept in the history; they replay with it).</p>` : ''}
       <h3>Trophies (${Object.keys(world.meta.milestones ?? {}).length} / ${lens.milestones.length})</h3>
       <div class="trophies">${lens.milestones.map((m) => { const got = world.meta.milestones?.[m.id]; return `<div class="trophy ${got ? 'got' : ''}"><b>${got ? '★' : '☆'} ${esc(m.name)}</b><span>${esc(m.desc)}</span></div>`; }).join('')}</div>
       <p class="muted">${world.meta.handLevelUps ?? 0} level-ups under your hand · ${world.meta.questsDone ?? 0} goals done · best streak ×${(1 + ((world.meta.bestCombo ?? 1) - 1) * world.tuning.skills.comboStep).toFixed(1)}</p>
       <h3>This city</h3>
-      <p class="muted" style="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.</p>
+      <p class="muted" data-s="margin:0">Seed ${esc(seed)} · same seed and same touches always give the same history.</p>
       <div class="tools"><button class="btn" data-act="newcity">${confirmNew ? 'Tap again to start over' : 'New city'}</button></div>`;
   }
   let confirmNew = false;
@@ -626,8 +626,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
     const births = evs.filter((e) => e.type === 'birth').length, deaths = evs.filter((e) => e.type === 'death').length;
     const days = (world.tick - t0) / TICKS_PER_DAY;
     const el = $('#modal');
-    el.querySelector('.card').innerHTML = `<p class="muted" style="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2 class="disp">While you were gone</h2>
-      <p class="muted" style="margin:0 0 8px">${days >= 1 ? days.toFixed(1) + ' days' : Math.round(days * 24) + ' hours'} passed in the city${births ? ` · ${births} born` : ''}${deaths ? ` · ${deaths} died` : ''}${grew.length ? ` · ${grew.join(', ')} levels` : ''}.</p>
+    el.querySelector('.card').innerHTML = `<p class="muted" data-s="margin:0">You were away ${secs > 5400 ? Math.round(secs / 3600) + ' hours' : Math.round(secs / 60) + ' minutes'}</p><h2 class="disp">While you were gone</h2>
+      <p class="muted" data-s="margin:0 0 8px">${days >= 1 ? days.toFixed(1) + ' days' : Math.round(days * 24) + ' hours'} passed in the city${births ? ` · ${births} born` : ''}${deaths ? ` · ${deaths} died` : ''}${grew.length ? ` · ${grew.join(', ')} levels` : ''}.</p>
       ${picks.length ? `<ul class="plain">${picks.map((e) => `<li><span class="muted">${stamp(e.t)}</span><br>${esc(e.text)}</li>`).join('')}</ul>` : '<p>A quiet stretch. Nothing made the paper.</p>'}
       <div class="tools"><button class="btn on" id="awayok">Back to the city</button></div>`;
     el.hidden = false; awayOpen = true;

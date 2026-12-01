@@ -1,0 +1,12 @@
+{
+  "seconds": 7,
+  "selector": "#app",
+  "steps": [
+    { "wait": 500 },
+    { "start": true },
+    { "tap": "#become" },
+    { "wait": 1800 },
+    { "tap": "#modal [data-you=\"choose\"], .act:not(.stale):not(.walk)" },
+    { "wait": 2500 }
+  ]
+}

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, step, applyNudge, runTo, fingerprint, xpForLevel, totalLevel, actOdds, TICKS_PER_DAY } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
-import { playSession, npcCurve } from '../scripts/pacing.mjs';
+import { playSession, npcCurve } from '../tools/pacing.mjs';
 
 const fresh = (seed = 'sk') => createWorld(lens, seed);
 const run = (st, n) => { for (let i = 0; i < n; i++) step(st, lens); };

@@ -36,27 +36,26 @@ Eight primitives in three groups. Everything else is a combination of them.
 - **Moments:** while you run someone, a situation lands every minute or so (18 kinds: crate jobs, card games, a rival's shove, the pulpit, a mentor, a secret you hold, your own hand moving by itself...). Options roll against a skill with the odds shown; the right perk adds a sure-thing option.
 - **Roads:** five-step ambitions (Mayor, Kingpin, Saint, Prophet, Self-Made) with rewards at each step. About 45% of the city walks one on its own, so you can see who you're racing.
 - **Generations:** a game week is a year of age. Couples have children who inherit temperament and a head start in their parents' best skills; people die past a span drawn at birth and leave estates. When the person you run dies, carry on as someone in their family.
-- **Saves:** the whole world is saved next to the touch log for instant reloads; `web/save_shape.json` versions it and a test fails if the world's shape changes without a bump (`node scripts/save_shape.mjs --write`).
+- **Saves:** the whole world is saved next to the touch log for instant reloads; `web/save_shape.json` versions it and a test fails if the world's shape changes without a bump (`node tools/save_shape.mjs --write`).
 
 ## Run
 ```
 npm ci
-npm run build                     # dist/index.html, one self-contained file; open it in a browser
-node scripts/probe.mjs mySeed 5   # headless: what happens in five days
+npm run dev                       # the client at localhost (UI only)
+npm run build:demo                # dist/demo/page.html, the whole game in one page
+node tools/probe.mjs mySeed 5     # headless: what happens in five days
+node tools/pacing.mjs pace 20     # bot player: reward rhythm over 20 minutes
 ```
 
 ## Test
 ```
-npm test   # determinism, replay, five-minute surprise, emergence, engine stays lens-agnostic, snapshot tool
+npm run typecheck && npm test     # vitest (platform contract) + node --test (the sim)
+npm run depth                     # depth score against the app_builder rubric
 ```
 
 ## Deployed
 - Live: the day artifact in Claude ("2026-11-30 - World Builder")
 - Day snapshot: `snapshots/2026-11-30 - World Builder.html` (frozen; never edited)
 
-## Ship a sprint day
-```
-npm run build
-node scripts/snapshot.mjs dist/index.html --public
-```
-Commit `snapshots/` via PR. The index's nightly refresh logs the day.
+## Ship
+On the app_builder platform (`platform/SPEC.md`). Sprint day: `npm run snapshot`, commit `snapshots/` in a PR. Friends link: add the `CLOUDFLARE_API_TOKEN` (and `ALLOWED_EMAILS` if required) repo secrets; the next push to `main` deploys and smoke-tests. Play: tag `v0.1.0`.
