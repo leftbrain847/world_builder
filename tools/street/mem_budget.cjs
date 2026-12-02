@@ -17,7 +17,7 @@ const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing
 const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8) };
 // the walk: how many spots (at least min), how long to stay at each (ms), allowed heap and GPU growth (MB), how
 // far from the person picked at a spot the camera stands (m), how many people out of doors to wait for, and how long the town may run (4x) to get them out (ms)
-const WALK = { spots: Number(process.env.WALK_SPOTS ?? 10), min: 6, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), gpuMb: Number(process.env.WALK_GPU_MB || 8), off: 3, busy: 16, busyWaitMs: 90000 };
+const WALK = { spots: Number(process.env.WALK_SPOTS ?? 10), min: 6, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), gpuMb: Number(process.env.WALK_GPU_MB || 8), off: 3, busy: 16, busyWaitMs: 90000, warmPasses: Number(process.env.WALK_WARM ?? 2), settleMs: 2000, settleMb: 0.5, settleMaxMs: 60000 };
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (!p.startsWith(`/${ID}/`)) { res.writeHead(404); return res.end(); }
   p = path.join(DIST, p.slice(ID.length + 2) || 'index.html'); if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
@@ -92,14 +92,20 @@ server.listen(0, '127.0.0.1', async () => {
       // the first pass warms up (every model loaded, every texture on its way up); the second, backwards, is measured: the
       // pool hands every rig over again, so anything a dropped rig fails to free shows as growth
       let maxLive = 0, limit = 0, w0 = null;
-      const route = [...spots.map((q, i) => ({ ...q, i, warm: true })), ...spots.map((q, i) => ({ ...q, i, warm: false })).reverse()];
+      // warm-up passes (alternating direction) until every model anyone near a spot wears has loaded, then one measured pass;
+      // on slow machines (CI) models can still be arriving after one pass, which read as growth before
+      const pass = (n, warm) => (n % 2 ? [...spots].reverse() : spots).map((q) => ({ ...q, i: spots.indexOf(q), warm }));
+      const route = [...Array.from({ length: WALK.warmPasses }, (_, n) => pass(n, true)).flat(), ...pass(WALK.warmPasses, false)];
+      // GPU memory stops moving (textures and buffers uploaded) before a reading that counts
+      const settle = async () => { let last = -1, t0 = Date.now(); for (;;) { await p.waitForTimeout(WALK.settleMs); const g = await p.evaluate(() => (window.__gpu.tex + window.__gpu.buf) / 1048576); if (Math.abs(g - last) < WALK.settleMb || Date.now() - t0 > WALK.settleMaxMs) return; last = g; } };
+      const warmEnd = spots.length * WALK.warmPasses;
       for (const [k, q] of route.entries()) {
-        if (k === spots.length) w0 = await snap('walk start (paused)');
+        if (k === warmEnd) { await settle(); w0 = await snap('walk start (paused)'); }
         await p.evaluate(({ x, z, i }) => window.__wb.street.debug.put(x, z, i * 1.3), q); await p.waitForTimeout(WALK.stayMs);
         const r = await rigs(); maxLive = Math.max(maxLive, r.live ?? 0, r.inScene); if (r.limit) limit = r.limit;
         console.log(`  spot ${String(q.i + 1).padStart(2)} (${q.x.toFixed(0)}, ${q.z.toFixed(0)})${q.warm ? ' warm-up' : ''}  rigs in scene ${r.inScene}${r.limit ? `, ${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}` : ' (no crowd counter)'}`);
       }
-      const w1 = await snap('walk end (paused)');
+      await settle(); const w1 = await snap('walk end (paused)');
       const g = (w1.heap - w0.heap) / 1048576; console.log(`heap growth over ${spots.length} walk spots: ${g.toFixed(1)} MB; most rigs live ${maxLive} (pool ${limit})`);
       const gg = (w1.tex + w1.buf - w0.tex - w0.buf) / 1048576; console.log(`GPU growth over the walk: ${gg.toFixed(1)} MB`);
       if (g > WALK.leakMb) errs.push(`heap grew ${g.toFixed(1)} MB walking the town (limit ${WALK.leakMb} MB)`);
