@@ -11,6 +11,7 @@ import { createWalkers } from './town_walkers.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
 import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
 import { buildRoom } from './interior_view.js';
+import { createTalks, talkSpot, BODY } from './body_map.js';
 import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from './interior_plan.js';
 
 /** Day and night on the street (the town's own lights come from town.js; this is the sky and the frame). */
@@ -37,7 +38,12 @@ export const STREET = {
   // inside a place (interior_view.js): a fade between the street and the room, who's drawn rigged, how seats are tapped
   inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7 }, // rise: m the chase camera climbs when the walls pull it in close
   sittable: ['sit', 'pray', 'drink', 'work'], // spot verbs with a seat you can take
+  // bodies (body_map.js decides what they do): where a head is (m above the feet standing, above the seat sitting),
+  // how fast someone turns to face whoever they're talking to (rad/s)
+  head: { stand: 1.58, seat: 0.8, lie: 0.25 }, turn: 5,
+  talkTries: [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 3.14], talkSnap: 0.15, // rad round the other to look for open ground to stand on; how far off it may be (m)
 };
+const angleTo = (h, want) => { let d = want - h; d = Math.atan2(Math.sin(d), Math.cos(d)); return d; };
 
 /**
  * Mount the live street into host. o: { base, world: () => the world, being (who to follow first), mode, streetsX,
@@ -96,6 +102,10 @@ export async function mountStreet(host, o) {
     // ---- the townsfolk on foot: one walker per being, driven by the sim (town_walkers.js)
     const walkers = createWalkers(plan, o.world);
     const B = (id) => o.world().beings.find((x) => x.id === id);
+    // who is talking to whom (body_map.js): the sim's encounters, and events acted out for Watch
+    const talks = createTalks(); let sclock = 0; // s: the street clock (stops when the game is paused)
+    const hourNow = () => (o.hour ? o.hour() : 12);
+    const placeAt = (id) => (id == null ? null : o.world().places.find((q) => q.id === id));
     let target = walkers.setTarget(o.being?.id ?? o.world().beings.find((x) => !x.gone)?.id);
     // the explorer: a bodiless agent for the Explore camera
     const explorer = makeAgent({ x: target.agent.x, z: target.agent.z, heading: 0, gait: 'stop' });
@@ -129,6 +139,33 @@ export async function mountStreet(host, o) {
     el.addEventListener('wheel', (e) => { e.preventDefault(); rig.pinchStart(100); rig.pinchMove(100 * Math.exp(-e.deltaY / 400)); rig.pinchEnd(); }, { passive: false });
     const doorItems = plan.doors.map((d) => ({ x: d.x, y: T.onTop(d.x, d.z), z: d.z, halfWidth: plan.C.door.halfWidth, height: plan.C.door.height, d }));
     const shown = []; // who is drawn this frame: [{ w, x, y, z }]
+    const still = (w) => !w.route && !w.wantRoute && !w.agent.dest && !w.agent.cruise;
+    /** Out of doors: two people talking stand BODY.talk.dist apart; someone indoors steps out of the door to talk. */
+    function talkOut() {
+      for (const [id, tk] of talks.all) {
+        if (tk.role !== 0 || tk.with == null) continue;
+        let anchor = walkers.get(id), mover = walkers.get(tk.with); if (!anchor || !mover) continue;
+        if (mover === target || (mover.inside == null && anchor.inside != null)) [anchor, mover] = [mover, anchor];
+        if (anchor.inside != null || !still(anchor) || mover.meeting || (mover === target && target.ctl)) continue;
+        if (mover.inside == null && (!still(mover) || Math.hypot(mover.agent.x - anchor.agent.x, mover.agent.z - anchor.agent.z) > BODY.talk.reach)) continue;
+        if (mover.inside != null && B(mover.id)?.at !== B(anchor.id)?.at) continue; // indoors somewhere else
+        const from = mover.inside != null ? { x: anchor.agent.x + Math.sin(anchor.agent.heading), z: anchor.agent.z + Math.cos(anchor.agent.heading) } : mover.agent;
+        walkers.meet(mover.id, standTo(anchor.agent, from), tk.until != null); // a Watched event cuts straight to the two of them together
+      }
+      for (const w of walkers.all.values()) if (w.meeting && !talks.of(w.id)) walkers.part(w.id);
+    }
+    /** Where to stand to talk to a (from the side of `from`): BODY.talk.dist away on open ground, trying round a tree or a post. */
+    function standTo(a, from) {
+      const base = talkSpot(a, from), dx = base.x - a.x, dz = base.z - a.z;
+      for (const k of STREET.talkTries) {
+        const c = Math.cos(k), s = Math.sin(k), x = a.x + dx * c + dz * s, z = a.z - dx * s + dz * c, q = nearestWalkable(plan, x, z);
+        if (Math.hypot(q.x - x, q.z - z) < STREET.talkSnap) return { x: q.x, z: q.z, heading: Math.atan2(a.x - q.x, a.z - q.z) };
+      }
+      return base;
+    }
+    /** Face whoever they're talking to (agent a, partner p), turning at STREET.turn. */
+    function face(a, p, dt) { const d = angleTo(a.heading, Math.atan2(p.x - a.x, p.z - a.z)); a.heading += Math.sign(d) * Math.min(Math.abs(d), STREET.turn * dt); }
+    const headAt = (x, y, z, sc, sit) => ({ x, y: y + (sit != null ? sit + STREET.head.seat : STREET.head.stand) * sc, z });
     function tap(cx, cy) {
       const ndc = toNdc(cx, cy, el.getBoundingClientRect());
       if (fading) return;
@@ -211,6 +248,26 @@ export async function mountStreet(host, o) {
         }
       }
       I.first = false;
+      talkIn();
+    }
+    /** Inside: two people talking face each other BODY.talk.dist apart; the one standing walks over (seated pairs stay put). */
+    function talkIn() {
+      const I = inside, R = I.R;
+      const meF = I.body ? { id: target.id, agent: I.me, me: true, get seated() { return !!I.seat; } } : null;
+      const get = (id) => I.folk.get(id) ?? (meF && id === meF.id ? meF : null);
+      for (const [id, tk] of talks.all) {
+        if (tk.role !== 0 || tk.with == null) continue;
+        const a = get(id), b = get(tk.with); if (!a || !b || a.leaving || b.leaving || a.talkGo || b.talkGo) continue;
+        const m = [b, a].find((x) => !x.me && !x.seated && !x.route); if (!m) continue; // both sat down: they talk across the table
+        const anchor = m === b ? a : b, ap = anchor.agent;
+        if (Math.hypot(m.agent.x - ap.x, m.agent.z - ap.z) > BODY.talk.reach) continue;
+        const sp = talkSpot(ap, m.agent), others = [I.me, ...[...I.folk.values()].map((q) => q.agent)].filter((q) => q !== m.agent && q !== ap);
+        const q = clearPoint(R.grid, others, sp.x, sp.z);
+        m.talkGo = true;
+        if (tk.until != null) { Object.assign(m.agent, { x: q.x, z: q.z, heading: Math.atan2(ap.x - q.x, ap.z - q.z), dest: null, fixed: true }); m.route = null; m.atTalk = true; m.seated = false; } // a Watched event: already there
+        else follow(m, roomPath(R.grid, m.agent, q), 'walk');
+      }
+      for (const f of I.folk.values()) if (f.talkGo && !talks.of(f.id) && !f.leaving) { f.talkGo = false; f.atTalk = false; follow(f, roomPath(R.grid, f.agent, f.a), 'walk'); }
     }
     function stepInside(dt) {
       const I = inside, me = I.me;
@@ -223,7 +280,8 @@ export async function mountStreet(host, o) {
       if (!I.body && !I.seat) { const q = nearestFree(I.R.grid, me.x, me.z); me.x = q.x; me.z = q.z; }
       const near = (x, tgt) => !x.leaving && x.route?.length === 1 && Math.hypot(x.agent.x - tgt.x, x.agent.z - tgt.z) < STREET.inside.closeEnough;
       for (const f of [...I.folk.values()]) {
-        if ((done.has(f.agent) && next(f)) || (near(f, f.a) && f.agent.dest)) { f.route = null; if (f.leaving) I.folk.delete(f.id); else settle(f); } // at their spot (or as near as the crowd lets them)
+        if (f.talkGo && done.has(f.agent) && next(f)) { f.route = null; f.agent.dest = null; f.agent.fixed = true; f.atTalk = true; continue; } // at the talk: stand there
+        if (!f.talkGo && ((done.has(f.agent) && next(f)) || (near(f, f.a) && f.agent.dest))) { f.route = null; if (f.leaving) I.folk.delete(f.id); else settle(f); } // at their spot (or as near as the crowd lets them)
         else if (f.leaving && done.has(f.agent)) I.folk.delete(f.id);
       }
       let arrived = false;
@@ -262,15 +320,36 @@ export async function mountStreet(host, o) {
       const g = pickGround(cam, ndc, 0);
       if (g) walkInside(g.x, g.z);
     }
-    function drawInside(dt, now) {
-      const I = inside, me = I.me, items = [];
+    function drawInside(dt, now, rdt = dt) { // dt: street seconds (stops when paused); rdt: the frame's real seconds
+      const I = inside, me = I.me, items = [], room = I.R.room, spec = I.R.spec, place = placeAt(I.id), hour = hourNow();
       shownIn.length = 0;
-      const tb = I.body && rig.mode === 'behind' ? B(target.id) : null;
-      if (tb && crowd.person(tb)) items.push({ b: tb, x: me.x, y: 0, z: me.z, heading: me.heading, speed: me.moving ? me.speed : 0, sc: STREET.personScale * (tb.age < 16 ? STREET.kidScale : 1), sit: I.seat ? I.seat.seat.y : null, legs: I.seat ? I.legs : null, d: 0 });
+      const sc = (b) => STREET.personScale * (b.age < 16 ? STREET.kidScale : 1);
+      // where everyone's head is, for look-at: you (with a body) and the townsfolk
+      const heads = new Map();
+      const tbb = I.body ? B(target.id) : null;
+      if (tbb) heads.set(tbb.id, headAt(me.x, 0, me.z, sc(tbb), I.seat ? I.seat.seat.y : null));
+      for (const f of I.folk.values()) { const b = B(f.id); if (b) heads.set(f.id, f.seated && f.a.verb === 'sleep' ? null : headAt(f.agent.x, 0, f.agent.z, sc(b), f.seated ? f.a.seat.y : null)); }
+      const partnerHead = (id) => { const tk = talks.of(id); return tk?.with != null ? heads.get(tk.with) ?? null : null; };
+      const youHead = tbb && rig.mode !== 'explore' ? heads.get(tbb.id) : { x: cam.position.x, y: cam.position.y, z: cam.position.z };
+      const nearYou = (id, x, z) => (id !== tbb?.id && youHead && Math.hypot(youHead.x - x, youHead.z - z) < BODY.look.player ? youHead : null);
+      // you face whoever you're talking to, when you're standing still
+      if (tbb && !I.seat && !me.moving && !I.mx.route) { const p = partnerHead(tbb.id); if (p) face(me, p, rdt); }
+      const tb = I.body && rig.mode === 'behind' ? tbb : null;
+      if (tb && crowd.person(tb)) {
+        const ctx = { activity: place ? activityOf(tb, place, hour) : null, verb: I.seat ? I.seat.verb : null, room: spec.kind, variant: spec.variant, talk: talks.of(tb.id) };
+        items.push({ b: tb, x: me.x, y: 0, z: me.z, heading: me.heading, speed: me.moving ? me.speed : 0, sc: sc(tb), sit: I.seat ? I.seat.seat.y : null, legs: I.seat ? I.legs : null, front: I.seat ? I.legs : null,
+          bed: I.seat?.verb === 'sleep' ? { x: I.seat.seat.x, z: I.seat.seat.z, top: I.seat.seat.y, head: I.seat.heading + Math.PI } : null, lookAt: partnerHead(tb.id), ctx, d: 0 });
+      }
       for (const f of I.folk.values()) {
         const b = B(f.id); if (!b || !crowd.person(b)) continue;
-        const a = f.agent;
-        items.push({ b, x: a.x, y: 0, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), sit: f.seated ? f.a.seat.y : null, legs: f.seated ? f.a.legs : null, d: Math.hypot(a.x - cam.position.x, a.z - cam.position.z) });
+        const a = f.agent, tk = talks.of(f.id), at = !f.route && !f.talkGo && !f.leaving; // at their spot
+        if (f.atTalk && !a.moving) { const p = partnerHead(f.id); if (p) face(a, p, rdt); }
+        f.front ??= f.a.pose === 'sit' ? f.a.legs : legRoom(room, { x: f.a.x, z: f.a.z }, f.a.heading);
+        const ph = partnerHead(f.id), close = !!ph && Math.hypot(ph.x - a.x, ph.z - a.z) < (f.seated ? BODY.talk.seatedReach : BODY.talk.dist * 1.8);
+        const ctx = { activity: f.a.activity, verb: at ? f.a.verb : null, room: spec.kind, variant: spec.variant, talk: tk && !f.route && (tk.with == null || close) ? tk : null };
+        items.push({ b, x: a.x, y: 0, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: sc(b), sit: f.seated ? f.a.seat.y : null, legs: f.seated ? f.a.legs : null, front: at ? f.front : null,
+          bed: f.seated && f.a.verb === 'sleep' ? { x: f.a.seat.x, z: f.a.seat.z, top: f.a.seat.y, head: f.a.heading + Math.PI } : null,
+          lookAt: partnerHead(f.id) ?? nearYou(f.id, a.x, a.z), ctx, d: Math.hypot(a.x - cam.position.x, a.z - cam.position.z) });
         shownIn.push({ id: f.id, x: a.x, y: 0, z: a.z });
       }
       items.sort((p, q) => p.d - q.d);
@@ -311,7 +390,8 @@ export async function mountStreet(host, o) {
       if (!paused) {
         const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it
         if (sdt > 0) {
-          if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); if (inside) syncInside(); }
+          sclock += sdt;
+          if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); talks.sync(o.world(), sclock); if (inside) syncInside(); else talkOut(); }
           const { done, mine } = walkers.step(sdt, inside ? [] : [explorer]);
           if (inside) { if (stepInside(sdt)) { pin.visible = false; onMoved?.(state()); } }
           else {
@@ -330,7 +410,7 @@ export async function mountStreet(host, o) {
           const S = skyAt(o.hour ? o.hour() : 12);
           inside.R.light(S); renderer.toneMappingExposure = STREET.exposure;
           if (grade) { grade.uniforms.warm.value = 0.04; grade.uniforms.sat.value = 1.05; }
-          crowd.work(); drawInside(sdt, now);
+          crowd.work(); drawInside(sdt, now, dt);
           comp.render();
           if (PHONE && now - lastFree > 2000) { lastFree = now; uploadAndFree(renderer, cur); }
           raf = requestAnimationFrame(frame); return;
@@ -353,12 +433,20 @@ export async function mountStreet(host, o) {
         // people: everyone out of doors within sight, nearest first; the nearest few rigged
         crowd.work();
         const items = []; shown.length = 0;
+        const hour = hourNow(), youId = rig.mode === 'explore' ? null : target.id;
+        const headOf = (w) => { const b = B(w.id); return b ? headAt(w.agent.x, T.onTop(w.agent.x, w.agent.z), w.agent.z, STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), null) : null; };
+        const youHead = rig.mode === 'explore' ? { x: cam.position.x, y: cam.position.y, z: cam.position.z } : headOf(target);
         for (const w of walkers.all.values()) {
           if (w.inside != null || (rig.mode === 'pov' && w === target)) continue;
           const b = B(w.id); if (!b || !crowd.person(b)) continue;
           const a = w.agent, d = Math.hypot(a.x - cam.position.x, a.z - cam.position.z); if (d > STREET.drawDist) continue;
-          const y = T.onTop(a.x, a.z);
-          items.push({ b, x: a.x, y, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), d });
+          const y = T.onTop(a.x, a.z), tk = talks.of(w.id), pw = tk?.with != null ? walkers.get(tk.with) : null;
+          const with_ = pw && pw.inside == null && Math.hypot(pw.agent.x - a.x, pw.agent.z - a.z) < BODY.talk.dist * 2 ? pw : null; // the one they're talking to is here
+          if (with_ && still(w)) face(a, with_.agent, dt);
+          const settled = b.at != null && b.at === b.goal && still(w), pl = settled ? placeAt(b.at) : null;
+          const ctx = { activity: pl ? activityOf(b, pl, hour) : null, place: pl ? placeOf(plan, pl.id)?.key : null, talk: tk && (with_ || tk.with == null) ? tk : null };
+          const lookAt = with_ ? headOf(with_) : (w.id !== youId && youHead && Math.hypot(youHead.x - a.x, youHead.z - a.z) < BODY.look.player ? youHead : null);
+          items.push({ b, x: a.x, y, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), ctx, lookAt, d });
           shown.push({ w, x: a.x, y, z: a.z });
         }
         items.sort((p, q) => p.d - q.d);
@@ -393,6 +481,16 @@ export async function mountStreet(host, o) {
         target = w; rig.snap(); pin.visible = false; onMoved?.(state()); return true;
       },
       select(id) { picked = id ?? null; },
+      /**
+       * Act out an event ({ type, who: [actor, other?] }) for Watch: the two face each other and do what body_map says
+       * for that kind (a hand slipping toward a pocket, money handed over, an argument) for BODY.perform.seconds.
+       */
+      perform(ev) {
+        const [a, b] = ev?.who ?? []; if (a == null) return false;
+        talks.start(a, b ?? null, ev.type, o.world().tick, sclock + BODY.perform.seconds);
+        if (inside) talkIn(); else talkOut(); // pair them up now, even while the game is paused
+        return true;
+      },
       has(id) { const b = B(id); return !!b && !b.gone; },
       /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */
       setGait(g) {
@@ -415,7 +513,11 @@ export async function mountStreet(host, o) {
       get state() { return state(); },
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
-      debug: { plan, walkers, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy),
+      debug: { plan, walkers, talks, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+        /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
+        body: (id) => crowd.bodyOf(id),
+        joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
+        hips(id) { const r = crowd.rootOf(id), h = r?.getObjectByName('Hips'); if (!h) return null; const v = new THREE.Vector3(); h.getWorldPosition(v); return +v.y.toFixed(2); },
         /** where a ground point is on screen (client px) */
         screen(x, y, z) { const v = new THREE.Vector3(x, y, z).project(cam), r = el.getBoundingClientRect(); return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (1 - v.y) / 2 * r.height }; },
         /** stand whoever the camera is with at (x, z) facing heading, stopped (screenshots, UAT) */

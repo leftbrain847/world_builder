@@ -10,6 +10,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pbr, box, plane, building, clutter, awningTex, gradTex, rng, prepPerson, dress, outfit, capTextures, BUDGET, ASSET, signTex } from './street3d.js';
 import { makeTruck } from './street_truck.js';
 import { lookFor } from './street_cast.js';
+import { createBodies, POSE } from './body_pose.js';
 import { floorsHeight, blockRect } from './town_plan.js';
 
 export const TOWN_ART = {
@@ -529,9 +530,7 @@ function crowdMaterial() {
 }
 
 export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62],
-  // seated pose: thigh and shin directions (forward, up), hips above the seat (m), what the knees keep from a table top
-  // or a counter face (m), the furthest the thighs tip down and the least they reach forward (share of the thigh), feet off the floor (m)
-  sit: { thigh: [1, -0.08], shin: [0.12, -1], hip: 0.1, under: 0.16, knee: 0.1, maxDrop: 0.85, minReach: 0.25, floor: 0.04 } };
+  sit: POSE.sit }; // the seated pose lives with the other body layers (body_pose.js POSE)
 
 /**
  * The townsfolk: each being gets a model (street_cast.lookFor) and the same outfit in every view. parent: the group
@@ -573,47 +572,16 @@ export function createCrowd(parent, o) {
     const root = SkeletonUtils.clone(mod.gltf.scene); dress(root, pp.model, b.id);
     root.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; } });
     const mixer = new THREE.AnimationMixer(root), clip = (n) => mod.gltf.animations.find((a) => a.name === n) ?? mod.gltf.animations[0];
-    const walk = mixer.clipAction(clip('walk')), idle = mixer.clipAction(clip('idle')), run = mixer.clipAction(clip('run'));
-    for (const a of [walk, idle, run]) a.play();
-    walk.weight = 0; run.weight = 0; idle.weight = 1; mixer.setTime((b.id * 0.37) % 1 * clip('idle').duration);
-    parent.add(root); pp.near = { root, mixer, walk, idle, run, w: 0, r: 0 };
+    const walk = mixer.clipAction(clip('walk')), idle = mixer.clipAction(clip('idle')), run = mixer.clipAction(clip('run')), talk = mixer.clipAction(clip('talk'));
+    for (const a of [walk, idle, run, talk]) a.play();
+    walk.weight = 0; run.weight = 0; talk.weight = 0; idle.weight = 1; mixer.setTime((b.id * 0.37) % 1 * clip('idle').duration);
+    parent.add(root); pp.near = { root, mixer, walk, idle, run, talk, w: 0, r: 0, tk: 0 };
     return pp.near;
   }
   const tmp = new THREE.Object3D();
-  // there is no sit clip: thighs forward, shins down, hips lowered onto the seat (it.sit: the seat's height, m)
-  const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), dir = new THREE.Vector3(), qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion();
-  function aim(bone, child, want) {
-    bone.getWorldPosition(v1); child.getWorldPosition(v2); dir.subVectors(v2, v1).normalize();
-    qa.setFromUnitVectors(dir, want); bone.getWorldQuaternion(qb); qb.premultiply(qa);
-    bone.parent.getWorldQuaternion(qc); bone.quaternion.copy(qc.invert().multiply(qb)); bone.updateMatrixWorld(true);
-  }
-  // it.legs (interior_plan.legRoom): what's in front of the seat. Under a table the knees stay below its top; before a
-  // counter or the pew ahead they come no further than its face, and the shins tuck back so the feet stay on the floor.
-  const kp = new THREE.Vector3(), fp = new THREE.Vector3();
-  function sitPose(n, it) {
-    const r = n.root; r.updateMatrixWorld(true);
-    const bones = n.bones ??= (() => { const f = (k) => r.getObjectByName(k); const b = { hips: f('Hips'), lu: f('LeftUpLeg'), ll: f('LeftLeg'), lf: f('LeftFoot'), ru: f('RightUpLeg'), rl: f('RightLeg'), rf: f('RightFoot') }; return Object.values(b).every(Boolean) ? b : null; })();
-    if (!bones) return;
-    const S = C.sit, fwd = new THREE.Vector3(Math.sin(it.heading), 0, Math.cos(it.heading)), down = new THREE.Vector3(0, -1, 0);
-    bones.hips.getWorldPosition(v1); // the hips first (leg bends don't move them), so the hip joints' height is known
-    r.position.y += it.sit + S.hip * it.sc - v1.y; r.updateMatrixWorld(true);
-    const lg = it.legs, d0 = new THREE.Vector2(S.thigh[0], -S.thigh[1]).normalize();
-    for (const [u, l, f] of [[bones.lu, bones.ll, bones.lf], [bones.ru, bones.rl, bones.rf]]) {
-      u.getWorldPosition(v1); l.getWorldPosition(kp); f.getWorldPosition(fp);
-      const L = v1.distanceTo(kp), Sh = kp.distanceTo(fp), hipAhead = (v1.x - it.x) * fwd.x + (v1.z - it.z) * fwd.z;
-      let h = L * d0.x, drop = L * d0.y;
-      if (lg && Number.isFinite(lg.ahead)) {
-        if (lg.open) { const maxKnee = lg.top - S.under; if (v1.y - drop > maxKnee) { drop = Math.min(S.maxDrop * L, v1.y - maxKnee); h = Math.sqrt(L * L - drop * drop); } }
-        else { const room = lg.ahead - hipAhead - S.knee; if (h > room) { h = Math.max(S.minReach * L, room); drop = Math.sqrt(Math.max(0, L * L - h * h)); } }
-      }
-      aim(u, l, dir.copy(fwd).multiplyScalar(h).addScaledVector(down, drop).normalize().clone());
-      const kneeY = v1.y - drop;
-      let shin;
-      if (kneeY >= Sh) shin = fwd.clone().multiplyScalar(lg && !lg.open && Number.isFinite(lg.ahead) ? 0 : S.shin[0]).add(down).normalize();
-      else { const v = Math.max(0, kneeY - S.floor), back = Math.sqrt(Math.max(0, Sh * Sh - v * v)); shin = fwd.clone().multiplyScalar(-back).addScaledVector(down, v).normalize(); } // tucked back under the seat
-      aim(l, f, shin);
-    }
-  }
+  // what bodies do beyond the clips (sit, kneel, lie, hands at work, a head that turns): body_pose.js, from body_map.js
+  const bodies = createBodies(parent);
+  let clock = 0, lastT = null; // s: the street's own clock (stops when the game is paused), for the bodies' rhythms; the last frame's time (ms)
   return {
     /** The per-being record ({ model, near }), made (and its model loaded) on first sight. null until the manifest is in. */
     person(b) {
@@ -622,16 +590,24 @@ export function createCrowd(parent, o) {
       if (!pp) { pp = { model: lookFor(b, manifest.people), near: null }; per.set(b.id, pp); loadModel(pp.model); }
       return pp;
     },
+    /** Move the bodies' clock on by s seconds without the sim (screenshots of a rhythm: a cup raised, a broom swept). */
+    advanceClock(s) { clock += s; },
     /** Bake one queued pose (call once a frame, so loading never stalls the page). */
     work() { jobs.shift()?.(); },
+    /** What a rigged body is doing now: { body, layers: { name: weight } } (UAT, screenshots), or null. */
+    bodyOf(id) { const n = per.get(id)?.near; return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
     rootOf(id) { const pp = per.get(id); return pp?.near?.root?.visible ? pp.near.root : null; },
     /**
-     * Draw everyone: items [{ b, x, y, z, heading, speed, sc, sit? (seat height: sat down) }], nearest first; the first `near` of them are rigged.
+     * Draw everyone: items [{ b, x, y, z, heading, speed, sc, sit? (seat height: sat down), legs?, front?, bed?, lookAt?,
+     * ctx? (body_map.bodyFor's context: what the sim says they're doing) }], nearest first; the first `near` of them are
+     * rigged, and their bodies follow the behaviour (a clip and procedural layers).
      */
     draw(items, near, dt, t) {
+      clock += dt;
+      const settle = Math.min(0.1, Math.max(dt, lastT == null ? 0 : (t - lastT) / 1000)); lastT = t; // poses settle even while the game is paused
       for (const mod of models.values()) for (const im of mod.inst) im.count = 0;
-      for (const pp of per.values()) if (pp.near) pp.near.root.visible = false;
+      for (const pp of per.values()) if (pp.near) { pp.near.root.visible = false; bodies.hide(pp.near); }
       let nn = 0;
       for (const it of items) {
         const pp = per.get(it.b.id), mod = pp && models.get(pp.model); if (!mod) continue;
@@ -640,12 +616,17 @@ export function createCrowd(parent, o) {
           nn++;
           const n = nearOf(pp, mod, it.b); n.root.visible = true;
           n.root.position.set(it.x, it.y, it.z); n.root.rotation.y = it.heading; n.root.scale.setScalar(it.sc);
-          const k = Math.min(1, dt * 5);
+          const k = Math.min(1, settle * 5); // clip weights settle on the frame's real time, like the layers
           n.w += ((moving && !running ? 1 : 0) - n.w) * k; n.r += ((running ? 1 : 0) - n.r) * k;
-          n.walk.weight = n.w; n.run.weight = n.r; n.idle.weight = Math.max(0, 1 - n.w - n.r);
+          const body = bodies.behaviour({ ...it, ctx: { ...(it.ctx ?? {}), moving, running, seated: it.sit != null } });
+          n.tk += ((body.clip === 'talk' && !moving ? 1 : 0) - n.tk) * k;
+          const stand = Math.max(0, 1 - n.w - n.r);
+          n.walk.weight = n.w; n.run.weight = n.r; n.talk.weight = stand * n.tk; n.idle.weight = stand * (1 - n.tk);
           n.walk.timeScale = Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)); n.run.timeScale = Math.max(0.7, Math.min(1.6, it.speed / 3.4));
-          n.mixer.update(dt);
-          if (it.sit != null) sitPose(n, it); // seated: after the clip, bend the legs onto the seat
+          n.talk.timeScale = body.gesture ?? 1;
+          bodies.restore(n); n.mixer.update(dt);
+          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, settle, clock); // after the clip: the layers
+          n.body = body.name;
           continue;
         }
         const pose = moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;

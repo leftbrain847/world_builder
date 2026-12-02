@@ -49,6 +49,7 @@ export function createWalkers(plan, world, o = {}) {
     if (w.route && w.route.length > 1) { w.route.shift(); goTo(w.agent, w.route[0].x, w.route[0].z); return false; }
     w.route = null;
     if (w.ctl) { w.agent.fixed = true; return true; }
+    if (w.meeting) { w.agent.fixed = true; w.agent.dest = null; return false; } // at the talk: stand there
     settle(w, w.goal); return false;
   }
   const api = {
@@ -66,7 +67,8 @@ export function createWalkers(plan, world, o = {}) {
           if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise) continue;
           w.ctl = false;
         }
-        if (b.goal !== w.goal) { w.goal = b.goal; comeOut(w); need(w, b); continue; }
+        if (b.goal !== w.goal) { w.goal = b.goal; w.meeting = false; comeOut(w); need(w, b); continue; }
+        if (w.meeting) continue; // talking to someone out here: they stay until the talk ends (part)
         if ((w.route || w.wantRoute) && b.at === b.goal) {
           w.agent.pace = C.hurry;
           if (w !== target && eye && Math.hypot(w.agent.x - eye.x, w.agent.z - eye.z) > C.popDist) { if (w.dest) { w.agent.x = w.dest.x; w.agent.z = w.dest.z; } settle(w, b.goal); }
@@ -109,6 +111,21 @@ export function createWalkers(plan, world, o = {}) {
       if (at) { w.agent.x = at.x; w.agent.z = at.z; w.agent.heading = at.heading; }
       if (!on) w.ctl = true; // they stand where they came out until the sim sends them on
     },
+    /**
+     * Go and talk to someone: out of the door they're behind (if any), then walk to spot ({x, z, heading?}) and stand
+     * there until part(id); now: be there at once. Returns false when they can't (moving under your control, held indoors with you).
+     */
+    meet(id, spot, now = false) {
+      const w = all.get(id); if (!w || w.ctl || w.hold) return false;
+      comeOut(w); w.meeting = true; w.wantRoute = false;
+      const at = nearestWalkable(plan, spot.x, spot.z);
+      if (now) { w.route = null; Object.assign(w.agent, { x: at.x, z: at.z, dest: null, cruise: false, fixed: true }); if (spot.heading != null) w.agent.heading = spot.heading; return true; } // a cut to the scene (Watch): already there
+      follow(w, findPath(plan, w.agent, at).slice(1), 'walk');
+      if (!w.route) w.agent.fixed = true;
+      return true;
+    },
+    /** The talk is over: back indoors (or to their spot) as the sim has them. */
+    part(id) { const w = all.get(id); if (!w?.meeting) return; w.meeting = false; settle(w, w.goal); if (w === target) w.inside = null; },
     /** Walk, Run or Stop for the followed person. Walk/Run with nowhere to go keeps going ahead. */
     gait(g) {
       const w = target; if (!w) return;

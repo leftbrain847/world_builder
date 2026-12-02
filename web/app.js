@@ -115,7 +115,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     if (eraEv && world.eras?.length) { const c = world.eras[world.eras.length - 1]; if (catching) pendingEra = c; else openEpilogue(c); }
     const big = fresh.filter((e) => e.weight >= CFG.slowDownWeight);
     if (big.length) {
-      { const ev = big[big.length - 1]; toast(ev.text, false, (ev.who ?? []).find((id) => B(id) && !B(id).gone && B(id).age >= world.tuning.life.adultAge)); }
+      { const ev = big[big.length - 1]; toast(ev.text, false, (ev.who ?? []).find((id) => B(id) && !B(id).gone && B(id).age >= world.tuning.life.adultAge), ev); }
       if (speed > 1) setSpeed(1);
     } else {
       const me = world.possessed != null ? B(world.possessed) : null;
@@ -260,7 +260,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
           street?.select(id);
         },
       }))
-        .then((s) => { if (tok !== streetSeq) s.dispose(); else { street = s; s.setInvert(flip.x, flip.y); s.select(sel?.kind === 'being' ? sel.id : null); if (wantMode && wantMode !== 'city') s.setMode(wantMode); wantMode = null; if (viewMode === 'city') s.setPaused(true); showViewButtons(); } })
+        .then((s) => { if (tok !== streetSeq) s.dispose(); else { street = s; s.setInvert(flip.x, flip.y); playAct(); s.select(sel?.kind === 'being' ? sel.id : null); if (wantMode && wantMode !== 'city') s.setMode(wantMode); wantMode = null; if (viewMode === 'city') s.setPaused(true); showViewButtons(); } })
         .catch((err) => { console.warn('street view unavailable', err); if (tok !== streetSeq) return; $('#streetwait').hidden = true; setView('city'); toast(`The street didn't load: ${String(err?.message || err).slice(0, 80)}`); }); // the reason shows, for UAT reports
     }
   }
@@ -316,6 +316,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
   document.querySelectorAll('#lift button').forEach((b) => b.addEventListener('click', () => street?.raise(Number(b.dataset.dir))));
 
   /** "Walk with them": go down to the street behind this person (or through their eyes, if that's the view) */
+  let pendingAct = null; // an event to act out once the street is up (Watch)
+  function playAct() { if (pendingAct && street) { street.perform?.(pendingAct); pendingAct = null; } }
   function walkWith(b) { if (!b) return; if (sheet && matchMedia(CFG.phoneQuery).matches) setSheet(0); setView(viewMode === 'pov' ? 'pov' : 'behind', b); } // phones: tuck the panel so the street is full screen
   document.querySelectorAll('#views button').forEach((bt) => bt.addEventListener('click', () => setView(bt.dataset.v)));
   { const b = import.meta.env.VITE_BUILD; $('#build').textContent = b || ''; $('#build').hidden = !b; if (b) console.info('World Builder', b); } // build stamp for UAT
@@ -886,11 +888,14 @@ import { boomtown as lens } from '../lens/boomtown.js';
   });
 
   let toastTimer;
-  /** A short message. watch: a being id, to offer a Watch button that drops you onto the street behind them. */
-  function toast(text, hand, watch) {
+  /**
+   * A short message. watch: a being id, to offer a Watch button that drops you onto the street behind them; ev: the
+   * event, which they then act out there (body_map.js: a hand slipping toward a pocket, money handed over, a quarrel).
+   */
+  function toast(text, hand, watch, ev) {
     const el = $('#toast');
     el.textContent = text; el.classList.toggle('hand', !!hand);
-    if (watch != null && STREET_OK) { const bt = document.createElement('button'); bt.className = 'towatch'; bt.textContent = 'Watch'; bt.addEventListener('click', () => { el.classList.remove('on'); walkWith(B(watch)); }); el.append(' ', bt); }
+    if (watch != null && STREET_OK) { const bt = document.createElement('button'); bt.className = 'towatch'; bt.textContent = 'Watch'; bt.addEventListener('click', () => { el.classList.remove('on'); pendingAct = ev ?? null; walkWith(B(watch)); playAct(); }); el.append(' ', bt); }
     el.classList.add('on');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('on'), watch != null ? CFG.watchToastMs : 4200);
   }
