@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:pages": "vite build --base ./ --outDir dist/pages",
+    "build:pages": "VITE_INSPECT=1 vite build --base ./ --outDir dist/pages",
     "build:play": "VITE_TARGET=play vite build && node scripts/check-play-bundle.mjs",
     "build:demo": "vite build -c demo/vite.config.ts && node demo/inline.mjs && node demo/check-clip.mjs",
     "snapshot": "npm run build:demo && node demo/snapshot.mjs",

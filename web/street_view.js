@@ -615,6 +615,8 @@ export async function mountStreet(host, o) {
         crowdModels: () => crowd.modelRoots(),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
         body: (id) => crowd.bodyOf(id),
+        /** the rigged model root of someone drawn near now, or null (the character inspector's live read) */
+        rootOf: (id) => crowd.rootOf(id),
         joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
         hips(id) { const r = crowd.rootOf(id), h = r?.getObjectByName('Hips'); if (!h) return null; const v = new THREE.Vector3(); h.getWorldPosition(v); return +v.y.toFixed(2); },
         /** where a ground point is on screen (client px) */
