@@ -54,7 +54,7 @@ export const STREET = {
   lift: { max: 2, accel: 0.5, release: 0.35, nudge: 0.25, nudgeRate: 7, maxDt: 0.02, damp: 6, tap: 0.12 },
   // zoom: held +/- zoom smoothly at `rate` (log units per second, eased in over accel s); one per camera mode, remembered
   zoom: { rate: 0.9, accel: 0.3, maxDt: 0.05 },
-  convertPinchMs: 900, // a second finger this soon after a stick touch that hasn't moved turns both into a pinch
+  convertPinchMs: 900, // a second finger on the stick's side this soon after a stick touch that hasn't moved turns both into a pinch
   talkTries: [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 3.14], talkSnap: 0.15, // rad round the other to look for open ground to stand on; how far off it may be (m)
 };
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -179,7 +179,7 @@ export async function mountStreet(host, o) {
       const t = { x: e.clientX, y: e.clientY, role, down: { x: e.clientX, y: e.clientY }, moved: false, at: performance.now() };
       if (role === 'look' && stickId != null) { // a second finger: if the stick touch is fresh and still, both are a pinch (zoom works anywhere)
         const st = touches.get(stickId);
-        if (st && !st.moved && t.at - st.at < STREET.convertPinchMs) { stickUp(); st.role = 'look'; }
+        if (st && !st.moved && t.at - st.at < STREET.convertPinchMs && onStickSide(lx, r.width, prefs)) { stickUp(); st.role = 'look'; } // both fingers on the stick's side: a pinch; a thumb on each side stays stick + look
       }
       touches.set(e.pointerId, t); el.setPointerCapture?.(e.pointerId);
       if (role === 'stick') { stickId = e.pointerId; stick.start(lx, ly); drawStick(); stickEl.classList.add('on'); return; }
