@@ -23,6 +23,10 @@ export const RIDE = {
   pinY: 0.02,
   buildMs: 6, // ms a frame spent building the lane network until it's done
   pose: true, // draw the climb pose (false: the idle clip, for comparing)
+  // climbing with the move stick: on the rungs, up/down on the stick climbs at that share of the ladder's speed and
+  // letting go holds you there; getting on and off the ladder plays out by itself. back: below this (pushed the other
+  // way) you climb back down to where you started, and step off
+  stickClimb: { dead: 0.08 },
 };
 
 /**
@@ -50,6 +54,20 @@ export function createRide(o) {
   const verbs = defaultVerbs();
   const stripes = crosswalks(parent, plan);
   let aboard = null, pending = null, before = 'behind';
+  let climbRate = null; // the stick on a ladder this frame: -1..1 (up the ladder +), or null (no stick: the climb plays itself)
+  const manualClimb = () => !!o.stickClimb?.(); // with the move stick, you climb; with tapping, a climb plays by itself
+  /**
+   * One step of a climb under the stick. The rungs move only while the stick is held (forward = the way the climb
+   * goes, stick up = up the ladder); pushing back far enough returns you to where you started. Returns the climb's dt.
+   */
+  function climbDt(a, dt) {
+    const c = a.climb, l = c.ladder, rise = l.top - l.base, up = c.dir === 'up';
+    const t0 = up ? CLIMB.mount : CLIMB.stepTime, t1 = t0 + rise / (up ? CLIMB.up : CLIMB.down); // the rung stretch
+    const r = climbRate ?? 0, go = (up ? r : -r), live = Math.abs(r) > RIDE.stickClimb.dead;
+    if (c.time >= t0 && c.time <= t1) { if (live) c.back = go < 0; return live ? dt * go : 0; } // on the rungs: you climb
+    if (c.time < t0 && c.back) return -dt; // backing off the ladder where you got on
+    return dt; // getting on, or stepping off at the far end
+  }
   const me = () => o.target()?.agent ?? null;
   const seatOf = (v, a) => v.seatOf?.[a.id] ?? 0;
   /** Where a seat is in the world. */
@@ -148,6 +166,7 @@ export function createRide(o) {
       if (pick?.v && offer('vehicle', pick.v)) return true;
       if (a && (a.climb || (a.level ?? 0) > 0)) { // up a ladder or on a roof: taps walk the roof
         if (a.climb) return true;
+        if (o.stickClimb?.()) return true; // with the stick, the stick walks the roof: a tap only opens menus (as on the street)
         const g = pickGround(cam, ndc, a.y); if (g) roofWalk(g.x, g.z);
         return true;
       }
@@ -162,6 +181,9 @@ export function createRide(o) {
       return false;
     },
     act,
+    /** The stick on a ladder this frame: rate -1..1, stick up = up the ladder (held at 0: you stop on the rungs). */
+    climbInput(rate) { climbRate = Math.max(-1, Math.min(1, rate)); },
+    get driving() { return aboard?.role === 'driver'; },
     /** The pedal and steering pad: throttle and steer -1..1 (both 0: coast). */
     pad(throttle, steer) { if (aboard?.role === 'driver') traffic.steer(aboard.v, throttle, steer); },
     /** Stop: brake the car you drive. true = handled. */
@@ -175,7 +197,14 @@ export function createRide(o) {
       for (const w of walkers.all.values()) if (w.inside == null && !w.hold && !aloft(w.agent)) feet.push(w.agent);
       if (ready) { const { arrived } = traffic.step(dt, { agents: feet, eye }); if (aboard && arrived.includes(aboard.v)) { o.pin?.(null); changed(); } }
       if (a) {
-        one[0] = a; const done = stepClimbers(one, dt, CLIMB);
+        one[0] = a;
+        let cdt = dt;
+        if (a.climb && manualClimb()) {
+          cdt = climbDt(a, dt);
+          if (a.climb.time + cdt <= 0) { const c = a.climb, { foot, landing } = ladderEnds(c.ladder, CLIMB), at = c.dir === 'up' ? foot : landing; a.climb = null; a.x = at.x; a.z = at.z; a.y = c.dir === 'up' ? c.ladder.base : (c.ladder.topBounds?.y ?? c.ladder.top); a.moving = false; a.fixed = true; cdt = 0; changed(); } // backed off where you started
+        }
+        climbRate = null;
+        const done = a.climb ? stepClimbers(one, cdt, CLIMB) : [];
         if (done.length) { a.fixed = true; changed(); }
         if (aboard) { const s = seatWorld(aboard.v, seatOf(aboard.v, a)); a.x = s.x; a.z = s.z; a.heading = aboard.v.heading; }
         if (pending) {

@@ -9,6 +9,7 @@ import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { TOWN } from './town_plan.js';
 import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js';
+import { nextWallMode, wallModeOf } from './walls.js';
 
 {
   // ------------------------------------------------------------ config (reconfigure here)
@@ -272,7 +273,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
       import('./street_view.js').then(({ mountStreet }) => mountStreet(el, {
-        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, stick: stickPrefs, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
+        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, stick: stickPrefs, walls: wallMode, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
         streetsX: STREETS.x, streetsY: STREETS.y, short: SHORT, // the real town, as the City view draws it
         hour: () => hourOf(world.tick) + (world.tick % 6) / 6,
         onDoor: (d) => openDoor(d),
@@ -334,6 +335,14 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   /** Walk / Run / Stop for whoever you're moving on the street. */
   function showGait(s) { showPad(s); document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
   document.querySelectorAll('#gait button').forEach((b) => b.addEventListener('click', () => { street?.setGait(b.dataset.g); showGait(street?.state); }));
+  // Walls Up / Cutaway / Down (web/walls.js), like The Sims: one button cycles them; kept on this device like the flip setting
+  let wallMode = 'up';
+  try { wallMode = wallModeOf(localStorage.getItem(CFG.storageKey + '.walls')); } catch {}
+  const WALL_WORDS = { up: 'up', cutaway: 'cutaway', down: 'down' }, WALL_ICONS = { up: 'wallsup', cutaway: 'wallscut', down: 'wallsdown' };
+  function showWalls() { const b = $('#wallsbtn'); if (!b) return; b.dataset.w = wallMode; b.setAttribute('aria-label', `Walls: ${WALL_WORDS[wallMode]}`); b.title = `Walls: ${WALL_WORDS[wallMode]}`; b.innerHTML = ic(WALL_ICONS[wallMode]); b.hidden = !STREET_OK; }
+  function setWalls(m) { wallMode = wallModeOf(m); try { localStorage.setItem(CFG.storageKey + '.walls', wallMode); } catch {} street?.setWalls(wallMode); city?.setWalls?.(wallMode); showWalls(); }
+  $('#wallsbtn')?.addEventListener('click', () => { setWalls(nextWallMode(wallMode)); toast(`Walls ${WALL_WORDS[wallMode]}`, true); });
+  showWalls();
   // Control settings: flip the drag left/right and up/down (kept on this device)
   let flip = { x: false, y: false };
   try { flip = { ...flip, ...JSON.parse(localStorage.getItem(CFG.storageKey + '.flip') || '{}') }; } catch {}
@@ -353,6 +362,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       { label: lbl('x', 'Left / right'), run: () => { setFlip({ ...flip, x: !flip.x }); openControls(); } },
       { label: lbl('y', 'Up / down'), run: () => { setFlip({ ...flip, y: !flip.y }); openControls(); } },
       { label: `Driving pad: ${padOn ? 'on' : 'off'}`, run: () => { setPadOn(!padOn); openControls(); } },
+      { label: `Walls: ${WALL_WORDS[wallMode]}`, run: () => { setWalls(nextWallMode(wallMode)); openControls(); } },
     ]);
   }
   // Driving: tap a spot on the road to drive there; the pad (pedals and steering, held down) is optional, kept on this device
@@ -1119,7 +1129,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     // the city in the street's art (city_art.js) shares the street's asset folder, so like the street it sits behind
     // build-time constants: the Play and demo bundles never contain it and keep the light city (city3d.js)
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
-      made = import('./city_art.js').then(({ createCityArt }) => createCityArt($('#mapwrap'), world, { ...opts3d, base: `${import.meta.env.BASE_URL}street/` }))
+      made = import('./city_art.js').then(({ createCityArt }) => createCityArt($('#mapwrap'), world, { ...opts3d, walls: wallMode, base: `${import.meta.env.BASE_URL}street/` }))
         .catch((err) => { console.warn('art city unavailable, using the light city', err); return light(); });
     } else made = light();
     made.then((c) => {
