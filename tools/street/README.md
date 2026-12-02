@@ -111,11 +111,15 @@ built here and loaded only when the designer opens or someone wears a design; th
   negative is an alias (`targetAlias`). Composites (`COMPOSITE` in `cast.py`) turn MakeHuman's macro blends (height,
   weight, muscle, age, gender, proportions, bust) into plain deltas; `synth/ear-elf` is built in `build_human.py`.
   The mesh extras carry each target's joint moves; POSITION is the canonical base (int16, the node's scale).
-- **Body map** `people/<name>/<name>.map.bin` (16 KB): each body vertex's base-mesh vertex (`build_human.py` writes
-  `_MHREF`/`_MHW` on every mesh; `pack_people.mjs` keeps the body's, drops the rest and lists the meshes in
-  `<name>.json`). Garments, hair, brows and eyes are fitted to the body at load (`web/character/fit.js`: the nearest
-  skin vertices, inverse-distance weights), so a morph reaches them as MakeHuman's own fit would, and any garment in
-  town can be refitted to anyone through the base mesh (the wardrobe: `build.js` loads it from its owner).
+- **Map** `people/<name>/<name>.map.bin` (about 100 KB a person): for every vertex of every packed mesh, its base-mesh
+  vertex (the body) or MakeHuman's own fit (a garment, hair, brows, eyes: three reference vertices from the `.mhclo`,
+  two int8 weights, the third is what is left). `build_human.py` writes them as `_MHREF`/`_MHW`; `pack_people.mjs`
+  strips them from the glTF, and `pack_people.mjs --maps <names>` writes the map from a fresh, deterministic optimize of
+  the build (same vertex order, checked). A reference on one of MakeHuman's helper vertices (the tights and skirt
+  helpers many garments are fitted to) is moved to the nearest body vertex: the library moves body vertices only.
+  A morph reaches every garment as MakeHuman fits it, so clothes follow every shape, and any garment in town can be
+  refitted to anyone through the base mesh (the wardrobe: `build.js` loads it from its owner). A mesh without a map
+  is fitted to the body at load (`web/character/fit.js`).
 - **Pack**: `GLTF_TRANSFORM=<gltf-transform v4.5.1> node tools/street/pack_people.mjs [names]` (optimize, 8-bit masks,
   strip the map, prune), `node tools/street/pack_people.mjs --lib`, then `speck_push.mjs` and `phone_assets.py` as above.
 - **Closets** (`CLOSET` in `cast.py`, `cast.py closet_<slot>`): garments nobody in town wears (more hair, horns, robes,
