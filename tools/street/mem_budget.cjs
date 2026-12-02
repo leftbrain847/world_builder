@@ -1,5 +1,6 @@
 // Phone memory budget test (iPhone 13 profile). Walks city -> select -> "Walk with" -> city -> someone else -> Eyes -> into the
-// diner and out again (ROOMS=4 times, the first a warm-up; fails if the heap keeps growing) -> city, then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
+// diner and out again (ROOMS=4 times, the first a warm-up; fails if the heap keeps growing) -> Explore, the ghost floats
+// through the diner's wall into its room and out again (GHOSTS=4 times, the first a warm-up, the same leak check) -> city, then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
 // memory on its own and getContext('2d') starts returning null), if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
 // and depth buffers not included) goes over the budget or the JS heap keeps growing (a leak).
 // iOS Safari kills a page that holds too much memory ("A problem repeatedly occurred"); this is the guard against that.
@@ -14,7 +15,7 @@ const ID = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.config.json'), 'utf8'
 const BUDGET = Number(process.argv[2] || 350);
 const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing stores
 // leak check: GC passes before each reading, warm-up room visits not counted, allowed growth after warm-up
-const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8) };
+const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8), ghosts: Number(process.env.GHOSTS ?? 4) };
 // the walk: how many spots (at least min), how long to stay at each (ms), allowed heap and GPU growth (MB), how
 // far from the person picked at a spot the camera stands (m), how many people out of doors to wait for, and how long the town may run (4x) to get them out (ms)
 const WALK = { spots: Number(process.env.WALK_SPOTS ?? 10), min: 6, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), gpuMb: Number(process.env.WALK_GPU_MB || 8), off: 3, busy: 16, busyWaitMs: 90000 };
@@ -58,6 +59,18 @@ server.listen(0, '127.0.0.1', async () => {
       await room('out'); await p.waitForTimeout(3000); if (await isIn()) errs.push(`room cycle ${c + 1}: did not come out`); const o2 = await snap(`room ${c + 1} out`);
       // the first visit warms caches (shaders, shared materials), so growth is measured from the second visit on
       if (c === MEM.warmRooms) r0 = o2; else if (c > MEM.warmRooms) { const g = (o2.heap - r0.heap) / 1048576; console.log(`heap growth over ${c - MEM.warmRooms} more room visits: ${g.toFixed(1)} MB`); if (g > MEM.roomLeakMb) errs.push(`heap grew ${g.toFixed(1)} MB over room visits (leak)`); }
+    }
+    // the Explore ghost through the diner's front wall into its room and back out: built on the way in, freed on the way out
+    if (MEM.ghosts > 0) {
+      await p.evaluate(() => document.querySelector('#views [data-v="explore"]').click()); await p.waitForTimeout(2000);
+      const ghost = (where) => p.evaluate((where) => { const D = window.__wb.street.debug, id = D.plan.places.find((q) => q.key === 'diner').id, f = D.ghostFrames.find((q) => q.id === id);
+        const r = f.rect, q = f.toStreet((r.minX + r.maxX) / 2, where === 'in' ? (r.minZ + r.maxZ) / 2 : r.maxZ + 2.5); D.ghostTo(q.x, q.z); }, where);
+      let g0 = null;
+      for (let c = 0; c < MEM.ghosts; c++) {
+        await ghost('in'); await p.waitForTimeout(4000); if (!(await isIn())) errs.push(`ghost cycle ${c + 1}: did not float into the room`); await snap(`ghost ${c + 1} inside`);
+        await ghost('out'); await p.waitForTimeout(3000); if (await isIn()) errs.push(`ghost cycle ${c + 1}: did not float out`); const o2 = await snap(`ghost ${c + 1} out`);
+        if (c === MEM.warmRooms) g0 = o2; else if (c > MEM.warmRooms) { const g = (o2.heap - g0.heap) / 1048576; console.log(`heap growth over ${c - MEM.warmRooms} more ghost visits: ${g.toFixed(1)} MB`); if (g > MEM.roomLeakMb) errs.push(`heap grew ${g.toFixed(1)} MB over ghost room visits (leak)`); }
+      }
     }
     await p.evaluate(() => document.querySelector('#views [data-v="city"]').click()); await p.waitForTimeout(3000); let e = await snap('city again');
     const heap0 = e.heap;

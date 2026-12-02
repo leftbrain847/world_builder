@@ -38,7 +38,7 @@ export const STREET = {
   ring: { r: 0.42, color: 0xd9b45b },
   pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
   // inside a place (interior_view.js): a fade between the street and the room, who's drawn rigged, how seats are tapped
-  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7 }, // rise: m the chase camera climbs when the walls pull it in close
+  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7, ghostWall: 0.3 }, // ghostWall: m the Explore ghost's eye keeps inside the walls // rise: m the chase camera climbs when the walls pull it in close
   sittable: ['sit', 'pray', 'drink', 'work'], // spot verbs with a seat you can take
   // bodies (body_map.js decides what they do): where a head is (m above the feet standing, above the seat sitting),
   // how fast someone turns to face whoever they're talking to (rad/s)
@@ -487,7 +487,8 @@ export async function mountStreet(host, o) {
           const me = inside.me, drop = inside.seat ? -STREET.inside.seatedDrop : 0;
           tp = { x: me.x, y: drop, z: me.z, heading: me.heading };
           const room = inside.R.room;
-          const f = rig.update(tp, dt, me.ghost ? (q) => ({ x: q.x, y: Math.max(STREET.groundEye, q.y), z: q.z }) : (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q, 0.25, STREET.inside.rise));
+          const gx = room.size.w / 2 - STREET.inside.ghostWall, gz = room.size.d / 2 - STREET.inside.ghostWall; // the ghost's eye stays in the room while it's in it (past the walls is empty)
+          const f = rig.update(tp, dt, me.ghost ? (q) => ({ x: Math.max(-gx, Math.min(gx, q.x)), y: Math.max(STREET.groundEye, q.y), z: Math.max(-gz, Math.min(gz, q.z)) }) : (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q, 0.25, STREET.inside.rise));
           cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
           const fov = rig.fov(STREET.inside.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
           const S = skyAt(o.hour ? o.hour() : 12);
@@ -624,6 +625,8 @@ export async function mountStreet(host, o) {
         freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
         /** hold the camera where fn says each frame (() => { pos: {x, y, z}, look: {x, y, z} }), or null to give it back (screenshots) */
         view(fn) { shot = typeof fn === 'function' ? fn : null; },
+        /** Explore: put the ghost at street point (x, z), mapped into the room's frame while it is in one (tests). */
+        ghostTo(x, z) { if (inside?.me.ghost) { const f = frameOf(inside.id), q = f.toRoom(x, z); inside.me.x = q.x; inside.me.z = q.z; inside.me.steerV = 0; } else { explorer.x = x; explorer.z = z; explorer.steerV = 0; } },
         put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
       dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); stickEl.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
