@@ -27,6 +27,8 @@ export const MARKUP = `
       <button id="wallsbtn" class="glass" aria-label="Walls: up" data-w="up" hidden>${ic('wallsup')}</button>
       <button id="cleanbtn" class="glass" aria-label="Clear the display" aria-pressed="false">${ic('eye')}</button>
       <div id="gait" class="glass seg" role="group" aria-label="Movement" hidden><button data-g="walk" class="on" aria-pressed="true">Walk</button><button data-g="run" aria-pressed="false">Run</button><button data-g="stop" aria-pressed="false">Stop</button></div>
+      <div id="zbar" class="glass seg" role="group" aria-label="Zoom" hidden><button data-z="1" aria-label="Zoom in">${ic('plus')}</button><button data-z="-1" aria-label="Zoom out">${ic('minus')}</button></div>
+      <button id="mmbtn" class="glass" aria-label="Map" aria-pressed="false" hidden>${ic('pin')}</button>
       <div id="lift" class="glass seg" role="group" aria-label="Height" hidden><button data-dir="1" aria-label="Rise">▲</button><button data-dir="-1" aria-label="Sink">▼</button></div>
       <div id="streetmenu" class="glass" role="dialog" aria-label="Choices" hidden></div>
       <div id="pad" role="group" aria-label="Driving" hidden><div class="glass seg"><button data-steer="-1" aria-label="Steer left">◀</button><button data-steer="1" aria-label="Steer right">▶</button></div><div class="glass seg pedals"><button data-t="1" aria-label="Go">▲</button><button data-t="-1" aria-label="Brake, then reverse">▼</button></div></div>

@@ -30,7 +30,7 @@ export function mapToWorld(px, py, at, s, rot, cx, cy) {
  * The map's turn for a view heading h (radians as nav.js: 0 faces +z, PI/2 faces +x): turning with you puts what's
  * ahead at the top (screen -y); north-up keeps -z at the top.
  */
-export const mapTurn = (h, north) => (north ? 0 : Math.PI - h);
+export const mapTurn = (h, north) => (north ? 0 : h + Math.PI);
 
 /**
  * Mount the minimap. host: the street view's element. o: { plan, small, prefs ({ on, north }), names: [{ id, x, z,
@@ -82,8 +82,7 @@ export function createMinimap(host, o, C = MINIMAP) {
     g.fillStyle = C.colors.you; g.beginPath(); g.arc(0, 0, 3.5, 0, Math.PI * 2); g.fill();
     g.restore();
     // north mark on the rim, and the rim
-    const nx = cx + Math.sin(-rot + Math.PI) * 0 , na = rot; // north (-z) on screen: rotate (0, -1) by rot
-    const ny = { x: cx + Math.sin(na) * (D / 2 - 8), y: cy - Math.cos(na) * (D / 2 - 8) }; void nx;
+    const ny = { x: cx + Math.sin(rot) * (D / 2 - 8), y: cy - Math.cos(rot) * (D / 2 - 8) }; // north (-z) on screen
     g.fillStyle = C.colors.north; g.font = C.names.font; g.fillText('N', ny.x, ny.y);
     g.strokeStyle = C.colors.ring; g.lineWidth = 1.5; g.beginPath(); g.arc(cx, cy, D / 2 - 1, 0, Math.PI * 2); g.stroke();
     return true;
