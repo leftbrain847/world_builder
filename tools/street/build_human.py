@@ -58,6 +58,66 @@ if HR:
 bones, weights = H.rig('cmu_mb')
 proxies = [Proxy(os.path.join(spec['assets'], p['file']), H) for p in spec['proxies']]
 deleted = set().union(*[p.delete for p in proxies]) if proxies else set()
+
+from mathutils.bvhtree import BVHTree
+def vnormals(V, F):
+    n = np.zeros_like(V)
+    for f in F:
+        c = np.cross(V[f[1]] - V[f[0]], V[f[2]] - V[f[0]])
+        for i in f: n[i] += c
+    return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
+def adjacency(F):
+    adj = {}
+    for f in F:
+        for i in f: adj.setdefault(i, set()).update(f)
+    return adj
+COVER = {'reach': 0.03, 'back': 0.02, 'cos': 0.3, **spec.get('cover', {})}
+def under_cloth(P, N, p):
+    """How far each point (P, normals N) lies behind garment p's surface along its own normal (m; negative = in front
+    of it), or nan where p is not over it: a ray cast outward from `back` m inside the point, at most `reach` m beyond
+    it, whose hit face looks the same way as the point (so a bare arm is not claimed by the torso it hangs beside)."""
+    tree = BVHTree.FromPolygons([tuple(x) for x in p.v], [tuple(f) for f in p.obj.f])
+    off = np.full(len(P), np.nan); dots = np.zeros(len(P))
+    for i in range(len(P)):
+        hit = tree.ray_cast(Vector(P[i] - N[i] * COVER['back']), Vector(N[i]), COVER['reach'] + COVER['back'])
+        if hit[0] is not None: off[i] = hit[3] - COVER['back']; dots[i] = hit[1].dot(Vector(N[i]))
+    near = ~np.isnan(off) & (np.abs(off) < 0.015)
+    sg = 1.0 if not near.any() or (dots[near] >= 0).mean() >= 0.5 else -1.0  # the garment's winding, by majority
+    return np.where(~np.isnan(off) & (dots * sg > COVER['cos']), off, np.nan)
+
+# ---------------- layered garments at the waist: where one garment is worn over another (a sweater over trousers, or
+# trousers over a tucked shirt; `layer` in the spec, higher = outer), the inner one's band under the outer sinks to sit
+# `margin` m behind it (LAY, or spec `layers`), so the two never interleave when the hips move (the trouser waistband shredding through a
+# sweater). The sink eases out over `layer_ramp` rings beyond the overlap, on the inner garment's visible part.
+LAY = {'margin': 0.006, 'min': 0.003, 'cap': 0.03, 'ramp': 2, 'reach': 0.03, 'lateral': 0.004, **spec.get('layers', {})}
+LAYERED = [(p, ps) for p, ps in zip(proxies, spec['proxies']) if 'layer' in ps]
+for p, ps in LAYERED:
+    outer = [q for q, qs in LAYERED if qs['layer'] > ps['layer']]
+    if not outer: continue
+    gn = vnormals(p.v, p.obj.f); sink = np.zeros(len(p.v)); mg = ps.get('layer_margin', LAY['margin'])  # per inner garment
+    for q in outer:
+        off = under_cloth(p.v, gn, q); ok = ~np.isnan(off)
+        sink[ok] = np.maximum(sink[ok], np.clip(mg - off[ok], LAY['min'], LAY['cap']))
+    adj = adjacency(p.obj.f); ring = {i for i in np.flatnonzero(sink > 0)}; seen = set(ring); val = sink.copy()
+    for r in range(1, LAY['ramp'] + 1):
+        nxt = {j for i in ring for j in adj.get(i, ()) if j not in seen}
+        for j in nxt: val[j] = max(sink[i] for i in adj[j] if i in ring) * (1 - r / (LAY['ramp'] + 1))
+        for j in nxt: sink[j] = val[j]
+        seen |= nxt; ring = nxt
+    p.v = p.v - gn * sink[:, None]
+    # what the rays miss (belt loops, a waistband's rim: faces turned up or down) is pushed straight in under the outer
+    # garment's nearest surface point, when it lies over that point (sideways offset under `lateral` m)
+    fix = 0
+    for q in outer:
+        tq = BVHTree.FromPolygons([tuple(x) for x in q.v], [tuple(f) for f in q.obj.f]); qn = vnormals(q.v, q.obj.f)
+        cen = q.v.mean(0); sg = 1.0 if np.mean(np.einsum('ij,ij->i', q.v - cen, qn) > 0) >= 0.5 else -1.0
+        for i in range(len(p.v)):
+            co, fn, _, d = tq.find_nearest(Vector(p.v[i]), LAY['reach'])
+            if co is None: continue
+            n = np.array(fn) * sg; s = float((p.v[i] - np.array(co)) @ n)  # >0: the inner point is outside the outer
+            if s > -mg and d * d - s * s < LAY['lateral'] ** 2:
+                p.v[i] = p.v[i] - n * min(LAY['cap'], s + mg); fix += 1
+    print('layer', ps.get('name'), 'under', [qs.get('name') for q, qs in LAYERED if qs['layer'] > ps['layer']], 'sunk verts', int((sink > 0).sum()), 'max mm', round(float(sink.max()) * 1000, 1), 'pushed in', fix)
 # The whole body, under clothing too: the proxies' delete lists cover everything a garment hides, and deleting it left
 # the body as head, hands and feet, so a loose collar, cuff or hem opened onto a void. Keep every face at its true
 # shape. Each garment instead gets a shrink mask over the body's vertices (exported as the body attribute
@@ -77,45 +137,66 @@ def rings_in(cover, adj):
     return depth
 if spec.get('full_body'):
     deleted = set()
-    adj = {}
-    for k in H.body_faces:
-        f = H.base.f[k]
-        for i in f: adj.setdefault(i, set()).update(f)
+    adj = adjacency([H.base.f[k] for k in H.body_faces])
     amt = np.full(len(BODY_V), float(spec.get('under_shrink', 0.0)))
     for b, extra in spec.get('under_shrink_bone', {}).items():
         if b in weights: vw = weights[b]; amt[vw[:, 0].astype(int)] += extra * vw[:, 1]
     ramp = max(1, spec.get('under_ramp', 3))
     from scipy.spatial import cKDTree
-    nrm = np.zeros_like(BODY_V)
-    for k in H.body_faces:
-        f = H.base.f[k]; n = np.cross(BODY_V[f[1]] - BODY_V[f[0]], BODY_V[f[2]] - BODY_V[f[0]])
-        for i in f: nrm[i] += n
-    nrm /= np.maximum(np.linalg.norm(nrm, axis=1, keepdims=True), 1e-9)
+    nrm = vnormals(BODY_V, [H.base.f[k] for k in H.body_faces])
     margin = spec.get('under_margin', 0.0)
+    # what each garment covers: its .mhclo delete list where it has one, and (for cloth, `cover_names`) every body
+    # vertex the garment's surface lies over (under_cloth). Many community garments ship no delete list at all, and the
+    # delete lists that exist stop short of the cloth's edge, so skin they leave out poked through in single specks.
+    import re
+    CN = re.compile(spec.get('cover_names', '^(suit|shirt|shoes|hat)'))
+    COV = {}
+    for p, ps in zip(proxies, spec['proxies']):
+        nm = ps.get('name', p.name); off = under_cloth(BODY_V, nrm, p) if CN.match(nm) else np.full(len(BODY_V), np.nan)
+        cov = set(np.flatnonzero(~np.isnan(off)).tolist()) | set(p.delete)
+        # close pinholes: a vertex whose neighbours are all (but one) covered is covered, at their mean offset
+        for _ in range(2):
+            add = {i for c in cov for i in adj.get(c, ()) if i not in cov and len(adj[i] - cov) <= 2}
+            for i in add:
+                o = [off[j] for j in adj[i] if j in cov and not np.isnan(off[j])]
+                if o: off[i] = float(np.mean(o))
+            cov |= add
+        if cov: COV[nm] = (cov, off, p)
+    UNDER = set().union(*[c for c, _, _ in COV.values()]) if COV else set()
     # never sink a vertex more than `under_thick` of the body's own thickness there (a ray cast inward), so thin parts
     # such as toes and fingers can't sink through themselves and out the other side
-    from mathutils.bvhtree import BVHTree
     tree = BVHTree.FromPolygons([tuple(x) for x in BODY_V], [tuple(H.base.f[k]) for k in H.body_faces])
     thick = np.full(len(BODY_V), np.inf)
     for i in sorted(UNDER):
         o = Vector(BODY_V[i] - nrm[i] * 1e-4); hit = tree.ray_cast(o, Vector(-nrm[i]))
         if hit[0] is not None: thick[i] = hit[3]
     cap = np.minimum(spec.get('shrink_scale', 0.02), spec.get('under_thick', 1.0) * thick)
-    for p, ps in zip(proxies, spec['proxies']):
-        if not p.delete: continue
-        depth = rings_in(set(p.delete), adj); m = MASKS.setdefault(ps.get('name', p.name), np.zeros(len(BODY_V)))
-        # where the garment sits tighter than the skin (a sleeve inside the arm, a shoe's toe), sink deeper: far enough to
-        # sit `under_margin` m behind the garment's surface at rest
-        gn = np.zeros_like(p.v)
-        for f in p.obj.f:
-            n = np.cross(p.v[f[1]] - p.v[f[0]], p.v[f[2]] - p.v[f[0]])
-            for i in f: gn[i] += n
-        gn /= np.maximum(np.linalg.norm(gn, axis=1, keepdims=True), 1e-9)
-        ids = np.array(sorted(depth)); _, near = cKDTree(p.v).query(BODY_V[ids])
-        need = np.einsum('ij,ij->i', BODY_V[ids] - p.v[near], gn[near]) + margin  # skin's height over the cloth, plus margin
+    for nm, (cov, off, p) in COV.items():
+        depth = rings_in(cov, adj); m = MASKS.setdefault(nm, np.zeros(len(BODY_V)))
+        ids = np.array(sorted(depth))
+        # sink far enough to sit `under_margin` m behind the garment's surface at rest (a sleeve inside the arm, a shoe's
+        # toe); delete-list skin the ray missed measures against the nearest garment vertex
+        gn = vnormals(p.v, p.obj.f); _, near = cKDTree(p.v).query(BODY_V[ids])
+        need = np.where(np.isnan(off[ids]), np.einsum('ij,ij->i', BODY_V[ids] - p.v[near], gn[near]), -off[ids]) + margin
         for i, d, nd in zip(ids, (depth[i] for i in ids), need):
             m[i] = max(m[i], min(cap[i], max(amt[i], nd)) * min(1.0, (d + 1) / ramp))
     HIDDEN = {i for i, d in rings_in(UNDER, adj).items() if d >= 2}
+    # covered skin moves with its garment: skin close under a garment (within `follow_reach` m) takes that garment's
+    # bone weights at the nearest cloth points, eased in over `follow_ramp` rings from the cover's edge. MakeHuman
+    # weights each garment from a few reference vertices, so cloth and skin drift apart by a centimetre or more at the
+    # elbows and hips, and a sunk vertex still came out through the cloth mid-stride. Nothing under cloth is seen, so
+    # the skin may bend like the cloth.
+    FR, FRAMP = spec.get('follow_reach', 0.02), max(1, spec.get('follow_ramp', 2))
+    best = np.full(len(BODY_V), np.inf); FOLLOW_W = {}
+    for nm, (cov, off, p) in COV.items():
+        depth = rings_in(cov, adj); gw = p.skin(weights); tree_g = cKDTree(p.v)
+        ids = np.array([i for i in depth if not np.isnan(off[i]) and abs(off[i]) < FR and abs(off[i]) < best[i]])
+        if not len(ids): continue
+        dd, nn = tree_g.query(BODY_V[ids], k=3); wk = 1 / np.maximum(dd, 1e-5); wk /= wk.sum(1, keepdims=True)
+        a = np.array([min(1.0, depth[i] / FRAMP) for i in ids])
+        for k, i in enumerate(ids):
+            best[i] = abs(off[i]); FOLLOW_W[i] = (a[k], {b: float((w[nn[k]] * wk[k]).sum()) for b, w in gw.items()})
+    print('skin following its garment', len(FOLLOW_W), 'verts')
     # closed footwear: nothing inside a shoe can be seen, and kept foot skin bends out through the sole when the toes
     # flex in the mocap. Delete what lies `closed_keep` rings or more inside these garments (the ankle stays).
     for p, ps in zip(proxies, spec['proxies']):
@@ -200,6 +281,10 @@ def make_mesh(name, V, faces, fuv, uvs, mat, vgroups, alpha=False):
 bw = {}
 for b, vw in weights.items():
     a = np.zeros(len(H.v)); a[vw[:, 0].astype(int)] = vw[:, 1]; bw[b] = a
+for i, (a, gw) in (FOLLOW_W.items() if spec.get('full_body') else ()):
+    for b in set(bw) | set(gw):
+        if b not in bw: bw[b] = np.zeros(len(H.v))
+        bw[b][i] = (1 - a) * bw[b][i] + a * gw.get(b, 0.0)
 faces = [H.base.f[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
 fuv = [H.base.ft[k] for k in H.body_faces if not (set(H.base.f[k]) & deleted)]
 skin = mhmat(os.path.join(spec['assets'], spec['skin'])); skin['_rough'] = 0.5; skin['_spec'] = 0.5
@@ -229,16 +314,29 @@ if MASKS:  # per-garment shrink masks on the body's (possibly decimated) vertice
 hat = next((p for p, ps in zip(proxies, spec['proxies']) if ps.get('hat')), None)
 for p, ps in zip(proxies, spec['proxies']):
     if hat is not None and ps.get('under_hat'):
-        # per hat: a fedora's brim is its lowest point, so hair kept above it pokes through the brim; a cloche dips
-        # low at the back and needs more hair kept under it
-        hs = next(q for q in spec['proxies'] if q.get('hat'))
-        y0 = hat.v[:, 1].min() + hs.get('clip', spec.get('hat_clip', 0.025))
-        keep = [k for k, f in enumerate(p.obj.f) if p.v[f, 1].max() < y0]
+        # per hat and per direction round the head: hair may reach `clip` m above the hat's lowest point in that
+        # direction (a cloche needs more) and no higher. Hair above that is pressed down to it rather than cut: cutting
+        # whole cards at one height for the whole hat left a bald band under a cocked fedora's high back brim, and hair
+        # kept in the crown came out through its pinched, dented top.
+        hs = next(q for q in spec['proxies'] if q.get('hat')); clip = hs.get('clip', spec.get('hat_clip', 0.025))
+        cx, cz = hat.v[:, 0].mean(), hat.v[:, 2].mean(); NB = spec.get('hat_bins', 24)
+        az = lambda P: ((np.arctan2(P[:, 2] - cz, P[:, 0] - cx) + np.pi) / (2 * np.pi) * NB).astype(int) % NB
+        rim = np.full(NB, np.inf); hb = az(hat.v)
+        for b in range(NB): rim[b] = hat.v[hb == b, 1].min() if (hb == b).any() else np.inf
+        rim = np.minimum(rim, np.minimum(np.roll(rim, 1), np.roll(rim, -1)))  # no step between bins
+        y0 = rim[az(p.v)] + clip
+        # what stands above the hat itself (a ray down meets it and none up: strands out through the crown) is cut
+        tq = BVHTree.FromPolygons([tuple(x) for x in hat.v], [tuple(f) for f in hat.obj.f]); up, dn = Vector((0, 1, 0)), Vector((0, -1, 0))
+        above = np.array([tq.ray_cast(Vector(x), up)[0] is None and tq.ray_cast(Vector(x), dn)[0] is not None for x in p.v])
+        p.v = p.v.copy(); pressed = int((p.v[:, 1] > y0).sum()); p.v[:, 1] = np.minimum(p.v[:, 1], y0)
+        keep = [k for k, f in enumerate(p.obj.f) if not above[list(f)].any()]
+        print('hair under the hat: pressed', pressed, 'verts; kept', len(keep), 'of', len(p.obj.f), 'faces')
         p.obj.f = [p.obj.f[k] for k in keep]; p.obj.ft = [p.obj.ft[k] for k in keep]
     mf = ps.get('material') or p.material or next((f for f in sorted(os.listdir(p.dir)) if f.endswith('.mhmat')), None)
     m = mhmat(os.path.join(p.dir, mf)) if mf else {'diffuseColor': '0.4 0.35 0.3'}
     m['_rough'] = max(0.85, ps.get('rough', 0.8)) if ps.get('name') in ('suit', 'shirt') else ps.get('rough', 0.8); m['_spec'] = ps.get('spec', 0.15 if ps.get('name') in ('suit', 'shirt') else 0.3)
     objs.append(make_mesh(ps.get('name', p.name), p.v, p.obj.f, p.obj.ft, p.obj.vt, m, p.skin(weights), ps.get('alpha', False)))
+    if 'layer' in ps: objs[-1]['layer'] = ps['layer']  # glTF node extras: which garment is worn over which at the waist
 
 # armature
 arm = bpy.data.armatures.new('rig'); rig = bpy.data.objects.new('rig', arm)

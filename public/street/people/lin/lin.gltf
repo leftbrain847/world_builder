@@ -3620,7 +3620,7 @@
     {
       "type": "SCALAR",
       "componentType": 5123,
-      "count": 58794,
+      "count": 56190,
       "bufferView": 1,
       "byteOffset": 0
     },
@@ -3629,54 +3629,54 @@
       "componentType": 5123,
       "count": 576,
       "bufferView": 1,
-      "byteOffset": 117588
+      "byteOffset": 112380
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 516,
       "bufferView": 1,
-      "byteOffset": 118740
+      "byteOffset": 113532
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 22839,
       "bufferView": 1,
-      "byteOffset": 119772
+      "byteOffset": 114564
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 1104,
       "bufferView": 1,
-      "byteOffset": 165452
+      "byteOffset": 160244
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 98148,
       "bufferView": 1,
-      "byteOffset": 167660
+      "byteOffset": 162452
     },
     {
       "type": "SCALAR",
       "componentType": 5123,
       "count": 50925,
       "bufferView": 1,
-      "byteOffset": 363956
+      "byteOffset": 358748
     },
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 10767,
+      "count": 10273,
       "bufferView": 2,
       "byteOffset": 0
     },
     {
       "type": "VEC3",
       "componentType": 5122,
-      "count": 10767,
+      "count": 10273,
       "max": [
         11457,
         32767,
@@ -3694,7 +3694,7 @@
     {
       "type": "VEC3",
       "componentType": 5122,
-      "count": 10767,
+      "count": 10273,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 12
@@ -3702,7 +3702,7 @@
     {
       "type": "VEC2",
       "componentType": 5123,
-      "count": 10767,
+      "count": 10273,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 20
@@ -3710,7 +3710,7 @@
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 10767,
+      "count": 10273,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 24
@@ -3718,7 +3718,7 @@
     {
       "type": "VEC4",
       "componentType": 5121,
-      "count": 10767,
+      "count": 10273,
       "normalized": true,
       "bufferView": 2,
       "byteOffset": 28
@@ -4076,61 +4076,61 @@
     {
       "buffer": 0,
       "byteOffset": 113520,
-      "byteLength": 465808,
+      "byteLength": 460600,
       "target": 34963
     },
     {
       "buffer": 0,
-      "byteOffset": 579328,
-      "byteLength": 344544,
+      "byteOffset": 574120,
+      "byteLength": 328736,
       "byteStride": 32,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 923872,
+      "byteOffset": 902856,
       "byteLength": 3472,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 927344,
+      "byteOffset": 906328,
       "byteLength": 2688,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 930032,
+      "byteOffset": 909016,
       "byteLength": 166180,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 1096212,
+      "byteOffset": 1075196,
       "byteLength": 7000,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 1103212,
+      "byteOffset": 1082196,
       "byteLength": 499744,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 1602956,
+      "byteOffset": 1581940,
       "byteLength": 261688,
       "byteStride": 28,
       "target": 34962
     },
     {
       "buffer": 0,
-      "byteOffset": 1864644,
+      "byteOffset": 1843628,
       "byteLength": 13888
     }
   ],
@@ -4266,7 +4266,7 @@
   "buffers": [
     {
       "uri": "lin.bin",
-      "byteLength": 1878532
+      "byteLength": 1857516
     }
   ],
   "materials": [
@@ -5019,7 +5019,7 @@
     {
       "name": "body",
       "extras": {
-        "shrink_channels": "suit",
+        "shrink_channels": "shoes,suit",
         "shrink_scale": 0.04
       },
       "mesh": 0,
