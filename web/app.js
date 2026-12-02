@@ -208,6 +208,25 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   const ALLOW_3D = !(import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET === 'play');
   // the drop-in street needs its asset folder (public/street), which only the hosted build serves
   const STREET_OK = CFG.street && ALLOW_3D && import.meta.env.MODE !== 'demo' && import.meta.env.VITE_TARGET !== 'play';
+  // The character inspector (web/inspect/) is a diagnostic tool that only the GitHub Pages testing build carries.
+  // VITE_INSPECT is a build-time constant ('1' only in build:pages, see vite.config.ts), so every other bundle drops
+  // the import and the menu entries (tests/inspect_bundles.test.mjs).
+  const INSPECT = import.meta.env.VITE_INSPECT === '1' && STREET_OK;
+  let inspector = null;
+  function openInspect(id) {
+    if (!INSPECT) return;
+    if (inspector?.open) { if (id != null) inspector.pick(id); return; }
+    street?.setPaused(true);
+    import('./inspect/inspector.js').then(({ openInspector }) => {
+      inspector = openInspector({
+        base: `${import.meta.env.BASE_URL}street/`, world: () => world, id, street: () => street,
+        people: () => world.beings.filter((x) => !x.gone && x.age >= world.tuning.life.adultAge).map((x) => ({ id: x.id, name: x.name })).sort((a, b) => a.name.localeCompare(b.name)),
+        inPlace: (who) => { const b = B(who); if (!b) return false; if (!$('#intro').hidden) { $('#intro').hidden = true; setSpeed(1); } select('being', who); setView('behind', b); street?.follow(who); street?.select(who); return true; },
+        stage: () => street?.setPaused(true),
+        onClose: () => { inspector = null; street?.setPaused(viewMode === 'city'); },
+      });
+    }).catch((err) => toast(`The inspector didn't load: ${String(err?.message || err).slice(0, 80)}`));
+  }
   // ------------------------------------------------------------ camera views: the city from above, or down on the street
   // 'city' is the tilt-shift city (city3d.js); 'behind' (raised chase camera) and 'pov' (their eyes) are the live street.
   let street = null, streetSeq = 0, viewMode = 'city', wantMode = null;
@@ -263,6 +282,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
         onLost: () => { if (tok !== streetSeq) return; streetSeq++; street?.dispose(); street = null; setView('city'); toast('The street view ran out of memory on this device.'); },
         onInside: (pl) => { closeMenu(); if (pl) toast(`Inside the ${SHORT[P(pl.id)?.key] ?? pl.name}`, true); },
         onPick: (id, how) => {
+          if (INSPECT && inspector?.open) { inspector.pick(id); street?.select(id); return; } // inspecting: a tap picks who
           if (how?.inside) { openPerson(id); return; } // in a room: a small menu (chat, look, walk with)
           // tap once to look inside someone; tap them again to walk with them
           if (sel?.kind === 'being' && sel.id === id) { street?.follow(id); showViewButtons(); }
@@ -299,6 +319,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     if (me && me.id !== id && me.at != null && me.at === b.at) acts.push({ label: 'Chat', run: () => { closeMenu(); nudge({ type: 'act', kind: 'chat', target: id }); toast(`${me.name.split(' ')[0]} chats with ${b.name.split(' ')[0]}`, true); } });
     acts.push({ label: 'Look', run: () => { closeMenu(); select('being', id); street?.select(id); if (sheet === 0) setSheet(1); } });
     if (b.age >= world.tuning.life.adultAge) acts.push({ label: 'Walk with', run: () => { closeMenu(); select('being', id); street?.follow(id); showViewButtons(); } });
+    if (INSPECT && b.age >= world.tuning.life.adultAge) acts.push({ label: 'Inspect', run: () => { closeMenu(); openInspect(id); } });
     street?.select(id);
     openMenu(b.name, acts);
   }
@@ -761,6 +782,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
         <button class="hand" data-act="take">${ic('take')}Take $${-CFG.misfortune}</button>
         <button class="hand" data-act="good">${ic('good')}Good rumor</button>
         <button class="hand" data-act="bad">${ic('bad')}Bad rumor</button>
+        ${INSPECT && b.age >= world.tuning.life.adultAge ? `<button data-act="inspect">${ic('look')}Inspect</button>` : ''}
         <p class="note">${ic('hand', 'sm')}Hold and drag them on the map to move them</p>
       </div>` : '';
     return `<div class="phead">${avatar(b, 'lg')}<div class="pid"><h2>${esc(b.name)}</h2><p class="sub">${esc(jobName(b))} · ${b.age}${b.age < world.tuning.life.adultAge ? ' (child)' : ''}</p></div>
@@ -903,6 +925,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       if (a === 'follow') { follows.has(id) ? follows.delete(id) : follows.add(id); save(); }
       if (a === 'ride') { ride = !ride; layout(); }
       if (a === 'street') { walkWith(B(id)); return; }
+      if (a === 'inspect') { openInspect(id); return; }
       if (a === 'give') nudge({ type: 'fortune', being: id, amount: CFG.fortune });
       if (a === 'take') nudge({ type: 'fortune', being: id, amount: CFG.misfortune });
       if (a === 'good') nudge({ type: 'rumor', being: id, claim: 'good' });
@@ -1118,6 +1141,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   else afterBoot();
   // a link pasted into a tab that already has the game open only changes the hash
   addEventListener('hashchange', () => { if (location.hash.includes('city=') && !rebuild) openSharedLink(); });
+  if (INSPECT && new URLSearchParams(location.search).get('inspect') === '1') openInspect(sel?.kind === 'being' ? sel.id : null); // ?inspect=1 opens it
 
   // While you were gone: the city keeps living at a slower pace (capped), then the paper tells you what happened.
   function catchUp() {
@@ -1156,4 +1180,5 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   });
   requestAnimationFrame(frame);
   window.__wb = { get world() { return world; }, get street() { return street; }, nudge, removeNudge, advance, select, setTab };
+  if (INSPECT) Object.defineProperties(window.__wb, { inspector: { get: () => inspector }, inspect: { value: openInspect } });
 }

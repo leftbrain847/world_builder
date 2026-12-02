@@ -8,7 +8,8 @@ export default defineConfig({
   root: 'demo',
   base: './',
   mode: 'demo',
-  define: config.mode === 'solo' ? { 'import.meta.env.VITE_TARGET': JSON.stringify('play') } : {},
+  // the character inspector (web/inspect/) never ships in the demo
+  define: { 'import.meta.env.VITE_INSPECT': JSON.stringify(''), ...(config.mode === 'solo' ? { 'import.meta.env.VITE_TARGET': JSON.stringify('play') } : {}) },
   build: {
     outDir: '../dist/demo',
     emptyOutDir: true,

@@ -13,7 +13,9 @@ const stamp = `v${pkg.version}${run ? '.' + run : '-dev'}${sha ? ' · ' + sha : 
 const play = process.env.VITE_TARGET === 'play';
 
 export default defineConfig({
-  define: { 'import.meta.env.VITE_BUILD': JSON.stringify(stamp) },
+  // VITE_INSPECT: the character inspector (web/inspect/), a diagnostic tool set only by build:pages (J's testing site).
+  // Defined here as a constant, so the friends and Play bundles drop it entirely.
+  define: { 'import.meta.env.VITE_BUILD': JSON.stringify(stamp), 'import.meta.env.VITE_INSPECT': JSON.stringify(process.env.VITE_INSPECT === '1' ? '1' : '') },
   // vitest runs the TypeScript app tests; the sim's own tests run under node --test (tests/*.test.mjs)
   test: { include: ['test/**/*.test.ts'] },
   base: play ? './' : `/${config.id}/`,

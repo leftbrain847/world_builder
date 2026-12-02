@@ -52,6 +52,11 @@ node tools/pacing.mjs pace 20     # bot player: reward rhythm over 20 minutes
 npm run typecheck && npm test     # vitest (platform contract) + node --test (the sim)
 npm run depth                     # depth score against the app_builder rubric
 ```
+Character inspector (diagnostic, the GitHub Pages testing build only; `npm run build:pages` sets `VITE_INSPECT=1`):
+open it with **Inspect** in a person's menu or with `?inspect=1`. One townsperson on a plain stage or in place on the
+street: garments on and off, x-ray, skeleton, clips, body poses and the crowd's blends frame by frame, leg readouts
+(knee bend, foot yaw, centreline, shoe edges) with flagged frames, and shrink masks on, off or side by side.
+`node tools/street/inspect_shots.cjs <out> amos` screenshots it on an iPhone 13.
 
 ## Deployed
 - Live: the day artifact in Claude ("2026-11-30 - World Builder")
