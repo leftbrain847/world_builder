@@ -37,6 +37,7 @@ export function openInspector(o) {
   setBase(o.base);
   const C = INSPECT, K = C.colors;
   const S = { id: null, model: null, clip: 'walk', phase: 0, T: 0, playing: true, speed: 1, layers: true, xray: 'off', skel: false, masks: 'on', hidden: new Set(), place: 'stage', view: 'front', more: false };
+  let autoMore = false; // the settings opened only to pick someone: they close once someone is picked
   let alive = true, raf = 0, last = 0, fig = null, twin = null, gltf = null, loadSeq = 0, reads = [], flags = { cross: [], jump: [] }, side = 1, inLast = null;
 
   // ---------- the page
@@ -105,6 +106,7 @@ export function openInspector(o) {
   const cam = new THREE.PerspectiveCamera(C.camera.fov, 1, 0.05, 50);
   const orbit = new OrbitControls(cam, renderer.domElement); orbit.target.set(0, C.camera.figureMid, 0); orbit.enableDamping = false;
   const bodies = createBodies(people);
+  orbit.addEventListener('start', () => { if (S.view !== 'free') { S.view = 'free'; sync(); } }); // a hand on the camera: presets let go
 
   // overlay: bones, joints, foot direction on the floor
   const overlay = new THREE.Group(); overlay.renderOrder = 20; scene.add(overlay);
@@ -152,7 +154,7 @@ export function openInspector(o) {
         F.root.updateMatrixWorld(true);
         const hips = F.root.getObjectByName('Hips'), cut = hips ? hips.getWorldPosition(new THREE.Vector3()).y : 0.95;
         const pos = g.attributes.position, v = new THREE.Vector3(), ys = new Float32Array(pos.count);
-        for (let i = 0; i < pos.count; i++) ys[i] = v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld).y;
+        for (let i = 0; i < pos.count; i++) ys[i] = m.getVertexPosition(i, v).applyMatrix4(m.matrixWorld).y; // skinned: the quantization's scale lives in the bind matrices
         const [a, b] = splitIslands(g.index.array, pos.count, (i) => `${pos.getX(i)},${pos.getY(i)},${pos.getZ(i)}`, (i) => ys[i], cut);
         g.userData.split = a.length && b.length ? [a.length, b.length] : 'whole';
         if (a.length && b.length) g.setIndex([...a, ...b]);
@@ -270,18 +272,26 @@ export function openInspector(o) {
     shoeEdges(rootObj, J);
     return J;
   }
-  /** Each shoe's innermost point from the centreline (m, + = own side), from the skinned shoe mesh (vertices go to the nearer ankle). */
+  /** Each shoe's innermost point from the centreline (m, + = own side), from the skinned shoe mesh. */
+  const shoeSide = new WeakMap(); // per shoe geometry: +1 a left-shoe vertex, -1 a right one (by its skin weights)
+  function sidesOf(m) {
+    if (shoeSide.has(m.geometry)) return shoeSide.get(m.geometry);
+    const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight, bones = m.skeleton.bones, out = new Int8Array(si.count);
+    for (let i = 0; i < si.count; i++) { let l = 0, r = 0; const get = ['getX', 'getY', 'getZ', 'getW']; for (let k = 0; k < 4; k++) { const n = bones[si[get[k]](i)]?.name ?? '', w = sw[get[k]](i); if (/^Left|^L[A-Z]/.test(n)) l += w; else if (/^Right|^R[A-Z]/.test(n)) r += w; } out[i] = l > r ? 1 : r > l ? -1 : 0; }
+    shoeSide.set(m.geometry, out); return out;
+  }
   function shoeEdges(rootObj, J) {
     let m = null; rootObj.traverse((x) => { if (!m && x.isSkinnedMesh && x.name === 'shoes') m = x; }); if (!m) return;
-    const pos = m.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / C.shoeSamples)), s = leftSide(J);
+    const pos = m.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / C.shoeSamples)), s = leftSide(J), sides = sidesOf(m);
     let L = Infinity, R = Infinity;
     for (let i = 0; i < pos.count; i += step) {
+      if (!sides[i]) continue;
       m.getVertexPosition(i, v); v.applyMatrix4(m.matrixWorld); rootObj.worldToLocal(v).multiplyScalar(rootObj.scale.x);
-      const dl = Math.hypot(v.x - J.lf[0], v.z - J.lf[2]), dr = Math.hypot(v.x - J.rf[0], v.z - J.rf[2]);
-      if (dl < dr) L = Math.min(L, v.x * s); else R = Math.min(R, -v.x * s);
+      if (sides[i] > 0) L = Math.min(L, v.x * s); else R = Math.min(R, -v.x * s);
     }
     if (Number.isFinite(L)) J.lshoe = L; if (Number.isFinite(R)) J.rshoe = R;
   }
+
   /** Read every frame of the clip (or the pose's span) once: the flags for the strip. */
   function scan() {
     reads = []; if (!fig) return;
@@ -331,11 +341,12 @@ export function openInspector(o) {
   }
   /** Frame the person (or both, side by side) in the part of the stage under the header and the camera buttons. */
   function placeCam() {
+    if (S.view === 'free') return; // moved by hand (orbit, pinch): left where it is until a preset is tapped
     const w = stageEl.clientWidth || 1, h = stageEl.clientHeight || 1, CC = C.camera;
     const head = Math.min(h * 0.5, cams.offsetTop + cams.offsetHeight + 6), free = 1 - head / h;
     const t = Math.tan(THREE.MathUtils.degToRad(CC.fov / 2)), need = CC.figure / free, wide = CC.width + (S.masks === 'both' ? C.compareGap : 0);
     const d = Math.max(need / (2 * t), wide / (2 * t * (w / h))) * CC.margin, y = CC.figureMid + (2 * d * t * head / h) / 2;
-    const at = { front: [0, 0, 1], back: [0, 0, -1], left: [side, 0, 0], right: [-side, 0, 0], three: CC.threeQuarter }[S.view];
+    const at = { front: [0, CC.rise, 1], back: [0, CC.rise, -1], left: [side, CC.rise, 0], right: [-side, CC.rise, 0], three: CC.threeQuarter }[S.view];
     if (S.view === 'top' || !at) { cam.position.set(0, d * 1.15, 0.001); orbit.target.set(0, 0, 0); }
     else { const [a, b, c] = at, l = Math.hypot(a, b, c); cam.position.set((a / l) * d, y + (b / l) * d, (c / l) * d); orbit.target.set(0, y, 0); }
     cam.lookAt(orbit.target); orbit.update();
@@ -498,7 +509,7 @@ export function openInspector(o) {
     get open() { return alive; },
     get place() { return S.place; },
     /** Inspect this being (a tap on the street, the People list, a menu). */
-    pick(id) { if (id == null || !B(id)) return; S.hidden.clear(); load(id); if (S.place === 'street') o.inPlace(id); },
+    pick(id) { if (id == null || !B(id)) return; S.hidden.clear(); if (autoMore) { S.more = false; autoMore = false; } load(id); if (S.place === 'street') o.inPlace(id); },
     close() {
       if (!alive) return; alive = false; cancelAnimationFrame(raf); ro.disconnect();
       freeGltf(); orbit.dispose(); skelHelper?.dispose?.();
@@ -512,11 +523,11 @@ export function openInspector(o) {
       ready: () => !!fig && wait.hidden,
       clip: (c) => setClip(c), phase: (f) => { S.phase = f; scan(); sync(); }, frame: (f) => gotoFrame(f), view: (v) => setView(v), xray: (x) => { S.xray = x; applyLook(); sync(); },
       skeleton: (on) => { S.skel = !!on; applyLook(); sync(); }, layers: (on) => { S.layers = !!on; scan(); sync(); }, masks: (m) => setMasks(m),
-      look: (pos, at) => { cam.position.set(...pos); orbit.target.set(...at); cam.lookAt(orbit.target); orbit.update(); },
+      look: (pos, at) => { S.view = 'free'; cam.position.set(...pos); orbit.target.set(...at); cam.lookAt(orbit.target); orbit.update(); sync(); },
       hide: (keys) => { S.hidden = new Set(keys); applyLook(); sync(); }, more: (on) => { S.more = !!on; sync(); }, speed: (s) => { S.speed = s; sync(); }, place: (p) => setPlace(p),
     },
   };
   sync(); raf = requestAnimationFrame(frame);
-  if (o.id != null && B(o.id)) load(o.id); else { wait.textContent = 'Pick someone under More ▴, or tap them on the street.'; S.more = true; sync(); }
+  if (o.id != null && B(o.id)) load(o.id); else { wait.textContent = 'Pick someone under More ▴, or tap them on the street.'; S.more = true; autoMore = true; sync(); }
   return api;
 }

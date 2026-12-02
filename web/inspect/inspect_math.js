@@ -23,14 +23,14 @@ export const INSPECT = {
   },
   poseSpan: 8, // s: how long the scrub bar runs for a body pose (its rhythm, a cup raised every few seconds)
   minorGrid: 0.1, majorGrid: 1, gridSize: 4, // m: the stage's floor grid (10 cm squares)
-  camera: { fov: 35, figure: 1.95, figureMid: 0.95, width: 0.9, margin: 1.06, threeQuarter: [0.68, 0.3, 0.62] }, // m: the height and width to keep in view
+  camera: { fov: 35, figure: 2.05, figureMid: 0.93, width: 0.9, margin: 1.06, rise: 0.22, threeQuarter: [0.68, 0.3, 0.62] }, // rise: the side views look down a little, onto the feet and the grid // m: the height and width to keep in view
   colors: { bg: 0x9ea3a8, floor: 0xb9bdc1, minor: 0x8e9398, major: 0x5d6166, line: 0xf2b64e, left: 0x2ec5ff, right: 0xff4fa3, hips: 0xffe14d, knee: 0xff9b3d, foot: 0xff4d4d, xray: 0x33e0ff },
   xrayOpacity: 0.5,
   joint: 0.022, // m: radius of the joint markers on the skeleton overlay
   compareGap: 0.9, // m between the two people in Compare
   // the clothes a person may wear (mesh names as packed) and what they are; 'suit' is often a jacket and trousers in
   // one mesh, so the inspector splits it at its pieces (connected islands): above the hips or below them
-  garments: { suit: 'Suit', shirt: 'Shirt / sweater', shoes: 'Shoes', hat: 'Hat', hair: 'Hair' },
+  garments: { suit: 'Suit', shirt: 'Shirt / sweater', shoes: 'Shoes', hat: 'Hat', hair: 'Hair', body: 'Body' }, // body: hide it to see a garment alone
   split: { suit: ['Jacket / top', 'Trousers / skirt'] },
   // stand-ins for the furniture a body pose reaches for (m): a seat, a table or counter ahead, a bed
   pose: { seat: 0.46, table: { ahead: 0.35, top: 0.74 }, counter: { ahead: 0.32, top: 0.98 }, bed: { top: 0.5, len: 2, w: 0.9 }, grip: { ahead: 0.38, up: 1.0, apart: 0.18 } },
