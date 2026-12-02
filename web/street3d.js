@@ -4,15 +4,9 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
-import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
-import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
-import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
-import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
-import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
-import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 // movement, cameras, picking: the shared 3D engine (github.com/leftbrain847/3D_engine), vendored by its scripts/vendor.mjs
-import { createRig, makeAgent, goTo, setGait, step, clipFor, NAV, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
+import { createRig, makeAgent, goTo, setGait, step, clipFor, NAV, PICK, toNdc, pickColumn, pickGround,
+  PHONE, BUDGET, capTexture, capTextures, uploadAndFree, releaseScene as releaseViews, phonePath, makeComposer as lookComposer } from '../vendor/3d_engine/index.js';
 
 let A = './street/';
 /** Where the street assets live (public/street in the hosted build). The city view shares them. */
@@ -21,54 +15,16 @@ export function setBase(base) { if (base) A = base; }
 // ---------- seeded random (no /*no*/)
 export function rng(seed) { let s = seed >>> 0; return () => ((s = (s * 1664525 + 1013904223) >>> 0) / 4294967296); }
 
-// ---------- memory budget
-// Phones (iOS Safari above all) kill a page that holds too much GPU memory, so they get smaller textures and shadow maps.
-// The art is authored at 1k; a phone screen shows the street at well under that, so halving it costs little on screen.
-export const PHONE = (() => { try { return matchMedia('(max-width: 820px)').matches || (navigator.deviceMemory ?? 8) <= 4 || /iPhone|iPad|iPod|Android/.test(navigator.userAgent); } catch { return false; } })();
-export const BUDGET = PHONE
-  ? { pbr: 512, props: 256, people: 256, cascades: 2, csmSize: 1024, shadow: 1024 }
-  : { pbr: 0, props: 0, people: 0, cascades: 3, csmSize: 2048, shadow: 4096 };
-/** Shrink one texture's image to at most max px on its long side (0 = leave it). Call before its first upload. */
-export function capTexture(t, max) {
-  const im = t?.image; if (!max || !im || !im.width || Math.max(im.width, im.height) <= max) return;
-  const k = max / Math.max(im.width, im.height), c = document.createElement('canvas');
-  c.width = Math.max(1, Math.round(im.width * k)); c.height = Math.max(1, Math.round(im.height * k));
-  const x = c.getContext('2d'); if (!x) return; // out of canvas memory: keep the full-size picture rather than fail
-  x.drawImage(im, 0, 0, c.width, c.height);
-  im.close?.(); t.image = c; t.needsUpdate = true;
-}
+// ---------- memory budget: the shared engine's (vendor/3d_engine/budget.js). Phones (iOS Safari above all) kill a page
+// that holds too much GPU memory, so they get smaller textures and shadow maps, load the pre-scaled phone set and drop
+// decoded pictures once they're on the GPU.
+export { PHONE, BUDGET, capTexture, capTextures, uploadAndFree };
 /** Where the phone set lives: pre-scaled copies made by tools/street/phone_assets.py (no full-size decode on phones). */
 export const ASSET = {
-  tex: (name) => `${A}tex/${name}/${PHONE ? 's/' : ''}`,
-  model: (base, n) => `${base}models/${n}/${n}_1k${PHONE ? '.s' : ''}.gltf`,
-  person: (base, m) => `${base}people/${m}/${m}${PHONE ? '.s' : ''}.gltf`,
+  tex: (name) => phonePath(`${A}tex/${name}/`, 'dir'),
+  model: (base, n) => phonePath(`${base}models/${n}/${n}_1k.gltf`),
+  person: (base, m) => phonePath(`${base}people/${m}/${m}.gltf`),
 };
-/**
- * Phones: once a texture is on the GPU, drop the decoded picture behind it. iOS counts decoded images and 2D canvases
- * against the page's memory (and caps canvas memory on its own), so keeping both copies is what tips it over.
- * Uploads every image texture under root first (textures can share one image), then frees them. Textures marked
- * userData.keep (redrawn later) are left alone. Safe to call repeatedly: freed textures are skipped.
- */
-export function uploadAndFree(renderer, root) {
-  if (!PHONE) return 0;
-  const seen = new Set();
-  const look = (t) => { if (t?.isTexture && !t.isRenderTargetTexture && !t.isDataTexture && !t.userData.keep) seen.add(t); };
-  root.traverse((o) => { for (const m of [].concat(o.material || [])) { for (const k of MAPS) look(m[k]); for (const u of Object.values(m.uniforms || {})) look(u?.value); } });
-  const real = (im) => im && im.width > 0 && ((typeof HTMLImageElement !== 'undefined' && im instanceof HTMLImageElement) || (typeof HTMLCanvasElement !== 'undefined' && im instanceof HTMLCanvasElement) || (typeof ImageBitmap !== 'undefined' && im instanceof ImageBitmap));
-  const todo = [...seen].filter((t) => real(t.image));
-  for (const t of todo) renderer.initTexture(t);
-  let n = 0;
-  for (const t of todo) { const im = t.image; if (!real(im)) continue; const w = im.width, h = im.height;
-    if (im instanceof HTMLCanvasElement) { im.width = 0; im.height = 0; } else im.close?.();
-    t.image = { width: w, height: h }; n++; }
-  return n;
-}
-const MAPS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'emissiveMap', 'alphaMap', 'bumpMap', 'specularMap'];
-/** capTexture for every texture under a loaded model (each texture once). */
-export function capTextures(root, max) {
-  if (!max) return; const seen = new Set();
-  root.traverse((o) => { for (const m of [].concat(o.material || [])) for (const k of MAPS) { const t = m[k]; if (t && !seen.has(t)) { seen.add(t); capTexture(t, max); } } });
-}
 
 // ---------- materials
 const texCache = new Map(), texPending = [];
@@ -86,13 +42,7 @@ function tex(url, srgb, rep, aniso) {
  * the whole dead renderer (and everything it drew) alive. dispose() only frees GPU copies: the objects stay reusable.
  */
 export function releaseScene(scene) {
-  const seen = new Set(); const drop = (x) => { if (x && !seen.has(x)) { seen.add(x); x.dispose?.(); } };
-  scene?.traverse((o) => {
-    drop(o.geometry); if (o.isSkinnedMesh) drop(o.skeleton?.boneTexture);
-    for (const m of [].concat(o.material || [])) { drop(m); for (const k of MAPS) drop(m[k]); drop(m.envMap); for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture) drop(u.value); }
-  });
-  drop(scene?.environment); drop(scene?.background?.isTexture ? scene.background : null);
-  for (const t of texCache.values()) drop(t);
+  releaseViews(scene, texCache.values()); // the engine's, plus this module's texture cache
   if (PHONE) texCache.clear(); // their pictures were freed after upload: the next view loads them again
 }
 /** Resolves when every texture requested so far has loaded (or failed), so a first frame isn't drawn bare. */
@@ -399,29 +349,5 @@ export function dress(root, name, seed) {
  * person's ground speed, so feet don't slide; a clip the model lacks falls back (run -> walk, talk -> idle).
  */
 
-// cinematic grade + vignette, after tone mapping
-const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, sat: { value: 1.08 }, contrast: { value: 1.06 }, warm: { value: 0.03 }, vig: { value: 0.28 } },
-  vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float sat, contrast, warm, vig; varying vec2 vUv;
-  void main(){ vec4 c=texture2D(tDiffuse,vUv); vec3 x=c.rgb; float l=dot(x,vec3(0.2126,0.7152,0.0722));
-    x=mix(vec3(l),x,sat); x=(x-0.5)*contrast+0.5; x+=vec3(warm,warm*0.4,-warm);
-    float d=distance(vUv,vec2(0.5)); x*=1.0-vig*smoothstep(0.35,0.85,d); gl_FragColor=vec4(clamp(x,0.0,1.0),c.a);} `,
-};
-
-export function makeComposer(renderer, scene, camera, w, h, o = {}) {
-  const comp = new EffectComposer(renderer);
-  comp.addPass(new RenderPass(scene, camera));
-  if (o.ao !== false) {
-    const ao = new GTAOPass(scene, camera, w, h);
-    ao.updateGtaoMaterial({ radius: 1.4, distanceExponent: 1.6, thickness: 2.5, scale: 3.2, distanceFallOff: 1.0, samples: 16 });
-    ao.blendIntensity = 1.0; if (o.aoOut) ao.output = GTAOPass.OUTPUT[o.aoOut]; comp.addPass(ao); comp.ao = ao;
-  }
-  const bloom = new UnrealBloomPass(new THREE.Vector2(w, h), 0.18, 0.5, 0.92); comp.addPass(bloom);
-  comp.addPass(new OutputPass());
-  comp.addPass(new ShaderPass(GradeShader));
-  comp.addPass(new SMAAPass(w, h));
-  return comp;
-}
-
-
+/** The finished frame: the engine's look (vendor/3d_engine/look.js): GTAO, bloom, tone output, the grade, SMAA. */
+export function makeComposer(renderer, scene, camera, w, h, o = {}) { return lookComposer(renderer, scene, camera, w, h, o); }
