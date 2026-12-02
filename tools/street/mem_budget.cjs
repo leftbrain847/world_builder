@@ -17,7 +17,7 @@ const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing
 const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8) };
 // the walk: how many spots, how many of them warm up, how long to stay at each (ms), allowed heap growth (MB), how far
 // from the person picked at a spot the camera stands (m)
-const WALK = { spots: Number(process.env.WALK_SPOTS ?? 12), warm: 4, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), off: 3 };
+const WALK = { spots: Number(process.env.WALK_SPOTS ?? 12), warm: 4, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), gpuMb: Number(process.env.WALK_GPU_MB || 8), off: 3 };
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (!p.startsWith(`/${ID}/`)) { res.writeHead(404); return res.end(); }
   p = path.join(DIST, p.slice(ID.length + 2) || 'index.html'); if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
@@ -76,17 +76,24 @@ server.listen(0, '127.0.0.1', async () => {
       const spots = await p.evaluate(({ n, off }) => { const out = [...window.__wb.street.debug.walkers.all.values()].filter((w) => w.inside == null).map((w) => ({ x: w.agent.x, z: w.agent.z }));
         const got = out.length ? [out[0]] : []; while (got.length < n && got.length < out.length) { let best = null, bd = -1; for (const q of out) { const d = Math.min(...got.map((g) => Math.hypot(g.x - q.x, g.z - q.z))); if (d > bd) { bd = d; best = q; } } got.push(best); }
         return got.map((q) => ({ x: q.x + off, z: q.z })); }, { n: WALK.spots, off: WALK.off });
-      const rigs = () => p.evaluate(() => window.__wb.street.debug.crowd?.() ?? null);
+      // the crowd's own counter, and a count that needs none (rigged models in the scene, shown or hidden), so a build
+      // without the pool can be measured too
+      const rigs = () => p.evaluate(() => { const D = window.__wb.street.debug, roots = new Set();
+        D.scene.traverse((m) => { if (!m.isSkinnedMesh) return; let r = m; while (r.parent && r.parent.parent !== D.scene) r = r.parent; roots.add(r); });
+        return { ...(D.crowd?.() ?? {}), inScene: roots.size }; });
       let maxLive = 0, limit = 0, w0 = null;
       for (let i = 0; i < spots.length; i++) {
         if (i === WALK.warm) w0 = await snap('walk start (paused)');
         await p.evaluate(({ x, z, i }) => window.__wb.street.debug.put(x, z, i * 1.3), { ...spots[i], i }); await p.waitForTimeout(WALK.stayMs);
-        const r = await rigs(); if (r) { maxLive = Math.max(maxLive, r.live); limit = r.limit; }
-        console.log(`  spot ${String(i + 1).padStart(2)} (${spots[i].x.toFixed(0)}, ${spots[i].z.toFixed(0)})${i < WALK.warm ? ' warm-up' : ''}  rigs ${r ? `${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}` : 'n/a (no crowd counter)'}`);
+        const r = await rigs(); maxLive = Math.max(maxLive, r.live ?? 0, r.inScene); if (r.limit) limit = r.limit;
+        console.log(`  spot ${String(i + 1).padStart(2)} (${spots[i].x.toFixed(0)}, ${spots[i].z.toFixed(0)})${i < WALK.warm ? ' warm-up' : ''}  rigs in scene ${r.inScene}${r.limit ? `, ${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}` : ' (no crowd counter)'}`);
       }
       const w1 = await snap('walk end (paused)');
       const g = (w1.heap - w0.heap) / 1048576; console.log(`heap growth over ${spots.length - WALK.warm} walk spots: ${g.toFixed(1)} MB; most rigs live ${maxLive} (pool ${limit})`);
+      const gg = (w1.tex + w1.buf - w0.tex - w0.buf) / 1048576; console.log(`GPU growth over the walk: ${gg.toFixed(1)} MB`);
       if (g > WALK.leakMb) errs.push(`heap grew ${g.toFixed(1)} MB walking the town (limit ${WALK.leakMb} MB)`);
+      if (gg > WALK.gpuMb) errs.push(`GPU memory grew ${gg.toFixed(1)} MB walking the town (limit ${WALK.gpuMb} MB)`);
+      if (!limit) errs.push('the crowd reports no pool size (debug.crowd)');
       if (limit && maxLive > limit) errs.push(`${maxLive} rigged people alive, pool holds ${limit}`);
       if (spots.length <= WALK.warm + 5) errs.push(`only ${spots.length} walk spots (need ${WALK.warm + 6})`);
       e = w1;
