@@ -39,7 +39,7 @@ hole). The one exception is closed footwear (`closed` in `cast.py`): skin three 
 is deleted, because nothing inside a shoe can be seen and a kept foot bends out through the sole in the mocap. The body keeps its true shape; what a garment needs from the skin it covers travels with the outfit:
 
 - **Mask.** What a garment covers is its `.mhclo` `delete_verts` list (where it has one) plus, for cloth (`cover_names`:
-  suit, shirt, shoes), every body vertex the garment's surface lies over: a ray from 2 cm inside the skin along its
+  suit, shirt, shoes, hat), every body vertex the garment's surface lies over: a ray from 2 cm inside the skin along its
   normal meets the garment within 3 cm, on a face that looks the same way (`COVER` in `build_human.py`; many community
   garments ship no delete list, and the lists that exist stop short of the cloth's edge, which left single skin
   vertices poking through). For each garment `build_human.py` writes a per-body-vertex sink depth in metres:
@@ -55,6 +55,10 @@ is deleted, because nothing inside a shoe can be seen and a kept foot bends out 
 - **Specks.** `speck_push.mjs` (after packing) plays every clip frame by frame and, for any covered skin vertex still
   standing out of its garment, raises that garment's 8-bit channel by how far it came out plus 3 mm, half that on its
   neighbours, until a pass finds nothing. The measure is in `people_gltf.mjs` (`claims`, `pokes`).
+- **Hats.** Hair under a hat may reach `hat_clip` above the hat's lowest point in its direction round the head and
+  no higher: hair above that is pressed down to it, not cut (one cut height for the whole hat left a bald band under a
+  cocked fedora's high back brim, and hair kept in the crown came out through its pinched top). Strands standing
+  above the hat itself are cut. The scalp under a hat gets a shrink channel like any garment.
 - **Layers at the waist.** Two-piece outfits give each garment a `layer` in `cast.py` (higher = outer: a sweater over
   trousers, trousers over a tucked shirt). `build_human.py` sinks the inner garment's band under the outer one to sit
   `layer_margin` behind it (eased out over two rings below the hem), pushes what the rays miss (belt loops, the waistband's rim)

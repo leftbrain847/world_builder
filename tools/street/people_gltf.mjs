@@ -10,7 +10,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const POKE = {
-  cloth: /^(suit|shirt|shoes)/, // garments skin can poke through (hats sit on hair)
+  cloth: /^(suit|shirt|shoes|hat)/, // garments skin can poke through (a hat's crown dips onto the scalp)
   back: 0.02,    // m: rays start this far inside the point, so a point already a little out of the cloth is still claimed
   reach: 0.03,   // m: a garment covers a point when its surface is within this along the point's normal
   cos: 0.3,      // and faces the same way (so a bare arm is not claimed by the torso it hangs beside)
@@ -60,9 +60,11 @@ export function load(file) {
   function fit(m) {
     const sh = m.shrink, S = sh.acc.data, on = sh.chans.map((c, i) => (meshes[c] ? i : -1)).filter((i) => i >= 0);
     const D = mul(W0(m.skin.joints[0]), m.skin.ibm.slice(0, 16)), k = Math.hypot(D[0], D[1], D[2]), P = Float64Array.from(m.P0);
+    // as fitBody: normalized (quantized) positions clamp to [-1, 1] instead of wrapping
+    const lim = g.accessors[g.meshes[g.nodes[m.ni].mesh].primitives[0].attributes.POSITION].normalized ? 1 : Infinity;
     for (let v = 0; v < m.count; v++) {
       let s = 0; for (const c of on) s = Math.max(s, S[v * 4 + c]); s *= sh.scale / k;
-      for (let r = 0; r < 3; r++) P[v * 3 + r] -= sh.N[v * 3 + r] * s;
+      for (let r = 0; r < 3; r++) P[v * 3 + r] = Math.max(-lim, Math.min(lim, P[v * 3 + r] - sh.N[v * 3 + r] * s));
     }
     m.P = { ...m.P, data: P }; m.fitted = on.length; m.on = on;
     m.sunk = (v) => Math.max(0, ...on.map((c) => S[v * 4 + c])) * sh.scale;
@@ -116,7 +118,7 @@ export function load(file) {
     for (let r = 0; r < 3; r++) {
       const x = a.data[v * 3 + r] - n[r] / l * metres / k, o = a.at(v, r), t = a.type, nz = g.accessors[g.meshes[g.nodes[m.ni].mesh].primitives[0].attributes.POSITION].normalized;
       if (t === 5126) { dv.setFloat32(o, x, true); a.data[v * 3 + r] = x; continue; }
-      const q = Math.round(nz ? x * NORM[t] : x); ({ 5120: () => dv.setInt8(o, q), 5121: () => dv.setUint8(o, q), 5122: () => dv.setInt16(o, q, true), 5123: () => dv.setUint16(o, q, true) })[t]();
+      const lo = { 5120: -127, 5121: 0, 5122: -32767, 5123: 0 }[t], hi = { 5120: 127, 5121: 255, 5122: 32767, 5123: 65535 }[t], q = Math.max(lo, Math.min(hi, Math.round(nz ? x * NORM[t] : x))); ({ 5120: () => dv.setInt8(o, q), 5121: () => dv.setUint8(o, q), 5122: () => dv.setInt16(o, q, true), 5123: () => dv.setUint16(o, q, true) })[t]();
       a.data[v * 3 + r] = nz ? q / NORM[t] : q;
     }
   };

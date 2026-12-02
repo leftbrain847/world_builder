@@ -364,9 +364,11 @@ export function fitBody(root) {
   const sk = body.skeleton, B = new THREE.Matrix4().multiplyMatrices(sk.bones[0].matrixWorld, sk.boneInverses[0]);
   const k = new THREE.Matrix4().copy(body.matrixWorld).multiply(body.bindMatrixInverse).multiply(B).multiply(body.bindMatrix).premultiply(new THREE.Matrix4().copy(root.matrixWorld).invert()).getMaxScaleOnAxis();
   const sc = (body.userData.shrink_scale || 0) / (k || 1), rest = g.userData.rest;
+  // quantized (normalized) positions live in [-1, 1]: a sole sunk past -1 would wrap round to the top of the head
+  const lim = pos.normalized ? 1 : Infinity, cl = (v) => Math.max(-lim, Math.min(lim, v));
   for (let i = 0; i < pos.count; i++) {
     let s = 0; for (const c of on) s = Math.max(s, c === 0 ? a.getX(i) : c === 1 ? a.getY(i) : c === 2 ? a.getZ(i) : a.getW(i));
-    s *= sc; pos.setXYZ(i, rest[i * 3] - nor.getX(i) * s, rest[i * 3 + 1] - nor.getY(i) * s, rest[i * 3 + 2] - nor.getZ(i) * s);
+    s *= sc; pos.setXYZ(i, cl(rest[i * 3] - nor.getX(i) * s), cl(rest[i * 3 + 1] - nor.getY(i) * s), cl(rest[i * 3 + 2] - nor.getZ(i) * s));
   }
   pos.needsUpdate = true; g.userData.fit = key;
 }

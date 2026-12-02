@@ -149,7 +149,7 @@ if spec.get('full_body'):
     # vertex the garment's surface lies over (under_cloth). Many community garments ship no delete list at all, and the
     # delete lists that exist stop short of the cloth's edge, so skin they leave out poked through in single specks.
     import re
-    CN = re.compile(spec.get('cover_names', '^(suit|shirt|shoes)'))
+    CN = re.compile(spec.get('cover_names', '^(suit|shirt|shoes|hat)'))
     COV = {}
     for p, ps in zip(proxies, spec['proxies']):
         nm = ps.get('name', p.name); off = under_cloth(BODY_V, nrm, p) if CN.match(nm) else np.full(len(BODY_V), np.nan)
@@ -314,11 +314,23 @@ if MASKS:  # per-garment shrink masks on the body's (possibly decimated) vertice
 hat = next((p for p, ps in zip(proxies, spec['proxies']) if ps.get('hat')), None)
 for p, ps in zip(proxies, spec['proxies']):
     if hat is not None and ps.get('under_hat'):
-        # per hat: a fedora's brim is its lowest point, so hair kept above it pokes through the brim; a cloche dips
-        # low at the back and needs more hair kept under it
-        hs = next(q for q in spec['proxies'] if q.get('hat'))
-        y0 = hat.v[:, 1].min() + hs.get('clip', spec.get('hat_clip', 0.025))
-        keep = [k for k, f in enumerate(p.obj.f) if p.v[f, 1].max() < y0]
+        # per hat and per direction round the head: hair may reach `clip` m above the hat's lowest point in that
+        # direction (a cloche needs more) and no higher. Hair above that is pressed down to it rather than cut: cutting
+        # whole cards at one height for the whole hat left a bald band under a cocked fedora's high back brim, and hair
+        # kept in the crown came out through its pinched, dented top.
+        hs = next(q for q in spec['proxies'] if q.get('hat')); clip = hs.get('clip', spec.get('hat_clip', 0.025))
+        cx, cz = hat.v[:, 0].mean(), hat.v[:, 2].mean(); NB = spec.get('hat_bins', 24)
+        az = lambda P: ((np.arctan2(P[:, 2] - cz, P[:, 0] - cx) + np.pi) / (2 * np.pi) * NB).astype(int) % NB
+        rim = np.full(NB, np.inf); hb = az(hat.v)
+        for b in range(NB): rim[b] = hat.v[hb == b, 1].min() if (hb == b).any() else np.inf
+        rim = np.minimum(rim, np.minimum(np.roll(rim, 1), np.roll(rim, -1)))  # no step between bins
+        y0 = rim[az(p.v)] + clip
+        # what stands above the hat itself (a ray down meets it and none up: strands out through the crown) is cut
+        tq = BVHTree.FromPolygons([tuple(x) for x in hat.v], [tuple(f) for f in hat.obj.f]); up, dn = Vector((0, 1, 0)), Vector((0, -1, 0))
+        above = np.array([tq.ray_cast(Vector(x), up)[0] is None and tq.ray_cast(Vector(x), dn)[0] is not None for x in p.v])
+        p.v = p.v.copy(); pressed = int((p.v[:, 1] > y0).sum()); p.v[:, 1] = np.minimum(p.v[:, 1], y0)
+        keep = [k for k, f in enumerate(p.obj.f) if not above[list(f)].any()]
+        print('hair under the hat: pressed', pressed, 'verts; kept', len(keep), 'of', len(p.obj.f), 'faces')
         p.obj.f = [p.obj.f[k] for k in keep]; p.obj.ft = [p.obj.ft[k] for k in keep]
     mf = ps.get('material') or p.material or next((f for f in sorted(os.listdir(p.dir)) if f.endswith('.mhmat')), None)
     m = mhmat(os.path.join(p.dir, mf)) if mf else {'diffuseColor': '0.4 0.35 0.3'}
