@@ -80,8 +80,58 @@ function trimMap(name) {
   rmSync(join(dir, `${name}.base.bin`), { force: true });
   console.log('trimmed', name, off, 'bytes');
 }
+/**
+ * Write a person's map from MakeHuman's own fit: re-run the (deterministic) optimize on the built .glb into a temp
+ * folder, read _MHREF/_MHW there and write <name>.map.bin beside the packed person, whose vertex order is the same
+ * (checked by count). The packed glTF is not touched. Layout per mesh, offsets 4-aligned, table in <name>.json `map`:
+ *   kind 1 (the body: each vertex is one base vertex): uint16 base index per vertex
+ *   kind 3 (garments, hair, brows, eyes: the .mhclo fit): uint16 x3 base indices, then int8 x2 weights * 127 per
+ *   vertex (the third weight is 1 minus the two: MakeHuman's are barycentric). A ref on a helper vertex is moved to
+ *   the nearest body vertex (helperMap).
+ */
+let helperTo = null;
+/** Helper vertices (MakeHuman's tights and skirt helpers, past the body's range) -> the nearest body vertex on the
+ * canonical base (the morph library's POSITION): the library moves body vertices only, so a ref on a helper follows
+ * the skin next to it. */
+function helperMap() {
+  if (helperTo) return helperTo;
+  const g = JSON.parse(readFileSync(join(BUILD, 'lib', 'morphs.gltf'), 'utf8')), bin = readFileSync(join(BUILD, 'lib', g.buffers[0].uri));
+  const a = g.accessors[g.meshes[0].primitives[0].attributes.POSITION], v = g.bufferViews[a.bufferView], q = new Int16Array(bin.buffer.slice(bin.byteOffset + (v.byteOffset || 0), bin.byteOffset + (v.byteOffset || 0) + a.count * 6));
+  const [b0, b1] = g.meshes[0].extras.body, P = (i, r) => q[i * 3 + r], grid = new Map(), cell = 800; // int16 units (~5 cm)
+  for (let i = b0; i <= b1; i++) { const k = `${Math.floor(P(i, 0) / cell)},${Math.floor(P(i, 1) / cell)},${Math.floor(P(i, 2) / cell)}`; (grid.get(k) || grid.set(k, []).get(k)).push(i); }
+  helperTo = new Uint16Array(a.count).map((_, i) => i);
+  for (let i = b1 + 1; i < a.count; i++) {
+    let best = Infinity, bi = b0; const c = [0, 1, 2].map((r) => Math.floor(P(i, r) / cell));
+    for (let r = 1; r < 6 && best === Infinity; r++) for (let x = -r; x <= r; x++) for (let y = -r; y <= r; y++) for (let z = -r; z <= r; z++) for (const j of grid.get(`${c[0] + x},${c[1] + y},${c[2] + z}`) || []) { const d = (P(i, 0) - P(j, 0)) ** 2 + (P(i, 1) - P(j, 1)) ** 2 + (P(i, 2) - P(j, 2)) ** 2; if (d < best) { best = d; bi = j; } }
+    helperTo[i] = bi;
+  }
+  return helperTo;
+}
+function mapFromBuild(name) {
+  const tmp = join(ROOT, 'ps4', 'build', '_maps'); mkdirSync(tmp, { recursive: true });
+  const f = join(tmp, `${name}.gltf`); gt('optimize', join(BUILD, `${name}.glb`), f, '--compress', 'quantize', '--texture-compress', 'false');
+  const g = JSON.parse(readFileSync(f, 'utf8')), bin = readFileSync(join(tmp, g.buffers[0].uri)), packed = JSON.parse(readFileSync(join(OUT, name, `${name}.gltf`), 'utf8'));
+  const parts = [], table = []; let off = 0;
+  const push = (buf) => { const pad = (4 - (off % 4)) % 4; if (pad) { parts.push(Buffer.alloc(pad)); off += pad; } const at = off; parts.push(buf); off += buf.length; return at; };
+  for (const m of g.meshes) {
+    const A = m.primitives[0].attributes; if (A._MHREF == null) continue;
+    const pm = packed.meshes.find((x) => x.name === m.name), count = g.accessors[A._MHREF].count;
+    if (!pm || packed.accessors[pm.primitives[0].attributes.POSITION].count !== count) throw new Error(`${name}: ${m.name} vertex order differs from the packed one`);
+    const R = readAcc(g, bin, A._MHREF), W = readAcc(g, bin, A._MHW);
+    if (m.name === 'body') { const b = Buffer.alloc(count * 2); for (let v = 0; v < count; v++) b.writeUInt16LE(Math.round(R[v * 4]), v * 2); table.push({ mesh: m.name, count, kind: 1, offset: push(b) }); continue; }
+    const b = Buffer.alloc(count * 8);
+    const H = helperMap();
+    for (let v = 0; v < count; v++) { for (let c = 0; c < 3; c++) b.writeUInt16LE(H[Math.round(R[v * 4 + c])], (v * 3 + c) * 2); for (let c = 0; c < 2; c++) b.writeInt8(Math.max(-127, Math.min(127, Math.round(W[v * 4 + c] * 127))), count * 6 + v * 2 + c); }
+    table.push({ mesh: m.name, count, kind: 3, offset: push(b), q: 127 });
+  }
+  writeFileSync(join(OUT, name, `${name}.map.bin`), Buffer.concat(parts));
+  const metaF = join(OUT, `${name}.json`), meta = JSON.parse(readFileSync(metaF, 'utf8')); meta.map = table; meta.meshes = packed.meshes.map((x) => x.name);
+  writeFileSync(metaF, JSON.stringify(meta, null, 1)); rmSync(tmp, { recursive: true, force: true });
+  console.log('map', name, off, 'bytes');
+}
 const args = process.argv.slice(2);
-if (args[0] === '--trim') { for (const n of args.slice(1)) trimMap(n); }
+if (args[0] === '--maps') { for (const n of args.slice(1)) mapFromBuild(n); }
+else if (args[0] === '--trim') { for (const n of args.slice(1)) trimMap(n); }
 else if (args[0] === '--lib') {
   for (const f of ['morphs.gltf', 'morphs.bin']) copyFileSync(join(BUILD, 'lib', f), join(OUT, f));
   console.log('morph library copied');

@@ -54,7 +54,7 @@ server.listen(0, '127.0.0.1', async () => {
     if (want('presets')) for (const [n, f] of [['Shopkeeper', 'ordinary_1_shopkeeper.png'], ['Farmhand', 'ordinary_2_farmhand.png'], ['Grandmother', 'ordinary_3_grandmother.png'],
       ['Big head', 'wild_1_big_head.png'], ['Blue elf', 'wild_2_blue_elf.png'], ['Big eyes', 'wild_3_big_eyes.png'], ['Goblin', 'wild_4_goblin.png'], ['Faun', 'wild_5_faun.png'], ['Pig baron', 'wild_6_pig_baron.png'], ['Flapper', 'ordinary_4_flapper.png']]) await preset(n, f);
     if (want('garment')) { // a garment on a heavily morphed body, close up on the belly and chest
-      await p.evaluate(() => { const d = window.__wb.designer; d.setSpec({ kind: 'character', version: 2, base: d.spec.base, values: { weight: 2.5, belly: 2.5, muscle: 1.5, chest: 2, shoulders: 1.5, hips: 2 } }); });
+      await p.evaluate(() => { const d = window.__wb.designer; d.setSpec({ kind: 'character', version: 2, base: d.spec.base, values: { weight: 1.2, belly: 1, muscle: 0.8, chest: 1, hips: 1 } }); });
       await loaded(); await settle(2500); await shot('garment_on_morphed_body.png');
     }
     if (want('street')) { // apply a design and walk with them

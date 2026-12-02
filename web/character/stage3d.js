@@ -107,6 +107,8 @@ export function createStage(host, o) {
   raf = requestAnimationFrame(frame);
   return {
     kind: '3d', load,
+    /** The live shaper (UAT: tools/street/designer_shots.cjs reads how far each mesh moved). */
+    get shaper() { return shaper; },
     get loaded() { return loaded; },
     apply(s) { spec = s; dirty = true; },
     set(x) { if ('tab' in x) tab = x.tab; if ('walking' in x) { walking = x.walking; lastClipKey = ''; dirty = true; } if ('face' in x) face = x.face; },

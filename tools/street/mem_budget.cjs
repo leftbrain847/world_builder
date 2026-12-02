@@ -1,6 +1,7 @@
 // Phone memory budget test (iPhone 13 profile). Walks city -> select -> "Walk with" -> city -> someone else -> Eyes -> into the
 // diner and out again (ROOMS=4 times, the first a warm-up; fails if the heap keeps growing) -> Explore, the ghost floats
-// through the diner's wall into its room and out again (GHOSTS=4 times, the first a warm-up, the same leak check) -> city, then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
+// through the diner's wall into its room and out again (GHOSTS=4 times, the first a warm-up, the same leak check), the
+// character designer opened from the street and closed (DESIGNS=4 times, the same check, plus no canvas left behind) -> city, then CYCLES more street round trips, and fails if live 2D canvases go over CANVAS_MB (default 64; iOS caps canvas
 // memory on its own and getContext('2d') starts returning null), if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
 // and depth buffers not included) goes over the budget or the JS heap keeps growing (a leak).
 // iOS Safari kills a page that holds too much memory ("A problem repeatedly occurred"); this is the guard against that.
@@ -15,7 +16,8 @@ const ID = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.config.json'), 'utf8'
 const BUDGET = Number(process.argv[2] || 350);
 const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing stores
 // leak check: GC passes before each reading, warm-up room visits not counted, allowed growth after warm-up
-const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8), ghosts: Number(process.env.GHOSTS ?? 4), ghostWaitMs: 20000, ghostSettleMs: 1000 };
+const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8), ghosts: Number(process.env.GHOSTS ?? 4), ghostWaitMs: 20000, ghostSettleMs: 1000,
+  designs: Number(process.env.DESIGNS ?? 4), designWaitMs: 120000, designStayMs: 3000, designLeakMb: Number(process.env.DESIGN_LEAK_MB || 8), designGpuMb: Number(process.env.DESIGN_GPU_MB || 8) };
 // the walk: how many spots (at least min), how long to stay at each (ms), allowed heap and GPU growth (MB), how
 // far from the person picked at a spot the camera stands (m), how many people out of doors to wait for, and how long the town may run (4x) to get them out (ms)
 const WALK = { spots: Number(process.env.WALK_SPOTS ?? 10), min: 6, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), gpuMb: Number(process.env.WALK_GPU_MB || 8), off: 3, busy: 16, busyWaitMs: 90000, warmPasses: Number(process.env.WALK_WARM ?? 2), settleMs: 2000, settleMb: 0.5, settleMaxMs: 60000,
@@ -88,6 +90,26 @@ server.listen(0, '127.0.0.1', async () => {
       await room('out'); await p.waitForTimeout(3000); if (await isIn()) errs.push(`room cycle ${c + 1}: did not come out`); const o2 = await snap(`room ${c + 1} out`);
       // the first visit warms caches (shaders, shared materials), so growth is measured from the second visit on
       if (c === MEM.warmRooms) r0 = o2; else if (c > MEM.warmRooms) { const g = (o2.heap - r0.heap) / 1048576; console.log(`heap growth over ${c - MEM.warmRooms} more room visits: ${g.toFixed(1)} MB`); if (g > MEM.roomLeakMb) errs.push(`heap grew ${g.toFixed(1)} MB over room visits (leak)`); }
+    }
+    // the character designer opened from the street and closed again, DESIGNS times (the first a warm-up): its stage, its
+    // own WebGL context and the shaped model are freed on close (the morph library stays cached: loaded once)
+    if (MEM.designs > 0) {
+      let d0 = null, ctx0 = null;
+      for (let c = 0; c < MEM.designs; c++) {
+        await p.evaluate(() => { const id = window.__wb.world.beings.find((x) => !x.gone && x.age > 25).id; window.__wb.design(id); });
+        const ok = await p.waitForFunction(() => window.__wb.designer?.state().loaded, null, { timeout: MEM.designWaitMs }).then(() => true, () => false);
+        if (!ok) errs.push(`designer cycle ${c + 1}: the figure did not load`);
+        await p.evaluate((c) => { const d = window.__wb.designer; d?.set('height', 0.4 + 0.3 * c); d?.set('b_head', 1.2); d?.set('ear_elf', 1.5); }, c); await p.waitForTimeout(MEM.designStayMs);
+        await snap(`designer ${c + 1} open`);
+        await p.evaluate(() => window.__wb.designer?.close()); await p.waitForTimeout(2500);
+        const o2 = await snap(`designer ${c + 1} closed`);
+        if (c === MEM.warmRooms) { d0 = o2; ctx0 = o2.canv; } else if (c > MEM.warmRooms) {
+          const g = (o2.heap - d0.heap) / 1048576; console.log(`heap growth over ${c - MEM.warmRooms} more designer visits: ${g.toFixed(1)} MB`);
+          if (g > MEM.designLeakMb) errs.push(`heap grew ${g.toFixed(1)} MB over designer visits (leak)`);
+          const gg = (o2.tex + o2.buf - d0.tex - d0.buf) / 1048576; if (gg > MEM.designGpuMb) errs.push(`GPU memory grew ${gg.toFixed(1)} MB over designer visits`);
+          if (o2.canv > ctx0) errs.push(`designer visits left ${o2.canv - ctx0} canvases in the page`);
+        }
+      }
     }
     // the Explore ghost through the diner's front wall into its room and back out: built on the way in, freed on the way out
     if (MEM.ghosts > 0) {

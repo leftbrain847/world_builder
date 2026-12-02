@@ -226,6 +226,6 @@ export function openDesigner(o) {
     root.remove(); o.onClose?.();
   }
   syncUndo(); renderTab(); loadFigure();
-  return { get open() { return alive; }, close, get spec() { return spec; }, set: (id, v) => set(ctl(id), v), tab: (id) => { tab = id; renderTab(); }, setSpec, state: () => ({ tab, past: past.length, future: future.length, loaded: !!stage?.loaded, stage: stage?.kind, wild, controls: WB_CONTROLS.length }) };
+  return { get open() { return alive; }, close, get spec() { return spec; }, set: (id, v) => set(ctl(id), v), tab: (id) => { tab = id; renderTab(); }, setSpec, stage: () => stage, state: () => ({ tab, past: past.length, future: future.length, loaded: !!stage?.loaded, stage: stage?.kind, wild, controls: WB_CONTROLS.length }) };
 }
 

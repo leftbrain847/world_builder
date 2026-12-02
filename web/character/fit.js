@@ -2,7 +2,7 @@
 // tests/street_assets.test.mjs). Only the body's map ships (<name>.map.bin: each body vertex's base vertex); garments,
 // hair, brows and eyes are fitted to the body here, as MakeHuman fits a proxy to its reference vertices. Used by
 // web/character/build.js and the poke-through test (tests/people_morphs.test.mjs). Pure: no three.js.
-export const FIT = { k: 3, cell: 0.04, power: 2, minDist: 0.002 };
+export const FIT = { k: 8, cell: 0.04, power: 1, minDist: 0.01 };
 
 /** A uniform grid over points P (xyz), for nearest-neighbour queries. */
 export function makeGrid(P, cell = FIT.cell) {
@@ -37,13 +37,13 @@ export function bodyFit(P, idx, canon, count, C = FIT) {
   return { P, idx, B, grid: makeGrid(P, C.cell) };
 }
 /** A mesh's fit, derived: for each vertex (model space G) the k nearest body vertices' base indices and
- * inverse-distance weights. Morphs reach it through them. Returns { kind: 3, refs, w }. */
+ * inverse-distance weights. Morphs reach it through them. Returns { kind: 3, k, refs, w } (k per vertex). */
 export function deriveRefs(G, fit, C = FIT) {
-  const n = G.length / 3, refs = new Uint16Array(n * 3), w = new Float32Array(n * 3);
+  const n = G.length / 3, K = C.k, refs = new Uint16Array(n * K), w = new Float32Array(n * K);
   for (let i = 0; i < n; i++) {
-    const nn = nearest(fit.grid, G[i * 3], G[i * 3 + 1], G[i * 3 + 2], C.k); let sum = 0;
-    nn.forEach(([b, d], j) => { const x = 1 / Math.max(d, C.minDist) ** C.power; refs[i * 3 + j] = fit.idx[b]; w[i * 3 + j] = x; sum += x; });
-    for (let j = 0; j < 3; j++) w[i * 3 + j] /= sum || 1;
+    const nn = nearest(fit.grid, G[i * 3], G[i * 3 + 1], G[i * 3 + 2], K); let sum = 0;
+    nn.forEach(([b, d], j) => { const x = 1 / Math.max(d, C.minDist) ** C.power; refs[i * K + j] = fit.idx[b]; w[i * K + j] = x; sum += x; });
+    for (let j = 0; j < K; j++) w[i * K + j] /= sum || 1;
   }
-  return { kind: 3, refs, w };
+  return { kind: 3, k: K, refs, w };
 }
