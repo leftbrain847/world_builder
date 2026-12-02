@@ -149,7 +149,9 @@ export async function createCityArt(host, world, opts) {
         comp.render();
         if (PHONE && t - lastFree > 2000) { lastFree = t; uploadAndFree(renderer, scene); } // phones: drop decoded pictures once they're on the GPU
       },
-      dispose() { alive = false; comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
+      /** rigged people alive and their cloned materials (memory checks) */
+      crowdStats: () => crowd.stats(),
+      dispose() { alive = false; crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); throw err; }
 }
