@@ -6,7 +6,7 @@
 // those keep the light city in city3d.js. This module only draws; it never changes the world.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, BUDGET, PHONE, releaseScene, uploadAndFree } from './street3d.js';
+import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, BUDGET, PHONE, releaseScene, uploadAndFree, shadowClock } from './street3d.js';
 import { makePlan, TOWN } from './town_plan.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
 import { parkedFleet } from './town_traffic.js';
@@ -39,7 +39,7 @@ export async function createCityArt(host, world, opts) {
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   const dpr = Math.min(small ? C.dpr.small : C.dpr.big, window.devicePixelRatio || 1);
   renderer.setPixelRatio(dpr);
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; const shadows = shadowClock(renderer); // phones: PCF, redrawn every few frames
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = C.exposure;
   const el = renderer.domElement; el.className = 'city3d';
   let alive = true, lastFree = -1e9;
@@ -144,7 +144,7 @@ export async function createCityArt(host, world, opts) {
         }
         if (nearMode) vis.sort((a, b) => a.d - b.d);
         crowd.draw(vis, nearMode ? cap : 0, dt, t);
-        fitShadow();
+        fitShadow(); shadows.frame(sun.target.position, sunDir, scene);
         comp.render();
         if (PHONE && t - lastFree > 2000) { lastFree = t; uploadAndFree(renderer, scene); } // phones: drop decoded pictures once they're on the GPU
       },

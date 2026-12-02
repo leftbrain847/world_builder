@@ -5,7 +5,7 @@
 // Movement, cameras, picking: the shared 3D engine (vendor/3d_engine). Loaded lazily; never in the Play or demo builds.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng } from './street3d.js';
+import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng, shadowClock } from './street3d.js';
 import { makePlan, nearestWalkable, clampOut, cameraClamp, placeOf } from './town_plan.js';
 import { createWalkers } from './town_walkers.js';
 import { beingById } from '../engine/mold.js';
@@ -63,7 +63,7 @@ export async function mountStreet(host, o) {
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, small ? STREET.dpr.small : STREET.dpr.big)); renderer.setSize(W(), H());
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = STREET.exposure;
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; const shadows = shadowClock(renderer); // phones: PCF, redrawn every few frames
   renderer.domElement.className = 'street3d'; host.appendChild(renderer.domElement);
   let alive = true;
   try {
@@ -431,7 +431,7 @@ export async function mountStreet(host, o) {
         // light from the hour, as in the City view
         const S = skyAt(o.hour ? o.hour() : 12);
         sunDir.set(...S.sunDir).normalize(); sun.intensity = TOWN_ART.sun * S.sunK; sun.color.set(S.sunColor);
-        sun.target.position.set(tp.x, 0, tp.z); sun.position.copy(sun.target.position).addScaledVector(sunDir, 80); sun.target.updateMatrixWorld();
+        sun.target.position.set(tp.x, 0, tp.z); sun.position.copy(sun.target.position).addScaledVector(sunDir, 80); sun.target.updateMatrixWorld(); shadows.frame(tp, sunDir, cur);
         renderer.toneMappingExposure = STREET.exposure * (1 - DAYLIGHT.dim * S.night); moon.intensity = S.night * 0.8;
         scene.backgroundIntensity = 1 - DAYLIGHT.skyDim * S.night; fog.color.copy(fogBase).multiplyScalar(1 - DAYLIGHT.fogDim * S.night);
         if (grade) { grade.uniforms.warm.value = 0.03 - 0.07 * S.night; grade.uniforms.sat.value = 1.08 - 0.3 * S.night; }

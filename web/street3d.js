@@ -355,6 +355,29 @@ export function dress(root, name, seed) {
  */
 
 /**
+ * Phones: the sun's shadow map is cheaper. PCF (one 3x3 kernel; its radius still softens) instead of PCFSoft, and it is
+ * drawn every `every` frames rather than every frame, or at once when the shadow box moves `move` m, the sun turns
+ * `turn` rad, or the scene changes. Between refreshes the old map is still lit with its own matrix, so it stays in place.
+ */
+export const PHONE_SHADOWS = { every: 3, move: 2, turn: 0.02 };
+/** Shadow refresh for a renderer: frame(center {x, z}, sunDir (unit Vector3), scene) once a frame. Desktop: every frame, PCFSoft. */
+export function shadowClock(renderer, C = PHONE_SHADOWS, phone = PHONE) {
+  renderer.shadowMap.type = phone ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap;
+  if (!phone) return { frame() {}, refreshes: () => null };
+  renderer.shadowMap.autoUpdate = false; renderer.shadowMap.needsUpdate = true;
+  let n = 0, at = null, key = null, refreshes = 0; const dir = new THREE.Vector3();
+  return {
+    frame(center, sunDir, scene) {
+      const moved = !at || key !== scene || Math.hypot(center.x - at.x, center.z - at.z) > C.move || dir.angleTo(sunDir) > C.turn;
+      if (moved) { at = { x: center.x, z: center.z }; dir.copy(sunDir); key = scene; }
+      if (moved || ++n >= C.every) { renderer.shadowMap.needsUpdate = true; n = 0; refreshes++; }
+    },
+    /** how many times the map was redrawn (tests, measurements) */
+    refreshes: () => refreshes,
+  };
+}
+
+/**
  * Phones: the bloom (strength 0.18, barely seen on a small screen) is dropped and the grade is folded into the tone
  * output, so the frame is the scene, one full-screen pass and SMAA, instead of a dozen bloom passes and two more.
  */
