@@ -1,11 +1,11 @@
 {
   "engine": "3d_engine",
   "version": "0.5.0",
-  "commit": "28afea20214877f04ebbc536b584b632d1890d9c",
-  "branch": "r_character",
+  "commit": "49e6c5c78db88c737807065a58a6113f945393da",
+  "branch": "main",
   "dirty": false,
   "files": {
-    "README.md": "543b34eac7c920c39f3d2097a15b1cbd82b9099f7d578e510a133d1f3cf53a70",
+    "README.md": "3cdc679732162f69b0512202be3636c6ea60136d083f2cdb3c1545f9fc4b1bef",
     "budget.js": "b9ceda8b6c0760e7419ead10961be9d0adb73f95b82e24ed77d63387fee124f4",
     "buildings.js": "fe0c222b40d6b7b6b36052e459ebeab8bb025aa032b217c9c26b1d02d8ddf17d",
     "camera.js": "6acdda6bfa69f133028b895e3a4bb060b43ba4254a4d87056f5e08a75d09f8cd",
