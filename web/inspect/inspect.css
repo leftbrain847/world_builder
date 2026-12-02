@@ -44,3 +44,10 @@
 .insp.inplace .insp-stage{min-height:0}
 @media (min-width:821px){.insp-panel{position:absolute;right:12px;bottom:12px;width:380px;max-height:calc(100% - 90px);border-radius:16px;border-bottom:1px solid var(--line2,rgba(255,255,255,.14))}}
 .insp-phase{flex:1 1 140px;min-height:44px;accent-color:var(--accent,#f2b64e)}
+.insp-bar>.insp-fold{font-size:18px}
+/* panel levels (data-ui): bar keeps only the play bar; clear hides every control but the Controls pill */
+.insp[data-ui=bar] .insp-scrub,.insp[data-ui=bar] .insp-strip,.insp[data-ui=bar] .insp-read,.insp[data-ui=bar] .insp-flags,.insp[data-ui=bar] .insp-more{display:none}
+.insp[data-ui=clear] .insp-top,.insp[data-ui=clear] .insp-cams,.insp[data-ui=clear] .insp-panel{display:none}
+.insp-show{position:absolute;right:max(12px,env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2,rgba(255,255,255,.14));color:var(--ink,#fff);font:inherit;font-size:13px;opacity:.75}
+.insp.inplace .insp-show{pointer-events:auto}
+.insp-clear{min-height:44px;padding:0 12px;border:1px solid var(--line2,rgba(255,255,255,.14));border-radius:999px;background:none;color:var(--soft,#ccc);font:inherit;font-size:13px}
