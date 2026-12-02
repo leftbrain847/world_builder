@@ -5,7 +5,7 @@
  *
  *   { kind: 'building' | 'town' | 'character' | 'outfit', id, version, name, ...fields }
  *
- *   const spec = withDefaults({ kind: 'building', id: 'corner_bank', floors: 3 });
+ *   const spec = withDefaults({ kind: 'building', id: 'corner_shop', floors: 3 });
  *   const { ok, errors } = validate(spec);      // errors: [{ path: 'facade.bays', message: 'plain words' }]
  *   const old = migrate(savedSpec);              // bring an older save up to the current version
  *
@@ -14,7 +14,11 @@
  * with type one of number, int, enum, bool, color, text. The studio builds its form from these, so a new field shows
  * up in the designer as soon as it is in the schema. No three.js here: a server can validate player saves with it.
  *
- * Colours are a token from COLOR_TOKENS ('oxblood') or a hex code ('#6e1f1f'); a game maps tokens to its palette.
+ * Colours are a token from COLOR_TOKENS (registered by a kit, like 'brick_red') or a hex code ('#6e1f1f').
+ *
+ * Content (colour tokens, the interior kinds and variants on offer, and per-field patches such as a kit's own
+ * defaults or choices) comes from content.js: registerColorTokens / patchSchema / useKit. SCHEMAS shows the result,
+ * rebuilt on every registry change; the core's own defaults are plain hex so a clean core still validates.
  *
  * Phases: 'building' (phase 1) and 'town' (phase 2) are complete. 'character' (3) and 'outfit' (4) are stubs: their
  * main fields are here so saves can start, and they validate, but no generator reads them yet.
@@ -22,13 +26,12 @@
 // town_plan.js imports this module back (a cycle): neither module reads the other's bindings at load time, only
 // inside functions, so either can be imported first.
 import { checkTown } from './town_plan.js';
+import { CONTENT, onContentChange, registerColorTokens, patchSchema } from './content.js';
 
-/** Named colours a spec can use instead of hex. Games can remap them; the studio shows them as swatches. */
-export const COLOR_TOKENS = {
-  white: '#f4f1ea', cream: '#efe6cf', sand: '#d8c7a3', ochre: '#c08a2d', gold: '#c9a23a', terracotta: '#a65a3a',
-  red: '#a3322a', oxblood: '#6e1f1f', forest: '#2f4f3a', green: '#3f6e4a', copper: '#6f9e8c', teal: '#2e6b6b',
-  navy: '#23324a', slate: '#5a6670', grey: '#8a8a86', charcoal: '#33312e', tar: '#2b2b2b', black: '#1b1a19', brown: '#5a3d2b',
-};
+export { registerColorTokens, patchSchema };
+
+/** Named colours a spec can use instead of hex (from the kits; live). The studio shows them as swatches. */
+export const COLOR_TOKENS = CONTENT.colors;
 
 /** Numbers the building checks and the building generator share (buildings.js reads these; one source of truth). */
 export const BUILDING_LIMITS = {
@@ -40,8 +43,6 @@ export const BUILDING_LIMITS = {
   min_bay: { sash: 1.3, arched: 1.4, paired: 1.9, tall: 1.3, industrial: 1.6 },
 };
 
-const INTERIOR_KINDS = ['shop', 'diner', 'bar', 'office', 'home', 'church', 'workshop']; // = INTERIOR.kinds (tested)
-const OFFICE_VARIANTS = ['bank', 'city_hall', 'precinct', 'newspaper'];
 
 /** Choices for the town's list items (town_plan.js and the studio read these; one source of truth). */
 export const TOWN_OPTIONS = {
@@ -64,13 +65,13 @@ const flag = (path, label, def, extra = {}) => ({ path, type: 'bool', label, def
 const color = (path, label, def, extra = {}) => ({ path, type: 'color', label, default: def, ...extra });
 const text = (path, label, def, max_length, extra = {}) => ({ path, type: 'text', label, default: def, max_length, ...extra });
 
-const ID = { pattern: '^[a-z0-9_]+$', pattern_hint: 'can only use lowercase letters, digits and underscores (like corner_bank).' };
+const ID = { pattern: '^[a-z0-9_]+$', pattern_hint: 'can only use lowercase letters, digits and underscores (like corner_shop).' };
 const about = (kindLabel) => ({
   id: 'about', label: 'About',
   fields: [
     text('id', 'Id', `new_${kindLabel}`, 48, ID),
     text('name', 'Name', `New ${kindLabel}`, 64),
-    int('seed', 'Seed', 0, 999999, 1924, { help: 'Same seed, same details (curtains, small variations).' }),
+    int('seed', 'Seed', 0, 999999, 1, { help: 'Same seed, same details (curtains, small variations).' }),
     text('notes', 'Notes', '', 400),
   ],
 });
@@ -98,7 +99,7 @@ export const SCHEMAS = {
         id: 'walls', label: 'Walls',
         fields: [
           pick('wall', 'Wall material', ['brick', 'stone', 'clapboard', 'stucco'], 'brick'),
-          color('trim', 'Trim colour', 'cream'),
+          color('trim', 'Trim colour', '#efe6cf'),
         ],
       },
       {
@@ -109,7 +110,7 @@ export const SCHEMAS = {
           pick('roof.ridge', 'Ridge runs', ['across', 'along'], 'across', { option_labels: { across: 'Across the front', along: 'Front to back (gable faces the street)' } }),
           num('roof.parapet', 'Parapet height', 0, 2, 0.05, 0.6, 'm', { help: 'Flat roofs only.' }),
           num('roof.overhang', 'Eave overhang', 0, 1, 0.05, 0.3, 'm', { help: 'Gable and hip only.' }),
-          color('roof.color', 'Roof colour', 'slate'),
+          color('roof.color', 'Roof colour', '#5a6670'),
         ],
       },
       {
@@ -135,8 +136,8 @@ export const SCHEMAS = {
         id: 'awning', label: 'Awning',
         fields: [
           flag('facade.awning.on', 'Awning', true),
-          color('facade.awning.color', 'Awning colour', 'forest'),
-          color('facade.awning.stripe', 'Stripe colour', 'cream', { help: 'Same as the awning colour for a plain awning.' }),
+          color('facade.awning.color', 'Awning colour', '#2f4f3a'),
+          color('facade.awning.stripe', 'Stripe colour', '#efe6cf', { help: 'Same as the awning colour for a plain awning.' }),
           num('facade.awning.depth', 'Awning depth', 0.6, 2.5, 0.05, 1.4, 'm'),
         ],
       },
@@ -144,15 +145,16 @@ export const SCHEMAS = {
         id: 'sign', label: 'Sign',
         fields: [
           text('facade.sign.text', 'Sign text', '', 32, { help: 'Empty = no sign board.' }),
-          color('facade.sign.color', 'Letter colour', 'gold'),
-          color('facade.sign.board', 'Board colour', 'black'),
+          color('facade.sign.color', 'Letter colour', '#c9a23a'),
+          color('facade.sign.board', 'Board colour', '#1b1a19'),
         ],
       },
       {
         id: 'inside', label: 'Inside',
         fields: [
-          pick('interior.kind', 'Interior', ['none', ...INTERIOR_KINDS], 'shop', { help: 'The room kit from interiors.js behind the door.' }),
-          pick('interior.variant', 'Office variant', ['none', ...OFFICE_VARIANTS], 'none', { help: 'Office interiors only.' }),
+          // choices filled from the registered interior kinds and their variants (syncSchemas)
+          pick('interior.kind', 'Interior', ['none'], 'none', { help: 'The room kit from interiors.js behind the door.' }),
+          pick('interior.variant', 'Variant', ['none'], 'none', { help: 'Only for interior kinds that have variants.' }),
         ],
       },
     ],
@@ -206,7 +208,7 @@ export const SCHEMAS = {
           int('body.age', 'Age', 8, 90, 35),
           color('body.skin', 'Skin', '#c68e65'),
           pick('body.hair_style', 'Hair', ['bald', 'short', 'parted', 'bob', 'long', 'bun'], 'short'),
-          color('body.hair_color', 'Hair colour', 'brown'),
+          color('body.hair_color', 'Hair colour', '#5a3d2b'),
           text('outfit', 'Outfit id', 'plain_clothes', 48, ID),
         ],
       },
@@ -221,14 +223,14 @@ export const SCHEMAS = {
       {
         id: 'garments', label: 'Garments',
         fields: [
-          pick('hat.style', 'Hat', ['none', 'cap', 'fedora', 'boater', 'cloche', 'bowler'], 'none'),
-          color('hat.color', 'Hat colour', 'charcoal'),
+          pick('hat.style', 'Hat', ['none', 'cap'], 'none'),
+          color('hat.color', 'Hat colour', '#33312e'),
           pick('top.style', 'Top', ['shirt', 'vest', 'jacket', 'coat', 'dress', 'overalls'], 'shirt'),
-          color('top.color', 'Top colour', 'white'),
+          color('top.color', 'Top colour', '#f4f1ea'),
           pick('bottom.style', 'Bottom', ['trousers', 'skirt', 'none'], 'trousers'),
-          color('bottom.color', 'Bottom colour', 'charcoal'),
+          color('bottom.color', 'Bottom colour', '#33312e'),
           pick('shoes.style', 'Shoes', ['boots', 'oxfords', 'heels'], 'oxfords'),
-          color('shoes.color', 'Shoe colour', 'black'),
+          color('shoes.color', 'Shoe colour', '#1b1a19'),
           text('shrink_mask', 'Shrink mask', 'auto', 48, { help: "'auto' derives it from the garments; see world_builder tools/street/README." }),
         ],
       },
@@ -275,7 +277,28 @@ export function fieldsOf(kind) {
   const s = SCHEMAS[kind]; if (!s) return [];
   return s.groups.flatMap((g) => g.fields.map((f) => ({ ...f, group: g.id })));
 }
-const FIELD_INDEX = Object.fromEntries(KINDS.map((k) => [k, Object.fromEntries(fieldsOf(k).map((f) => [f.path, f]))]));
+let FIELD_INDEX = {};
+
+// --- content: kits' colour tokens, interior kinds and field patches -----------------------------------------------
+const BASE = new Map(); // field object -> its own (core) settings, before any patch
+for (const k of KINDS) for (const g of SCHEMAS[k].groups) for (const f of g.fields) BASE.set(f, { ...f, options: f.options && [...f.options] });
+/** Variants each registered interior kind understands: { variant: [kinds] }. */
+const variantKinds = () => { const out = {}; for (const [k, d] of Object.entries(CONTENT.interiors)) for (const v of d.variants || []) (out[v] ||= []).push(k); return out; };
+/**
+ * Rebuild SCHEMAS' fields from the core settings plus the registries: interior kind and variant choices, then each
+ * kit's patches ('*' first, then the kind's own). Runs on load and after every content change.
+ */
+export function syncSchemas() {
+  const dyn = { building: { 'interior.kind': { options: ['none', ...CONTENT.interiorKinds] }, 'interior.variant': { options: ['none', ...Object.keys(variantKinds())] } } };
+  for (const k of KINDS) for (const g of SCHEMAS[k].groups) for (const f of g.fields) {
+    const base = BASE.get(f);
+    for (const key of Object.keys(f)) if (!(key in base)) delete f[key];
+    Object.assign(f, base, base.options ? { options: [...base.options] } : {}, dyn[k]?.[f.path] || {}, CONTENT.schema['*']?.[f.path] || {}, CONTENT.schema[k]?.[f.path] || {});
+  }
+  FIELD_INDEX = Object.fromEntries(KINDS.map((k) => [k, Object.fromEntries(fieldsOf(k).map((f) => [f.path, f]))]));
+}
+syncSchemas();
+onContentChange(syncSchemas);
 export const fieldOf = (kind, path) => FIELD_INDEX[kind]?.[path] || null;
 
 /** A colour value (token or #hex) as a number, or null if it isn't one. */
@@ -341,7 +364,7 @@ function checkField(f, v) {
       return null;
     case 'enum': return f.options.includes(v) ? null : `${L} is ${show(v)}, which isn't one of the choices: ${f.options.join(', ')}.`;
     case 'bool': return typeof v === 'boolean' ? null : `${L} should be true or false, but it's ${show(v)}.`;
-    case 'color': return resolveColor(v) != null ? null : `${L} is ${show(v)}. Use a colour name (${Object.keys(COLOR_TOKENS).slice(0, 5).join(', ')}, ...) or a hex code like #a3322a.`;
+    case 'color': { const t = Object.keys(COLOR_TOKENS); return resolveColor(v) != null ? null : `${L} is ${show(v)}. Use ${t.length ? `a colour name (${t.slice(0, 5).join(', ')}, ...) or ` : ''}a hex code like #a3322a.`; }
     case 'text':
       if (typeof v !== 'string') return `${L} should be text, but it's ${show(v)}.`;
       if (v.length > f.max_length) return `${L} is ${v.length} characters long; keep it to ${f.max_length}.`;
@@ -396,7 +419,8 @@ export const CHECKS = {
     const doorBayW = (ds === 'front' || ds === 'back' ? w : side) / sideBays;
     if (f.door_width > doorBayW - B.bay_pad) out.push({ path: 'facade.door_width', message: `A ${fmt(f.door_width)} m door doesn't fit in a ${fmt(doorBayW)} m bay. Make the door narrower (at most ${fmt(Math.max(0, doorBayW - B.bay_pad))} m), use fewer bays or widen the wall.` });
     if (f.storefront && s.ground_height < B.storefront_min_ground) out.push({ path: 'ground_height', message: `A storefront needs a ground floor at least ${fmt(B.storefront_min_ground)} m tall (display windows plus a sign band); it's ${fmt(s.ground_height)} m.` });
-    if (s.interior.variant !== 'none' && s.interior.kind !== 'office') out.push({ path: 'interior.variant', message: `The "${s.interior.variant}" variant only applies to an office interior; this one is ${s.interior.kind === 'none' ? 'set to none' : `a ${s.interior.kind}`}. Set the variant to none or the interior to office.` });
+    const owners = variantKinds()[s.interior.variant] || [];
+    if (s.interior.variant !== 'none' && !owners.includes(s.interior.kind)) out.push({ path: 'interior.variant', message: `The "${s.interior.variant}" variant only applies to ${owners.length ? `${/^[aeiou]/.test(owners[0]) ? 'an' : 'a'} ${owners.join(' or ')} interior` : 'no registered interior'}; this one is ${s.interior.kind === 'none' ? 'set to none' : `a ${s.interior.kind}`}. Set the variant to none${owners.length ? ` or the interior to ${owners[0]}` : ''}.` });
     return out;
   },
   // town_plan.js does the work (overlaps, fit, doors, reachability, connected roads); opts.library resolves refs
@@ -410,7 +434,7 @@ export const CHECKS = {
  * Town errors can carry `cells: [[x, z], ...]` and `lot: <id>` so an editor can highlight where the problem is.
  */
 export function validate(spec, opts = {}) {
-  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return { ok: false, errors: [{ path: '', message: 'A design must be a JSON object, like { "kind": "building", "id": "corner_bank" }.' }] };
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) return { ok: false, errors: [{ path: '', message: 'A design must be a JSON object, like { "kind": "building", "id": "corner_shop" }.' }] };
   const schema = SCHEMAS[spec.kind];
   if (!schema) return { ok: false, errors: [{ path: 'kind', message: spec.kind == null ? `This design has no kind. Add "kind": one of ${KINDS.join(', ')}.` : `Kind ${show(spec.kind)} isn't one the engine knows. Use one of ${KINDS.join(', ')}.` }] };
   const errors = [];

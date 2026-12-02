@@ -20,6 +20,7 @@ run it by hand when the cast, clips or materials change, then commit the packed 
 
 ## Tests
 - `csp_smoke.cjs [phone]` after `npm run build`: serves dist/friends with the platform's real CSP and opens the street; fails on any violation.
+- `stick_check.cjs [out dir]` after `npm run build`: iPhone 13 touch run of the move stick (left side moves camera-relative, runs at full deflection, stops on release; right side turns the camera; both at once; a tap on a door opens its menu) and the Explore ghost floating through a wall into the real room and out again; screenshots go to the out dir.
 - `tests/street_assets.test.mjs` (runs with `npm test`): files present, size budget, credits, casting.
 - `slide.sh` (`MODELS=..`, `CLIPS="walk walk2"` or `CLIPS=run`): foot-slide test on the animation (serve the work folder, open `lab/char.html`); pass = median slide < 0.05 m/s.
 - `metrics.py ref shots...`: image statistics against reference frames; `blind.py`: a shuffled, HUD-masked set for a

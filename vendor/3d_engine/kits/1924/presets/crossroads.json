@@ -1,0 +1,60 @@
+{
+  "$comment": "A crossroads village: two dirt roads crossing, cottages along them (one shared spec, so they instance), a store, a diner, a church, a market, a well, a green and a mill pond.",
+  "kind": "town", "version": 2, "id": "crossroads", "name": "Crossroads Village", "seed": 1908,
+  "grid": { "cell": 3, "w": 20, "h": 20 },
+  "street": { "surface": "dirt", "walk_surface": "plank", "curb": 0.12, "ground": "grass" },
+  "roads": [
+    { "id": "north_road", "surface": "dirt", "width": 2, "points": [[9, 0], [9, 19]] },
+    { "id": "mill_road", "surface": "dirt", "width": 2, "points": [[0, 9], [19, 9]] }
+  ],
+  "sidewalks": [],
+  "lots": [
+    { "id": "cottage_nw_1", "x": 6, "z": 0, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "east" },
+    { "id": "cottage_nw_2", "x": 6, "z": 3, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "east" },
+    { "id": "store_lot", "x": 0, "z": 4, "w": 4, "d": 5, "use": "building", "building": "general_store", "facing": "south" },
+    { "id": "cottage_ne_1", "x": 11, "z": 0, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "west" },
+    { "id": "cottage_ne_2", "x": 11, "z": 3, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "west" },
+    { "id": "well_lot", "x": 11, "z": 6, "w": 3, "d": 3, "use": "plaza" },
+    { "id": "diner_lot", "x": 14, "z": 4, "w": 4, "d": 5, "use": "building", "building": "route_diner", "facing": "south" },
+    { "id": "market_lot", "x": 0, "z": 11, "w": 5, "d": 4, "use": "market" },
+    { "id": "church_lot", "x": 5, "z": 11, "w": 4, "d": 6, "use": "building", "building": "first_church", "facing": "north" },
+    { "id": "green_lot", "x": 0, "z": 17, "w": 9, "d": 3, "use": "park" },
+    { "id": "cottage_se_1", "x": 11, "z": 11, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "west" },
+    { "id": "cottage_se_2", "x": 11, "z": 14, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "west" },
+    { "id": "cottage_se_3", "x": 11, "z": 17, "w": 3, "d": 3, "use": "building", "building": "cottage", "facing": "west" },
+    { "id": "mill_pond", "x": 14, "z": 11, "w": 6, "d": 5, "use": "water" }
+  ],
+  "places": [
+    { "id": "store", "name": "Crossroads Store", "lot": "store_lot", "tags": ["trade", "work"] },
+    { "id": "diner", "name": "Route Diner", "lot": "diner_lot", "tags": ["food", "gossip"] },
+    { "id": "church", "name": "First Church", "lot": "church_lot", "tags": ["faith"] },
+    { "id": "market", "name": "Market Square", "lot": "market_lot", "tags": ["food", "trade"] },
+    { "id": "well", "name": "The Well", "lot": "well_lot", "tags": ["gossip", "rest"] },
+    { "id": "pond", "name": "Mill Pond", "lot": "mill_pond", "tags": ["fishing", "rest"] },
+    { "id": "home_1", "name": "Miller Cottage", "lot": "cottage_nw_1", "tags": ["home"] }
+  ],
+  "buildings": {
+    "cottage": {
+      "kind": "building", "version": 1, "id": "cottage", "name": "Cottage", "seed": 1908,
+      "footprint": { "w": 7, "d": 8 }, "floors": 1, "ground_height": 3.2, "floor_height": 3,
+      "wall": "clapboard", "trim": "white",
+      "roof": { "shape": "gable", "pitch": 38, "ridge": "across", "parapet": 0, "overhang": 0.4, "color": "brown" },
+      "facade": { "bays": 2, "side_bays": 2, "back_windows": true, "window_style": "sash", "storefront": false, "cornice": "none",
+                  "door_side": "front", "door_bay": 1, "door_width": 1,
+                  "awning": { "on": false, "color": "forest", "stripe": "forest", "depth": 1 },
+                  "sign": { "text": "", "color": "gold", "board": "black" } },
+      "interior": { "kind": "home", "variant": "none" }
+    },
+    "general_store": {
+      "kind": "building", "version": 1, "id": "general_store", "name": "General Store", "seed": 1921,
+      "footprint": { "w": 10, "d": 14 }, "floors": 2, "ground_height": 4, "floor_height": 3.1,
+      "wall": "clapboard", "trim": "forest",
+      "roof": { "shape": "gable", "pitch": 32, "ridge": "along", "parapet": 0, "overhang": 0.35, "color": "slate" },
+      "facade": { "bays": 3, "side_bays": 4, "back_windows": false, "window_style": "sash", "storefront": true, "cornice": "simple",
+                  "door_side": "front", "door_bay": 2, "door_width": 1.2,
+                  "awning": { "on": true, "color": "forest", "stripe": "cream", "depth": 1.4 },
+                  "sign": { "text": "GENERAL STORE", "color": "cream", "board": "forest" } },
+      "interior": { "kind": "shop", "variant": "none" }
+    }
+  }
+}

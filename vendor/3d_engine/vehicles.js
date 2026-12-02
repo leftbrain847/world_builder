@@ -4,7 +4,8 @@
  * Pure (no three.js, no DOM), deterministic per step. Same conventions as nav.js: positions {x, z}, heading in
  * radians where 0 faces +z and PI/2 faces +x, so a mesh's rotation.y = heading.
  *
- * - makeVehicle({x, z, heading, kind: 'car' | 'truck' | 'cart', seats}) -> state (kind 'vehicle', type = the kind).
+ * - makeVehicle({x, z, heading, kind, seats}) -> state (kind 'vehicle', type = the kind; a key of VEHICLES.kinds, default
+ *   the first one registered). registerVehicleKinds({ name: settings }) adds kinds; the default kit supplies some.
  * - Control: driveTo(v, x, z) (tap to drive: steer there, slow to arrive, stop) or driveInput(v, throttle, steer)
  *   (manual, -1..1 each, steer +1 = right). park(v) brakes to a stop.
  * - stepVehicles(list, dt, {bounds, obstacles, agents}): moves everyone. Vehicles slow and stop for people and
@@ -15,28 +16,16 @@
  * All tuning is in VEHICLES (per kind under kinds) and TRAFFIC; pass your own copy to change it.
  */
 import { boundsFor } from './nav.js';
+import { CONTENT, registerVehicleKinds } from './content.js';
+
+export { registerVehicleKinds };
 
 export const VEHICLES = {
-  kinds: {
-    // 1920s numbers. Speeds m/s, accel/brake m/s^2, lengths m, angles rad. turnRadius (m, at the rear axle) and
-    // maxSteer (front wheel angle) both limit steering; the tighter wins. latAcc: sideways grip, sets cornering speed.
-    // seatsAt: seat 0 is the driver (left-hand drive), then passengers; side = which door, fwd = m ahead of centre.
-    car: {
-      maxSpeed: 15, reverse: 3, accel: 2.4, brake: 6.5, coast: 0.5, wheelbase: 2.55, maxSteer: 0.6, turnRadius: 5, steerRate: 1.6,
-      length: 3.9, width: 1.7, wheelRadius: 0.36, latAcc: 4,
-      seatsAt: [{ side: 'left', fwd: -0.1 }, { side: 'right', fwd: -0.1 }, { side: 'left', fwd: -1 }, { side: 'right', fwd: -1 }],
-    },
-    truck: {
-      maxSpeed: 11, reverse: 2.5, accel: 1.4, brake: 5, coast: 0.5, wheelbase: 3.4, maxSteer: 0.55, turnRadius: 7, steerRate: 1.3,
-      length: 5.6, width: 2, wheelRadius: 0.45, latAcc: 3,
-      seatsAt: [{ side: 'left', fwd: 1.2 }, { side: 'right', fwd: 1.2 }],
-    },
-    cart: { // horse and cart: the footprint includes the horse
-      maxSpeed: 4, reverse: 1, accel: 1, brake: 3, coast: 0.8, wheelbase: 2.2, maxSteer: 0.7, turnRadius: 4, steerRate: 1.4,
-      length: 5, width: 1.5, wheelRadius: 0.6, latAcc: 2,
-      seatsAt: [{ side: 'left', fwd: -0.6 }, { side: 'right', fwd: -0.6 }],
-    },
-  },
+  // kinds come from a kit (registerVehicleKinds / useKit; content.js): { name: settings }. Settings: speeds m/s,
+  // accel/brake m/s^2, lengths m, angles rad. turnRadius (m, at the rear axle) and maxSteer (front wheel angle) both
+  // limit steering; the tighter wins. latAcc: sideways grip, sets cornering speed. seatsAt: seat 0 is the driver, then
+  // passengers; side = which door, fwd = m ahead of centre. A copy of VEHICLES with its own kinds works too.
+  kinds: CONTENT.vehicles,
   arrive: 1.0, // m: driveTo counts as there (vehicle centre)
   approach: 0.5, // share of full braking used to roll up to a driveTo spot
   comfort: 0.7, // share of full braking used for hazards ahead
@@ -67,8 +56,12 @@ export const steerLimit = (k) => Math.min(k.maxSteer, Math.atan(k.wheelbase / k.
 /** Tightest turning radius (m, at the rear axle). */
 export const turnRadius = (k) => k.wheelbase / Math.tan(steerLimit(k));
 
-/** A new vehicle. kind: a key of cfg.kinds. seats: passenger seats (default: the kind's seats less the driver's). */
-export function makeVehicle({ x = 0, z = 0, heading = 0, kind = 'car', seats, id = null, tune = null } = {}, cfg = VEHICLES) {
+/**
+ * A new vehicle. kind: a key of cfg.kinds (default: the first kind). seats: passenger seats (default: the kind's seats
+ * less the driver's).
+ */
+export function makeVehicle({ x = 0, z = 0, heading = 0, kind, seats, id = null, tune = null } = {}, cfg = VEHICLES) {
+  kind ??= Object.keys(cfg.kinds)[0];
   const k = cfg.kinds[kind];
   if (!k) throw new Error(`unknown vehicle kind: ${kind}`);
   return {

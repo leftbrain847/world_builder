@@ -409,6 +409,12 @@ ul.plain li .muted{font-size:12px}
 .streetlive .street3d{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
 .streetveil{position:absolute;inset:0;background:#0b0c0e;opacity:0;pointer-events:none;transition:opacity .24s ease}
 .streetveil.on{opacity:1}
+/* the move stick (web/street_view.js): a small translucent ring and knob that fade in under the thumb; size and
+   position come from the engine's STICK config through CSSOM transforms */
+.movestick{position:absolute;left:0;top:0;z-index:2;border-radius:50%;border:1.5px solid rgba(255,255,255,.42);background:rgba(255,255,255,.06);pointer-events:none;opacity:0;transition:opacity .28s ease;will-change:transform,opacity;box-sizing:border-box}
+.movestick.on{opacity:.62;transition:opacity .12s ease}
+.movestick>i{position:absolute;left:0;top:0;border-radius:50%;background:rgba(255,255,255,.38);box-shadow:0 1px 4px rgba(0,0,0,.18);will-change:transform}
+@media (prefers-reduced-motion:reduce){.movestick,.movestick.on{transition:none}}
 .streetwait{position:absolute;inset:0;display:flex;flex-direction:column;gap:16px;align-items:center;justify-content:center;margin:0;color:var(--soft);font-size:14px}
 .spin{width:28px;height:28px;border-radius:50%;border:2px solid var(--fill3);border-top-color:var(--accent);animation:spin 1s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}

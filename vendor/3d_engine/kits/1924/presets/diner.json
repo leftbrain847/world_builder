@@ -1,0 +1,15 @@
+{
+  "$comment": "A one-storey roadside diner: stucco, big display windows, a striped awning and a bright sign.",
+  "kind": "building", "version": 1, "id": "route_diner", "name": "Route Diner", "seed": 1927,
+  "footprint": { "w": 10, "d": 12 },
+  "floors": 1, "ground_height": 4.2, "floor_height": 3.2,
+  "wall": "stucco", "trim": "red",
+  "roof": { "shape": "flat", "pitch": 30, "ridge": "across", "parapet": 0.5, "overhang": 0, "color": "tar" },
+  "facade": {
+    "bays": 4, "side_bays": 3, "back_windows": false, "window_style": "sash", "storefront": true, "cornice": "simple",
+    "door_side": "front", "door_bay": 2, "door_width": 1.1,
+    "awning": { "on": true, "color": "red", "stripe": "white", "depth": 1.3 },
+    "sign": { "text": "EAT", "color": "red", "board": "cream" }
+  },
+  "interior": { "kind": "diner", "variant": "none" }
+}

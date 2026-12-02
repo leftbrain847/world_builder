@@ -14,6 +14,9 @@
  */
 import { seatFor, seatSide, aboard, VEHICLES } from './vehicles.js';
 import { climbDir, ladderEnds } from './ladders.js';
+import { CONTENT, defineFurnitureVerbs } from './content.js';
+
+export { defineFurnitureVerbs };
 
 export function createVerbs() {
   const kinds = new Map();
@@ -39,12 +42,14 @@ export function createVerbs() {
 }
 
 /**
- * The engine's starting set: every game gets these and can add more with define().
+ * The engine's starting set: every game gets these and can add more with define(). People, doors, ladders, vehicles
+ * and stairs are the engine's own; furniture verbs come from the kits (defineFurnitureVerbs / useKit; content.js), or
+ * pass opts.furniture: { kind: [verbs] } to use your own instead.
  * drive / ride: data {seat, side, role} (the seat they'd take and which door). get_out: data {side}.
  * climb: data {dir: 'up' | 'down', from: {x, z}} (where the climb starts, so the game can walk there first).
  */
-export function defaultVerbs() {
-  return createVerbs()
+export function defaultVerbs(opts = {}) {
+  const v = createVerbs()
     .define('person', [
       { id: 'look', label: 'Look', icon: 'eye', solo: true },
       { id: 'follow', label: 'Follow', icon: 'walk', solo: true },
@@ -62,13 +67,11 @@ export function defaultVerbs() {
       { id: 'drive', label: 'Drive', icon: 'car', range: 2, when: (a, v) => !v.driver && !aboard(v, a), data: (a, v) => seat(v, true) },
       { id: 'ride', label: 'Ride along', icon: 'car', range: 2, when: (a, v) => !!v.driver && !aboard(v, a) && !!seatFor(v, false), data: (a, v) => seat(v, false) },
       { id: 'get_out', label: 'Get out', icon: 'car', when: (a, v) => aboard(v, a), data: (a, v) => ({ side: sideOf(v, a) }) },
-    ])
-    // furniture (interiors.js furniture kinds): seats are free unless taken
-    .define('chair', [SIT]).define('stool', [SIT]).define('bench', [SIT]).define('pew', [SIT])
-    .define('counter', [{ id: 'use', label: 'Use counter', icon: 'hand', range: 1.2 }])
-    .define('bed', [{ id: 'lie', label: 'Lie down', icon: 'bed', range: 1.2, when: (a, b) => !b.taken }])
-    .define('stairs', [{ id: 'climb', label: 'Go up', icon: 'up', range: 1.2 }]);
+    ]);
+  // furniture (the furniture kinds interiors make): from the kits
+  const furniture = opts.furniture ? Object.entries(opts.furniture) : CONTENT.furnitureVerbs;
+  for (const [kind, list] of furniture) v.define(kind, list);
+  return v.define('stairs', [{ id: 'climb', label: 'Go up', icon: 'up', range: 1.2 }]); // interiors.js makes stairs
 }
-const SIT = { id: 'sit', label: 'Sit', icon: 'seat', range: 1.2, when: (a, s) => !s.taken };
 const seat = (v, asDriver) => { const s = seatFor(v, asDriver); return s && { ...s, role: s.seat === 0 ? 'driver' : 'passenger' }; };
 const sideOf = (v, a) => { const s = v.seatOf?.[a.id] ?? (v.driver === a.id ? 0 : 1); return VEHICLES.kinds[v.type] ? seatSide(v, s) : (s === 0 ? 'left' : 'right'); };

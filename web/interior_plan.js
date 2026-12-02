@@ -29,6 +29,9 @@ export const INSIDE = {
   body: 0.16, // m: kept from furniture (between pews there is only half a metre)
   enter: { reach: 0.6, facing: 0.5 }, // walking into a door: this close to it (m), heading this straight at it (cos)
   leave: { band: 0.35, facing: 0.5 }, // walking out: within this of the front wall's walk limit, heading out
+  // the Explore ghost floats through walls: this far (m) inside a room's walls it goes in, this far outside them it
+  // comes back out (the gap between is hysteresis, so hovering on a wall line doesn't flicker between scenes)
+  ghost: { enter: 0.3, leave: 0.3 },
 };
 
 const hash = (n) => (Math.imul(n ^ (n >>> 16), 2246822507) ^ Math.imul(n, 3266489909)) >>> 0;
@@ -45,6 +48,40 @@ export function interiorSpecOf(planPlace, worldPlace, C = INSIDE) {
   const h = C.height[variant] ?? C.height[kind] ?? C.height.shop;
   const doorX = planPlace.door.along * (w / F.w); // the facade's door, scaled into a room narrower than the block
   return { kind, variant, w: +w.toFixed(2), d: +d.toFixed(2), h, doorX: +doorX.toFixed(2), seed: C.seed + 7919 * planPlace.id };
+}
+
+/**
+ * Where a place's room sits in the street, for the Explore ghost: maps between street metres and the room's own frame
+ * (floor centred on 0, 0, front wall at +z = d / 2). The room is lined up on the door: the facade's door and the
+ * room's door are the same point, and the facade's +x is the room's +x, so a room smaller than its block (one flat of
+ * a tenement) takes the part of the block round the door. spec: interiorSpecOf's result.
+ * Returns { id, rot, rect (the room in its own frame), toRoom(x, z), toStreet(x, z), hToRoom(h), hToStreet(h) }.
+ */
+export function roomFrame(planPlace, spec) {
+  const F = planPlace.facade, along = planPlace.door.along, rot = planPlace.rot ?? 0, c = Math.cos(rot), s = Math.sin(rot);
+  const dx0 = spec.doorX - along, dz0 = spec.d / 2; // facade-local -> room: x + dx0, z + dz0
+  return {
+    id: planPlace.id, rot,
+    rect: { minX: -spec.w / 2, maxX: spec.w / 2, minZ: -spec.d / 2, maxZ: spec.d / 2 },
+    toRoom(x, z) { const dx = x - F.x, dz = z - F.z; return { x: dx * c - dz * s + dx0, z: dx * s + dz * c + dz0 }; },
+    toStreet(x, z) { const p = F.toWorld(x - dx0, z - dz0); return { x: p.x, z: p.z }; },
+    hToRoom: (h) => h - rot,
+    hToStreet: (h) => h + rot,
+  };
+}
+
+const inRectM = (r, p, m) => p.x > r.minX - m && p.x < r.maxX + m && p.z > r.minZ - m && p.z < r.maxZ + m;
+
+/**
+ * Which room the ghost at street point (x, z) is in: the place id, or null. current: the room it is in now (or null).
+ * It stays in the current room until it is more than C.ghost.leave outside its walls, and goes into a room only once
+ * more than C.ghost.enter inside them.
+ */
+export function ghostRoom(frames, x, z, current = null, C = INSIDE) {
+  const p = { x, z };
+  if (current != null) { const f = frames.find((q) => q.id === current); if (f && inRectM(f.rect, f.toRoom(x, z), C.ghost.leave)) return current; }
+  for (const f of frames) if (f.id !== current && inRectM(f.rect, f.toRoom(p.x, p.z), -C.ghost.enter)) return f.id;
+  return null;
 }
 
 /** What someone is doing at a place: 'work' | 'sleep' | 'home' | 'pray' | 'eat' | 'drink' | 'visit'. hour: 0-24. */

@@ -1,0 +1,15 @@
+{
+  "$comment": "A 1920s corner bank: stone, tall arched windows, a bracketed cornice and a parapet, no storefront.",
+  "kind": "building", "version": 1, "id": "first_national_bank", "name": "First National Bank", "seed": 1921,
+  "footprint": { "w": 12, "d": 16 },
+  "floors": 2, "ground_height": 5.2, "floor_height": 3.6,
+  "wall": "stone", "trim": "cream",
+  "roof": { "shape": "flat", "pitch": 30, "ridge": "across", "parapet": 0.9, "overhang": 0, "color": "slate" },
+  "facade": {
+    "bays": 5, "side_bays": 4, "back_windows": false, "window_style": "arched", "storefront": false, "cornice": "bracketed",
+    "door_side": "front", "door_bay": 3, "door_width": 1.8,
+    "awning": { "on": false, "color": "navy", "stripe": "navy", "depth": 1.2 },
+    "sign": { "text": "FIRST NATIONAL BANK", "color": "gold", "board": "black" }
+  },
+  "interior": { "kind": "office", "variant": "bank" }
+}

@@ -6,15 +6,16 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng, shadowClock } from './street3d.js';
-import { makePlan, nearestWalkable, clampOut, cameraClamp, placeOf } from './town_plan.js';
+import { makePlan, nearestWalkable, cameraClamp, placeOf } from './town_plan.js';
 import { createWalkers } from './town_walkers.js';
 import { beingById } from '../engine/mold.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
-import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
+import { createRig, makeAgent, setGait, goTo, step as navStep, steer, createStick, stickToWorld, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
+import { STICK_UI, STICK_PREFS, onStickSide, isTap, groundTap } from './stick_input.js';
 import { buildRoom } from './interior_view.js';
 import { createTalks, talkSpot, BODY } from './body_map.js';
 import { createRide } from './street_ride.js'; // vehicles, traffic and ladders
-import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from './interior_plan.js';
+import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, settleCrowd, clearPoint, legRoom, bodyAt, roomFrame, ghostRoom, INSIDE } from './interior_plan.js';
 
 /** Day and night on the street (the town's own lights come from town.js; this is the sky and the frame). */
 export const DAYLIGHT = { dim: 0.55, skyDim: 0.85, fogDim: 0.8 };
@@ -37,20 +38,21 @@ export const STREET = {
   ring: { r: 0.42, color: 0xd9b45b },
   pin: { r: 0.3, color: 0xf4efe3 }, // where you tapped to go
   // inside a place (interior_view.js): a fade between the street and the room, who's drawn rigged, how seats are tapped
-  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7 }, // rise: m the chase camera climbs when the walls pull it in close
+  inside: { fade: 260, near: { small: 14, big: 24 }, seat: { halfWidth: 0.34, over: 0.55 }, door: { depth: 0.15 }, seatedDrop: 0.42, lookHeight: 1.2, walkIn: 1.8, rise: 1.8, fov: 62, closeEnough: 0.7, ghostWall: 0.3 }, // ghostWall: m the Explore ghost's eye keeps inside the walls // rise: m the chase camera climbs when the walls pull it in close
   sittable: ['sit', 'pray', 'drink', 'work'], // spot verbs with a seat you can take
   // bodies (body_map.js decides what they do): where a head is (m above the feet standing, above the seat sitting),
   // how fast someone turns to face whoever they're talking to (rad/s)
   head: { stand: 1.58, seat: 0.8, lie: 0.25 }, turn: 5,
   talkTries: [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 3.14], talkSnap: 0.15, // rad round the other to look for open ground to stand on; how far off it may be (m)
 };
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
 const angleTo = (h, want) => { let d = want - h; d = Math.atan2(Math.sin(d), Math.cos(d)); return d; };
 
 /**
  * Mount the live street into host. o: { base, world: () => the world, being (who to follow first), mode, streetsX,
  * streetsY, short (place key -> sign name), timeScale, hour, onReady, onPick(id, {inside}), onDoor({place, x, z, inside}),
  * onInside(place or null), onMoved(state), onLost, onThing({kind, id, title, verbs}) (a vehicle or ladder tapped) }. Returns the controller (setMode, follow, select, setGait, walkTo,
- * goIn, enter, leave, ...).
+ * goIn, enter, leave, setStick, ...). o.stick: the move-stick settings (stick_input.js STICK_PREFS).
  */
 export async function mountStreet(host, o) {
   const { base, onReady, onPick, onDoor, onMoved, onLost, onInside } = o;
@@ -109,8 +111,12 @@ export async function mountStreet(host, o) {
     const placeAt = (id) => (id == null ? null : o.world().places.find((q) => q.id === id));
     let target = walkers.setTarget(o.being?.id ?? o.world().beings.find((x) => !x.gone)?.id);
     // the explorer: a bodiless agent for the Explore camera
-    const explorer = makeAgent({ x: target.agent.x, z: target.agent.z, heading: 0, gait: 'stop' });
-    const withExplorer = [explorer], NOBODY = []; // the extra agents in the street's crowd step (made once)
+    // a ghost: through walls, people and vehicles, nobody steers round it, never bounded (the engine's nav `ghost`)
+    const explorer = makeAgent({ x: target.agent.x, z: target.agent.z, heading: 0, gait: 'stop' }); explorer.ghost = true;
+    const NOBODY = [], soloExplorer = [explorer]; // the street's crowd step takes no extra agents; the explorer steps alone
+    // the rooms the ghost can float into: each enterable place's room, lined up on its door (interior_plan.js)
+    const ghostFrames = plan.places.map((pp) => { const spec = interiorSpecOf(pp, W0.places.find((q) => q.id === pp.id)); return spec ? roomFrame(pp, spec) : null; }).filter(Boolean);
+    const frameOf = (id) => ghostFrames.find((f) => f.id === id) ?? null;
     // ---- markers: a brass ring under whoever is selected, a small pale ring where you tapped to go
     const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
@@ -119,30 +125,58 @@ export async function mountStreet(host, o) {
     let picked = null;
     let inside = null, goingIn = null, fading = false, cur = scene; // the room you're in (see enterNow), a door you're walking to go in by
     const controlled = () => (inside ? inside.me : rig.mode === 'explore' ? explorer : target.agent);
-    // ---- input: one finger drags to look or taps; two fingers pinch to zoom
-    const el = renderer.domElement, touches = new Map(); let downAt = null, moved = false;
-    const pinchD = () => { const [a, b] = [...touches.values()]; return Math.hypot(a.x - b.x, a.y - b.y); };
-    const pinchY = () => { const [a, b] = [...touches.values()]; return (a.y + b.y) / 2; };
+    // ---- input. With the move stick (the default): a thumb down on the stick's side (STICK_UI.side of the width) puts a
+    // floating stick under it and drags move whoever you control; every other finger looks around (one drags, two
+    // pinch), so stick and camera work together. A touch that doesn't move past PICK.slop is a tap, on either side.
+    // Moving by tapping instead: every finger looks around or taps, as before.
+    const el = renderer.domElement, touches = new Map(); // pointerId -> { x, y, role: 'stick' | 'look', down, moved }
+    let prefs = { ...STICK_PREFS, ...(o.stick ?? {}) }, stickId = null;
+    const stick = createStick(), stickEl = document.createElement('div'), knobEl = document.createElement('i');
+    stickEl.className = 'movestick'; stickEl.setAttribute('aria-hidden', 'true'); stickEl.append(knobEl); host.appendChild(stickEl);
+    const SR = stick.cfg.radius, KD = SR * 2 * STICK_UI.knob; // CSSOM, not style attributes (the host CSP)
+    stickEl.style.width = stickEl.style.height = `${SR * 2}px`; knobEl.style.width = knobEl.style.height = `${KD}px`;
+    function drawStick() {
+      const v = stick.view();
+      stickEl.style.transform = `translate(${(v.bx - SR).toFixed(1)}px, ${(v.by - SR).toFixed(1)}px)`;
+      knobEl.style.transform = `translate(${(v.kx - v.bx + SR - KD / 2).toFixed(1)}px, ${(v.ky - v.by + SR - KD / 2).toFixed(1)}px)`;
+    }
+    const stickLive = () => prefs.move === 'stick' && !(rig.mode !== 'explore' && !inside && ride.aboard); // driving keeps its own pad (for now)
+    function stickUp() { if (stickId == null) return; stickId = null; stick.end(); drawStick(); stickEl.classList.remove('on'); }
+    const looks = () => { const L = []; for (const t of touches.values()) if (t.role === 'look') L.push(t); return L; };
+    const pinchD = (L) => Math.hypot(L[0].x - L[1].x, L[0].y - L[1].y);
+    const pinchY = (L) => (L[0].y + L[1].y) / 2;
     el.addEventListener('webglcontextlost', (e) => { e.preventDefault(); if (alive) onLost?.(); });
     el.addEventListener('pointerdown', (e) => {
-      touches.set(e.pointerId, { x: e.clientX, y: e.clientY }); el.setPointerCapture?.(e.pointerId);
-      if (touches.size === 2) { rig.pinchStart(pinchD(), pinchY()); downAt = null; moved = true; return; }
-      downAt = { x: e.clientX, y: e.clientY }; moved = false; rig.dragStart(e.clientX, e.clientY);
+      const r = el.getBoundingClientRect(), lx = e.clientX - r.left, ly = e.clientY - r.top;
+      const role = stickId == null && stickLive() && onStickSide(lx, r.width, prefs) ? 'stick' : 'look';
+      const t = { x: e.clientX, y: e.clientY, role, down: { x: e.clientX, y: e.clientY }, moved: false };
+      touches.set(e.pointerId, t); el.setPointerCapture?.(e.pointerId);
+      if (role === 'stick') { stickId = e.pointerId; stick.start(lx, ly); drawStick(); stickEl.classList.add('on'); return; }
+      const L = looks();
+      if (L.length === 2) { rig.pinchStart(pinchD(L), pinchY(L)); for (const q of L) q.moved = true; return; }
+      if (L.length === 1) rig.dragStart(e.clientX, e.clientY);
     });
     el.addEventListener('pointermove', (e) => {
-      if (!touches.has(e.pointerId)) return; touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (touches.size >= 2) { rig.pinchMove(pinchD(), pinchY()); return; }
-      if (downAt && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > PICK.slop) moved = true;
+      const t = touches.get(e.pointerId); if (!t) return;
+      t.x = e.clientX; t.y = e.clientY; if (!t.moved && !isTap(t.down, t, PICK.slop)) t.moved = true;
+      if (t.role === 'stick') { const r = el.getBoundingClientRect(); stick.move(e.clientX - r.left, e.clientY - r.top); drawStick(); return; }
+      const L = looks();
+      if (L.length >= 2) { rig.pinchMove(pinchD(L), pinchY(L)); return; }
       rig.dragMove(e.clientX, e.clientY);
     });
-    const lift = (e) => { const was = touches.size; touches.delete(e.pointerId);
+    const lift = (e) => {
+      const t = touches.get(e.pointerId); if (!t) return;
+      const was = looks().length; touches.delete(e.pointerId);
+      const tapped = e.type === 'pointerup' && !t.moved;
+      if (t.role === 'stick') { stickUp(); if (tapped) tap(e.clientX, e.clientY); return; }
       if (was === 2) { rig.pinchEnd(); return; }
-      rig.dragEnd(); if (e.type === 'pointerup' && downAt && !moved) tap(e.clientX, e.clientY); downAt = null; };
+      rig.dragEnd(); if (tapped && was === 1) tap(e.clientX, e.clientY);
+    };
     el.addEventListener('pointerup', lift); el.addEventListener('pointercancel', lift);
     el.addEventListener('wheel', (e) => { e.preventDefault(); rig.pinchStart(100); rig.pinchMove(100 * Math.exp(-e.deltaY / 400)); rig.pinchEnd(); }, { passive: false });
     const doorItems = plan.doors.map((d) => ({ x: d.x, y: T.onTop(d.x, d.z), z: d.z, halfWidth: plan.C.door.halfWidth, height: plan.C.door.height, d }));
     const shown = []; // who is drawn this frame: [{ w, x, y, z }]
-    const still = (w) => !w.route && !w.wantRoute && !w.agent.dest && !w.agent.cruise;
+    const still = (w) => !w.route && !w.wantRoute && !w.agent.dest && !w.agent.cruise && !(w.agent.steerV > 0);
     /** Out of doors: two people talking stand BODY.talk.dist apart; someone indoors steps out of the door to talk. */
     function talkOut() {
       for (const [id, tk] of talks.all) {
@@ -179,15 +213,14 @@ export async function mountStreet(host, o) {
       const door = pickColumn(cam, doorItems, ndc);
       if (door) { const p = o.world().places.find((q) => q.id === door.d.placeId); if (p) { onDoor?.({ place: { id: p.id, name: p.name }, x: door.d.sx, z: door.d.sz }); return; } }
       const g = pickGround(cam, ndc, plan.C.road.curb * 0.5);
-      if (g) { goingIn = null; walkTo(g.x, g.z); }
+      if (g && groundTap(prefs, rig.mode) !== 'none') { goingIn = null; walkTo(g.x, g.z); } // with the stick, a tap on the street doesn't walk you
     }
     /** Send whoever you're moving to (x, z): round the buildings, along the streets. The explorer jumps there. */
     function walkTo(x, z, gait) {
       if (inside) { walkInside(x, z, gait); return; }
       if (rig.mode !== 'explore' && ride.walkTo(x, z, gait)) return;
-      if (rig.mode === 'explore') {
-        const q = clampOut(plan, x, z), s = nearestWalkable(plan, q.x, q.z);
-        explorer.heading = Math.atan2(s.x - explorer.x, s.z - explorer.z) - rig.yaw; explorer.x = s.x; explorer.z = s.z; explorer.dest = null; rig.snap(); return;
+      if (rig.mode === 'explore') { // the ghost jumps there, walls or no walls (into a building: its room, next frame)
+        explorer.heading = Math.atan2(x - explorer.x, z - explorer.z) - rig.yaw; explorer.x = x; explorer.z = z; explorer.dest = null; explorer.steerV = 0; rig.snap(); return;
       }
       const s = walkers.walkTo(x, z, gait); if (!s) return;
       pin.position.set(s.x, T.onTop(s.x, s.z) + 0.02, s.z); pin.visible = true; onMoved?.(state());
@@ -209,26 +242,33 @@ export async function mountStreet(host, o) {
       const a = f.agent, s = f.a; a.dest = null; a.fixed = true; a.heading = s.heading;
       if (s.pose === 'sit') { a.x = s.seat.x; a.z = s.seat.z; f.seated = true; } else { a.x = s.x; a.z = s.z; }
     }
-    function enterNow(id) {
+    /** how: { ghost: true } = the Explore ghost floated in through a wall: it stands where it was, in the room's frame. */
+    function enterNow(id, how = null) {
       const pp = placeOf(plan, id), wp = o.world().places.find((q) => q.id === id), spec = interiorSpecOf(pp, wp);
       if (!spec || inside) return false;
       const R = buildRoom(spec, M), d = R.room.door;
       const me = makeAgent({ x: d.inside.x, z: d.inside.z, heading: Math.PI, gait: 'walk' });
       const body = rig.mode !== 'explore';
+      me.ghost = !body;
+      const gf = how?.ghost && !body ? roomFrame(pp, spec) : null;
       if (body) walkers.hold(true);
       inside = { id, name: wp.name, pp, R, me, mx: mover(me), body, folk: new Map(), first: true, seat: null, wantSeat: null };
       goingIn = null; pin.visible = false; ring.visible = false; lastSync = -1e9;
       setScene(R.scene); syncInside(); rig.snap();
       const step0 = nearestFree(R.grid, d.inside.x, d.inside.z - STREET.inside.walkIn); // a few steps in, so the camera has room behind you
-      if (rig.mode !== 'explore') follow(inside.mx, roomPath(R.grid, me, step0), 'walk'); else { me.x = step0.x; me.z = step0.z; }
+      if (gf) { const q = gf.toRoom(explorer.x, explorer.z); me.x = q.x; me.z = q.z; me.heading = gf.hToRoom(explorer.heading); me.steerV = explorer.steerV ?? 0; explorer.steerV = 0; } // the view carries on where it was
+      else if (rig.mode !== 'explore') follow(inside.mx, roomPath(R.grid, me, step0), 'walk'); else { me.x = step0.x; me.z = step0.z; }
       onInside?.({ id, name: wp.name }); onMoved?.(state());
       return true;
     }
-    function leaveNow() {
+    /** how: { ghost: true } = the Explore ghost floated out through a wall: back on the street at that point, not the door. */
+    function leaveNow(how = null) {
       if (!inside) return;
-      const ex = exitPoint(inside.pp);
+      const ex = exitPoint(inside.pp), gf = how?.ghost && inside.me.ghost ? frameOf(inside.id) : null;
       if (inside.body) walkers.hold(false, ex);
-      explorer.x = ex.x; explorer.z = ex.z; explorer.heading = ex.heading - rig.yaw; explorer.dest = null; explorer.cruise = false;
+      if (gf) { const me = inside.me, q = gf.toStreet(me.x, me.z); explorer.x = q.x; explorer.z = q.z; explorer.heading = gf.hToStreet(me.heading); explorer.steerV = me.steerV ?? 0; }
+      else { explorer.x = ex.x; explorer.z = ex.z; explorer.heading = ex.heading - rig.yaw; explorer.steerV = 0; }
+      explorer.dest = null; explorer.cruise = false;
       setScene(scene); inside.R.dispose(); inside = null; rig.snap();
       onInside?.(null); onMoved?.(state());
     }
@@ -280,9 +320,9 @@ export async function mountStreet(host, o) {
       // them (the engine's nav), then settleCrowd keeps everyone a personal space apart and off the furniture
       const crowdIn = [...(I.body ? [me] : []), ...[...I.folk.values()].map((f) => f.agent)];
       const done = new Set(navStep(crowdIn, dt, I.R.room.bounds[0]));
-      if (!I.body) navStep([me], dt, I.R.room.bounds[0]).forEach((a) => done.add(a));
+      if (!I.body && !me.ghost) navStep([me], dt, I.R.room.bounds[0]).forEach((a) => done.add(a)); // a ghost steps in frame(), on real time
       settleCrowd(crowdIn, I.R.grid);
-      if (!I.body && !I.seat) { const q = nearestFree(I.R.grid, me.x, me.z); me.x = q.x; me.z = q.z; }
+      if (!I.body && !I.seat && !me.ghost) { const q = nearestFree(I.R.grid, me.x, me.z); me.x = q.x; me.z = q.z; }
       const near = (x, tgt) => !x.leaving && x.route?.length === 1 && Math.hypot(x.agent.x - tgt.x, x.agent.z - tgt.z) < STREET.inside.closeEnough;
       for (const f of [...I.folk.values()]) {
         if (f.talkGo && done.has(f.agent) && next(f)) { f.route = null; f.agent.dest = null; f.agent.fixed = true; f.atTalk = true; continue; } // at the talk: stand there
@@ -291,7 +331,7 @@ export async function mountStreet(host, o) {
       }
       let arrived = false;
       if ((done.has(me) && next(I.mx)) || (I.wantSeat && I.mx.route?.length === 1 && Math.hypot(me.x - I.wantSeat.x, me.z - I.wantSeat.z) < STREET.inside.closeEnough)) { arrived = true; I.mx.route = null; me.dest = null; if (I.wantSeat) sitMe(I.wantSeat); I.wantSeat = null; }
-      if (!I.seat && walkingOut(I.R.room, me)) leave();
+      if (!I.seat && !me.ghost && walkingOut(I.R.room, me)) leave(); // the ghost leaves through any wall (ghostStep)
       return arrived;
     }
     const takenSpot = (name) => (inside.seat?.name === name) || [...inside.folk.values()].some((f) => !f.leaving && f.a.spot === name);
@@ -306,8 +346,8 @@ export async function mountStreet(host, o) {
     }
     function walkInside(x, z, gait) {
       const I = inside; standUp(); I.wantSeat = null;
-      const q = nearestFree(I.R.grid, x, z);
-      if (rig.mode === 'explore') { I.me.x = q.x; I.me.z = q.z; I.me.dest = null; I.mx.route = null; rig.snap(); return; }
+      const q = I.me.ghost ? { x, z } : nearestFree(I.R.grid, x, z); // the ghost goes anywhere, out through a wall too
+      if (rig.mode === 'explore') { I.me.x = q.x; I.me.z = q.z; I.me.dest = null; I.me.steerV = 0; I.mx.route = null; rig.snap(); return; }
       follow(I.mx, roomPath(I.R.grid, I.me, q), gait || (I.me.gait === 'stop' ? 'walk' : I.me.gait));
       pin.position.set(q.x, 0.02, q.z); pin.visible = true; onMoved?.(state());
     }
@@ -323,7 +363,7 @@ export async function mountStreet(host, o) {
       const d = I.R.room.door;
       if (pickColumn(cam, [{ x: d.x, y: 0, z: d.z - STREET.inside.door.depth, halfWidth: d.width / 2, height: d.height }], ndc)) { onDoor?.({ place: { id: I.id, name: I.name }, inside: true }); return; }
       const g = pickGround(cam, ndc, 0);
-      if (g) walkInside(g.x, g.z);
+      if (g && groundTap(prefs, rig.mode) !== 'none') walkInside(g.x, g.z);
     }
     function drawInside(dt, now, rdt = dt) { // dt: street seconds (stops when paused); rdt: the frame's real seconds
       const I = inside, me = I.me, items = [], room = I.R.room, spec = I.R.spec, place = placeAt(I.id), hour = hourNow();
@@ -378,6 +418,7 @@ export async function mountStreet(host, o) {
     let tp = { x: 0, y: 0, z: 0, heading: 0 };
     // in a narrow gap between buildings the chase camera rises over the shoulder rather than crowding the back of the head
     const clamp = (q) => {
+      if (rig.mode === 'explore') return { x: q.x, y: Math.max(STREET.groundEye, q.y), z: q.z }; // the ghost's eye goes through walls; never under the ground
       const from = { x: tp.x, y: tp.y + STREET.lookHeight, z: tp.z }, far = Math.hypot(q.x - from.x, q.z - from.z);
       let best = null;
       for (const up of rig.mode === 'behind' ? STREET.camRise : [0]) {
@@ -387,6 +428,35 @@ export async function mountStreet(host, o) {
       }
       return { x: best.c.x, y: Math.max(STREET.groundEye, best.c.y), z: best.c.z };
     };
+    /** The stick, each frame: whoever you control heads where it points, relative to the camera (the engine's steer). */
+    function stickInput() {
+      if (stickId == null || !stickLive()) return;
+      const v = stick.value(); if (!(v.mag > 0)) return; // inside the dead zone: no input (a walk you sent keeps going)
+      const a = controlled(), d = stickToWorld(v, a.heading + rig.yaw); // the rig's yaw is relative to the heading
+      if (inside) { const I = inside; if (I.seat) standUp(); I.wantSeat = null; I.mx.route = null; steer(I.me, d.x, d.z, d.speed); }
+      else if (rig.mode === 'explore') steer(explorer, d.x, d.z, d.speed);
+      else if (!walkers.steer(d.x, d.z, d.speed)) return;
+      goingIn = null; if (pin.visible) { pin.visible = false; onMoved?.(state()); }
+    }
+    /**
+     * The Explore ghost moves on real time (even with the game paused) and floats into a room when it goes more than
+     * INSIDE.ghost.enter inside its walls, and back out onto the street, where it is, once it goes past
+     * INSIDE.ghost.leave outside them. Swapped behind the usual fade.
+     */
+    function ghostStep(dt) {
+      if (rig.mode !== 'explore' || fading) return;
+      if (!inside) {
+        navStep(soloExplorer, dt);
+        const id = ghostRoom(ghostFrames, explorer.x, explorer.z, null);
+        if (id != null) fade(() => { if (!inside && rig.mode === 'explore') enterNow(id, { ghost: true }); });
+        return;
+      }
+      const me = inside.me; if (!me.ghost) return;
+      navStep([me], dt);
+      const f = frameOf(inside.id); if (!f) return;
+      const q = f.toStreet(me.x, me.z);
+      if (ghostRoom(ghostFrames, q.x, q.z, inside.id) !== inside.id) fade(() => leaveNow({ ghost: true }));
+    }
     let paused = false, last = performance.now(), raf = 0, lastFree = 0, lastSync = -1e9;
     let shot = null; // debug.view: () => { pos, look } each frame, for screenshots
     const sunDir = new THREE.Vector3(), fogBase = new THREE.Color(STREET.fog.color);
@@ -395,25 +465,30 @@ export async function mountStreet(host, o) {
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
       if (!inside) ride.warm(); // the traffic's lanes are built a slice a frame until done
       if (!paused) {
+        const mover0 = controlled(), h0 = mover0.heading;
+        stickInput();
         const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it
         if (sdt > 0) {
           sclock += sdt;
           if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); talks.sync(o.world(), sclock); if (inside) syncInside(); else talkOut(); }
           const door = inside?.pp.door; // indoors the street is out of sight: only those near the door step with the crowd
-          const { done, mine } = walkers.step(sdt, inside ? NOBODY : withExplorer, inside ? (door ? { x: door.sx, z: door.sz } : null) : cam.position);
+          const { mine } = walkers.step(sdt, NOBODY, inside ? (door ? { x: door.sx, z: door.sz } : null) : cam.position);
           if (!inside) ride.step(sdt, cam.position);
           if (inside) { if (stepInside(sdt)) { pin.visible = false; onMoved?.(state()); } }
           else {
-            if (mine || (done.has(explorer) && rig.mode === 'explore')) { pin.visible = false; onMoved?.(state()); }
+            if (mine) { pin.visible = false; onMoved?.(state()); }
             if (mine && goingIn != null) enter(goingIn);
-            else if (!fading && (rig.mode === 'explore' || (target.ctl && !ride.aloft))) { const into = doorWalkedInto(plan.doors, controlled()); if (into != null) enter(into); } // only someone you're moving
+            else if (!fading && rig.mode !== 'explore' && target.ctl && !ride.aloft) { const into = doorWalkedInto(plan.doors, controlled()); if (into != null) enter(into); } // only someone you're moving (the ghost floats in anywhere: ghostStep)
           }
         }
+        ghostStep(dt);
+        const mover1 = controlled(); if (mover1 === mover0 && mover1.steerV > 0) rig.hold(wrap(mover1.heading - h0)); // the stick turns the body, not the view
         if (inside) {
           const me = inside.me, drop = inside.seat ? -STREET.inside.seatedDrop : 0;
           tp = { x: me.x, y: drop, z: me.z, heading: me.heading };
           const room = inside.R.room;
-          const f = rig.update(tp, dt, (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q, 0.25, STREET.inside.rise));
+          const gx = room.size.w / 2 - STREET.inside.ghostWall, gz = room.size.d / 2 - STREET.inside.ghostWall; // the ghost's eye stays in the room while it's in it (past the walls is empty)
+          const f = rig.update(tp, dt, me.ghost ? (q) => ({ x: Math.max(-gx, Math.min(gx, q.x)), y: Math.max(STREET.groundEye, q.y), z: Math.max(-gz, Math.min(gz, q.z)) }) : (q) => roomCamera(room, { x: tp.x, y: tp.y + STREET.inside.lookHeight, z: tp.z }, q, 0.25, STREET.inside.rise));
           cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
           const fov = rig.fov(STREET.inside.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
           const S = skyAt(o.hour ? o.hour() : 12);
@@ -481,9 +556,10 @@ export async function mountStreet(host, o) {
         if (m === rig.mode) return;
         if (inside) { // in a room: the same spot, another camera; your person comes in with you when you stop exploring
           if (m !== 'explore' && !inside.body) { walkers.hold(true); inside.body = true; inside.folk.delete(target.id); }
-          rig.setMode(m); pin.visible = false; onMoved?.(state()); return;
+          rig.setMode(m); inside.me.ghost = m === 'explore' && !inside.body; pin.visible = false; onMoved?.(state()); return;
         }
-        if (m === 'explore') { const a = target.agent, h = a.heading + rig.yaw, q = nearestWalkable(plan, a.x - Math.sin(h) * 2.5, a.z - Math.cos(h) * 2.5); explorer.x = q.x; explorer.z = q.z; explorer.heading = a.heading; explorer.gait = 'stop'; explorer.dest = null; }
+        if (m === 'explore') { const a = target.agent, h = a.heading + rig.yaw, q = nearestWalkable(plan, a.x - Math.sin(h) * 2.5, a.z - Math.cos(h) * 2.5); explorer.x = q.x; explorer.z = q.z; explorer.heading = a.heading; explorer.gait = 'stop'; explorer.dest = null; explorer.steerV = 0; }
+        stickUp();
         rig.setMode(m); pin.visible = false; onMoved?.(state());
       },
       /** follow a townsperson: everyone is somewhere in the town; someone indoors steps out of their door */
@@ -523,6 +599,8 @@ export async function mountStreet(host, o) {
       enter(id) { if (!inside) enter(id); },
       leave() { if (inside) leave(); },
       get inside() { return inside ? { id: inside.id, name: inside.name } : null; },
+      /** The move-stick settings ({ move: 'stick' | 'tap', hand: 'left' | 'right' }), stick_input.js. */
+      setStick(p) { prefs = { ...prefs, ...p }; if (!stickLive()) stickUp(); },
       /** Flip the drag directions (player setting). */
       setInvert(x, y) { rig.setInvert(x, y); },
       /** Explore: raise (+1) or lower (-1) the eye one step. */
@@ -530,7 +608,7 @@ export async function mountStreet(host, o) {
       get state() { return state(); },
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
-      debug: { plan, walkers, talks, ride, scene, cam, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+      debug: { plan, walkers, talks, ride, scene, cam, explorer, ghostFrames, stick: () => ({ ...stick.value(), id: stickId, prefs: { ...prefs } }), controlled: () => { const a = controlled(); return { x: a.x, z: a.z, heading: a.heading, speed: a.speed, moving: a.moving, steerV: a.steerV ?? 0, ghost: !!a.ghost }; }, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
         /** rigged people alive and their cloned materials (tools/street/mem_budget.cjs) */
         crowd: () => crowd.stats(),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
@@ -547,8 +625,10 @@ export async function mountStreet(host, o) {
         freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
         /** hold the camera where fn says each frame (() => { pos: {x, y, z}, look: {x, y, z} }), or null to give it back (screenshots) */
         view(fn) { shot = typeof fn === 'function' ? fn : null; },
+        /** Explore: put the ghost at street point (x, z), mapped into the room's frame while it is in one (tests). */
+        ghostTo(x, z) { if (inside?.me.ghost) { const f = frameOf(inside.id), q = f.toRoom(x, z); inside.me.x = q.x; inside.me.z = q.z; inside.me.steerV = 0; } else { explorer.x = x; explorer.z = z; explorer.steerV = 0; } },
         put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
-      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
+      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); stickEl.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
 }

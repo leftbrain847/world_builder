@@ -8,6 +8,7 @@ import { encodeCity, decodeCity } from './share.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { TOWN } from './town_plan.js';
+import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js';
 
 {
   // ------------------------------------------------------------ config (reconfigure here)
@@ -209,6 +210,10 @@ import { TOWN } from './town_plan.js';
   // 'city' is the tilt-shift city (city3d.js); 'behind' (raised chase camera) and 'pov' (their eyes) are the live street.
   let street = null, streetSeq = 0, viewMode = 'city', wantMode = null;
   let padOn = false, padIn = { t: 0, s: 0 }; // the driving pad (Controls), and which of its buttons are held
+  // Moving on the street: the stick (thumb down on one side, drag) or tap to go; which side the stick is on; whether the
+  // Walk/Run/Stop pill shows with the stick (web/stick_input.js), kept on this device like the flip setting
+  const store = () => { try { return localStorage; } catch { return null; } };
+  let stickPrefs = loadStickPrefs(store(), CFG.storageKey + '.stick');
   let sheet = CFG.sheetStart, sheetOpen = 1; // the panel height (0 = tucked away); set up with setSheet below
   const streetCast = () => world.beings.filter((x) => !x.gone && x.age >= world.tuning.life.adultAge).map((x) => ({ id: x.id, being: x }));
   function followTarget() {
@@ -224,7 +229,7 @@ import { TOWN } from './town_plan.js';
   }
   function setView(v, who) {
     if (!STREET_OK && v !== 'city') return;
-    viewMode = v; closeMenu(); $('#gait').hidden = v === 'city' || v === 'explore'; $('#lift').hidden = v !== 'explore'; $('#ctrlbtn').hidden = v === 'city'; showPad(street?.state); // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
+    viewMode = v; closeMenu(); $('#gait').hidden = !gaitPillShown(stickPrefs, v); $('#lift').hidden = v !== 'explore'; $('#ctrlbtn').hidden = v === 'city'; showPad(street?.state); // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
     if (city2d) {
@@ -246,7 +251,7 @@ import { TOWN } from './town_plan.js';
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
       import('./street_view.js').then(({ mountStreet }) => mountStreet(el, {
-        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
+        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, stick: stickPrefs, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
         streetsX: STREETS.x, streetsY: STREETS.y, short: SHORT, // the real town, as the City view draws it
         hour: () => hourOf(world.tick) + (world.tick % 6) / 6,
         onDoor: (d) => openDoor(d),
@@ -310,9 +315,18 @@ import { TOWN } from './town_plan.js';
   let flip = { x: false, y: false };
   try { flip = { ...flip, ...JSON.parse(localStorage.getItem(CFG.storageKey + '.flip') || '{}') }; } catch {}
   function setFlip(next) { flip = next; try { localStorage.setItem(CFG.storageKey + '.flip', JSON.stringify(flip)); } catch {} street?.setInvert(flip.x, flip.y); }
+  function setStickPrefs(next) {
+    stickPrefs = saveStickPrefs(store(), CFG.storageKey + '.stick', next); street?.setStick(stickPrefs);
+    $('#gait').hidden = !gaitPillShown(stickPrefs, viewMode);
+  }
   function openControls() {
-    const lbl = (k, name) => `${name}: ${flip[k] ? 'flipped' : 'normal'}`;
+    const lbl = (k, name) => `${name}: ${flip[k] ? 'flipped' : 'normal'}`, P = stickPrefs;
     openMenu('Controls', [
+      { label: `Move with: ${P.move === 'stick' ? 'stick' : 'tap'}`, run: () => { setStickPrefs({ ...P, move: P.move === 'stick' ? 'tap' : 'stick' }); openControls(); } },
+      ...(P.move === 'stick' ? [
+        { label: `Stick side: ${P.hand}`, run: () => { setStickPrefs({ ...P, hand: P.hand === 'left' ? 'right' : 'left' }); openControls(); } },
+        { label: `Walk / Run / Stop: ${P.pill ? 'shown' : 'hidden'}`, run: () => { setStickPrefs({ ...P, pill: !P.pill }); openControls(); } },
+      ] : []),
       { label: lbl('x', 'Left / right'), run: () => { setFlip({ ...flip, x: !flip.x }); openControls(); } },
       { label: lbl('y', 'Up / down'), run: () => { setFlip({ ...flip, y: !flip.y }); openControls(); } },
       { label: `Driving pad: ${padOn ? 'on' : 'off'}`, run: () => { setPadOn(!padOn); openControls(); } },
