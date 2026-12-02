@@ -87,7 +87,7 @@ server.listen(0, '127.0.0.1', async () => {
       // the crowd's own counter, and a count that needs none (rigged models in the scene, shown or hidden), so a build
       // without the pool can be measured too
       const rigs = () => p.evaluate(() => { const D = window.__wb.street.debug, roots = new Set();
-        D.scene.traverse((m) => { if (!m.isSkinnedMesh) return; let r = m; while (r.parent && r.parent.parent !== D.scene) r = r.parent; roots.add(r); });
+        D.scene.traverse((m) => { if (!m.isSkinnedMesh) return; for (let q = m; q; q = q.parent) if (q.userData?.animal) return; let r = m; // people only: the cart's horse is no rig of the crowd's while (r.parent && r.parent.parent !== D.scene) r = r.parent; roots.add(r); });
         return { ...(D.crowd?.() ?? {}), inScene: roots.size }; });
       // the first pass warms up (every model loaded, every texture on its way up); the second, backwards, is measured: the
       // pool hands every rig over again, so anything a dropped rig fails to free shows as growth

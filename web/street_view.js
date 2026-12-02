@@ -115,7 +115,7 @@ export async function mountStreet(host, o) {
     const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
     const rig = createRig(); rig.setMode(o.mode === 'pov' ? 'pov' : o.mode === 'explore' ? 'explore' : 'behind');
-    const ride = createRide({ plan, walkers, parent: scene, M, rig, target: () => target, onThing: o.onThing, onChange: () => onMoved?.(state()), walkTo: (x, z) => walkTo(x, z), pin: (x, y, z) => { pin.position.set(x, y, z); pin.visible = x != null; } });
+    const ride = createRide({ plan, walkers, parent: scene, M, rig, horse: { gl, base }, target: () => target, onThing: o.onThing, onChange: () => onMoved?.(state()), walkTo: (x, z) => walkTo(x, z), pin: (x, y, z) => { pin.position.set(x, y, z); pin.visible = x != null; } });
     let picked = null;
     let inside = null, goingIn = null, fading = false, cur = scene; // the room you're in (see enterNow), a door you're walking to go in by
     const controlled = () => (inside ? inside.me : rig.mode === 'explore' ? explorer : target.agent);
@@ -459,6 +459,7 @@ export async function mountStreet(host, o) {
           const it = ride.dress({ b, x: a.x, y, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), ctx, lookAt, d }, w); // a driver or climber is placed by the ride
           items.push(it); shown.push({ w, x: it.x, y: it.y, z: it.z });
         }
+        for (const it of ride.drivers(cam.position, STREET.drawDist, crowd.models(), (b) => crowd.person(b), STREET.personScale)) items.push(it); // traffic's hired drivers, seated
         items.sort((p, q) => p.d - q.d);
         crowd.draw(items, small ? STREET.near.small : STREET.near.big, sdt, now);
         const pw = picked != null ? walkers.get(picked) : null;

@@ -41,6 +41,9 @@ export const BODY = {
     sweep: { clip: 'idle', layers: ['sweep'], look: 'down', prop: 'broom' },
     browse: { clip: 'idle', layers: ['browse'], look: 'down' },
     preach: { clip: 'talk', layers: [], gesture: 1.3 },
+    // in a vehicle (ctx.ride): the driver's hands on the wheel or the reins (it.grip), a passenger's in the lap; eyes on the road
+    drive: { clip: 'idle', layers: ['sit', 'grip'], look: 'ahead' },
+    ride: { clip: 'idle', layers: ['sit', 'lap'], look: 'ahead' },
   },
   // the spot's verb (and what the being is doing there, and the room) -> a behaviour. First match wins; a rule's
   // fields that are left out match anything. activity: interior_plan.activityOf; room: the interior kind (+ variant).
@@ -93,12 +96,14 @@ const has = (v) => v !== undefined && v !== null;
 
 /**
  * The behaviour for a being now. ctx: { activity?, verb?, room? (interior kind), variant?, seated?, moving?, running?,
- * place? (the lens's place key, out of doors), talk? ({ kind, role: 0 actor | 1 other }), perform? (same shape) }.
+ * place? (the lens's place key, out of doors), talk? ({ kind, role: 0 actor | 1 other }), perform? (same shape),
+ * ride? ('driver' | 'passenger': seated in a vehicle) }.
  * Returns { name, clip, layers, look, prop, gesture } (unknown -> idle).
  */
 export function bodyFor(ctx = {}, C = BODY) {
   const B = C.behaviours;
   const pick = (name) => ({ name, ...(B[name] ?? B[C.fallback]), name: B[name] ? name : C.fallback });
+  if (ctx.ride) return pick(ctx.ride === 'driver' ? 'drive' : 'ride'); // seated in a vehicle (street_ride.js)
   const act = ctx.perform ?? ctx.talk;
   if (act && !ctx.moving) {
     const pair = C.events[act.kind] ?? C.events.chat;

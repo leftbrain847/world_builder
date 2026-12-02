@@ -7,7 +7,8 @@
 import * as THREE from 'three';
 import { createTownTraffic, laneNetworkSteps } from './town_traffic.js';
 import { placeLadders, CLIMB } from './town_ladders.js';
-import { createVehicleLayer, seatLocal } from './street_vehicles.js';
+import { createVehicleLayer, seatLocal, seatPose } from './street_vehicles.js';
+import { driverFor } from './street_cast.js';
 import { buildLadders, climbPose } from './street_ladders.js';
 import { blockRect, nearestWalkable, clampOut } from './town_plan.js';
 import { aloft } from './town_walkers.js';
@@ -26,7 +27,8 @@ export const RIDE = {
 
 /**
  * o: { plan, walkers, parent (THREE.Group in the street scene), M (materials), rig (camera rig), target: () => the
- * followed walker, onThing({kind, id, title, verbs}), onChange() (state changed: aboard, climbing, roof), pin(x, y, z) }.
+ * followed walker, onThing({kind, id, title, verbs}), onChange() (state changed: aboard, climbing, roof), pin(x, y, z),
+ * horse: { gl (GLTFLoader), base } (the cart's horse model) }.
  */
 export function createRide(o) {
   const { plan, walkers, parent, M, rig } = o;
@@ -41,7 +43,7 @@ export function createRide(o) {
     const t0 = performance.now(); let r;
     do r = building.next(); while (!r.done && performance.now() - t0 < RIDE.buildMs);
     if (!r.done) return false;
-    traffic = createTownTraffic(plan, { net: r.value }); layer = createVehicleLayer(parent, traffic, M); return true;
+    traffic = createTownTraffic(plan, { net: r.value }); layer = createVehicleLayer(parent, traffic, M, { horse: o.horse }); return true;
   }
   const feet = [], one = [], vbox = { cx: 0, cz: 0, ux: 0, uz: 1, hl: 0, hw: 0 }; // reused every frame
   const lads = buildLadders(parent, L, M);
@@ -211,10 +213,28 @@ export function createRide(o) {
     dress(item, w) {
       if (w !== o.target()) return item;
       const a = w.agent;
-      if (aboard) { const s = seatWorld(aboard.v, seatOf(aboard.v, a)); return { ...item, x: s.x, y: 0, z: s.z, heading: aboard.v.heading, speed: 0, sit: s.y, legs: null }; }
+      if (aboard) { // seated like the hired drivers: hands on the wheel or the reins when you drive, in the lap when you ride
+        const seat = seatOf(aboard.v, a), p = seatPose(aboard.v, seat, traffic.vehicles.kinds[aboard.v.type].seatsAt);
+        return { ...item, ...p, speed: 0, legs: null, ctx: { ...(item.ctx ?? {}), ride: aboard.role } };
+      }
       if (a.climb) { const ph = climbPhase(a, CLIMB); return { ...item, y: a.y ?? 0, speed: 0, pose: RIDE.pose ? (root) => climbPose(root, ph, a.heading) : null }; }
       if ((a.level ?? 0) > 0) return { ...item, y: a.y ?? 0 };
       return item;
+    },
+    /**
+     * The hired drivers of traffic as crowd draw items (town.js createCrowd), seated at the wheel or the reins: a stand-in
+     * from the cast per vehicle (street_cast.driverFor), within dist (m) of eye. models: the shipped townsperson models.
+     * person(b): the crowd's record for b (null until its model is known; drivers it can't draw yet are left out).
+     */
+    drivers(eye, dist, models, person, sc = 1) {
+      const out = []; if (!traffic || !models) return out;
+      for (const v of traffic.list) {
+        if (v.driver !== 'npc') continue;
+        const d = Math.hypot(v.x - eye.x, v.z - eye.z); if (d > dist) continue;
+        const b = (v.hired ??= driverFor(v.id, models)); if (!person(b)) continue;
+        out.push({ b, ...seatPose(v, 0, traffic.vehicles.kinds[v.type].seatsAt), speed: 0, sc, legs: null, ctx: { ride: 'driver' }, d });
+      }
+      return out;
     },
     /** Is the person you follow somewhere doors don't apply (aboard, climbing, on a roof)? */
     get aloft() { const a = me(); return !!a && aloft(a); },

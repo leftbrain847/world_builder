@@ -70,7 +70,7 @@ test('every encounter kind in the mold, and every two-person event, has a body f
 test('every layer a behaviour uses is implemented, and every prop exists', () => {
   const bodies = createBodies(new THREE.Group());
   for (const l of layersUsed()) assert.ok(bodies.layers.includes(l), `layer ${l} has no implementation`);
-  for (const b of Object.values(BODY.behaviours)) if (b.look) assert.ok(['player', 'partner', 'down', 'away'].includes(b.look));
+  for (const b of Object.values(BODY.behaviours)) if (b.look) assert.ok(['player', 'partner', 'ahead', 'down', 'away'].includes(b.look));
   assert.ok(POSE.sit && POSE.kneel && POSE.lie);
 });
 

@@ -545,6 +545,7 @@ function crowdMaterial() {
 export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62],
   sit: POSE.sit, // the seated pose lives with the other body layers (body_pose.js POSE)
   spare: 6, // rigged people pooled beyond the number drawn near (rig_pool.js): someone who steps out of the near set and back keeps theirs
+  bakeSit: 0.5, // m: the seat height the far people's seated pose is baked at (shifted to each real seat when drawn)
   cullGrow: 1.6, // a rigged body's bounding sphere is its rest pose's this many times over, so a reach, a seat or a bed stays inside it
 };
 
@@ -570,6 +571,12 @@ export function createCrowd(parent, o) {
       const pose = (n, f) => { mixer.stopAllAction(); const a = mixer.clipAction(clip(n)); a.reset().play(); mixer.setTime(f * clip(n).duration); return bakePose(rig, slots, C.grid); };
       const geos = [], cap = C.perModel;
       for (const [n, f] of [['walk', C.poses[0]], ['walk', C.poses[1]], ['idle', 0.3]]) jobs.push(() => { geos.push(pose(n, f)); });
+      jobs.push(() => { // seated (hands in the lap): far people in a seat or a vehicle, so nobody stands up through a car
+        mixer.stopAllAction(); const a = mixer.clipAction(clip('idle')); a.reset().play(); mixer.setTime(0.3 * clip('idle').duration);
+        const n = { root: rig }, it = { x: 0, y: 0, z: 0, heading: 0, sc: 1, sit: C.bakeSit, floor: 0, legs: null, seed: 0 };
+        bodies.apply(n, it, bodies.behaviour({ ctx: { ride: 'passenger' } }), 10, 0);
+        geos.push(bakePose(rig, slots, C.grid)); rig.position.set(0, 0, 0); rig.quaternion.identity(); rig.updateMatrixWorld(true);
+      });
       jobs.push(() => {
         const inst = geos.map((geo) => { geo.setAttribute('iSuit', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3)); geo.setAttribute('iHat', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3));
           const im = new THREE.InstancedMesh(geo, crowdM, cap); im.count = 0; im.castShadow = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); parent.add(im); return im; });
@@ -631,9 +638,11 @@ export function createCrowd(parent, o) {
     person(b) {
       if (!manifest) return null;
       let pp = per.get(b.id);
-      if (!pp) { pp = { id: b.id, model: lookFor(b, manifest.people) }; per.set(b.id, pp); loadModel(pp.model); }
+      if (!pp) { pp = { id: b.id, model: b.look && manifest.people.includes(b.look) ? b.look : lookFor(b, manifest.people) }; per.set(b.id, pp); loadModel(pp.model); } // b.look: a cast pick of its own (a hired driver, street_cast.driverFor)
       return pp;
     },
+    /** The townsperson models shipped (the manifest's), or null until it's in. */
+    models: () => manifest?.people ?? null,
     /** Move the bodies' clock on by s seconds without the sim (screenshots of a rhythm: a cup raised, a broom swept). */
     advanceClock(s) { clock += s; },
     /** Bake one queued pose (call once a frame, so loading never stalls the page). */
@@ -680,10 +689,11 @@ export function createCrowd(parent, o) {
           it.pose?.(n.root, it); // a pose drawn over the clip and layers (climbing a ladder)
           continue;
         }
-        const pose = moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;
+        const seated = it.sit != null && !it.bed && mod.inst.length > 3; // the baked seated pose, moved onto this seat
+        const pose = seated ? 3 : moving ? Math.floor(t / 1000 * C.stepHz * Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)) + it.b.id * 0.5) % 2 : 2;
         const im = mod.inst[pose]; if (im.count >= mod.cap) continue;
         const i = im.count++;
-        tmp.position.set(it.x, it.y, it.z); tmp.rotation.set(0, it.heading, 0); tmp.scale.setScalar(it.sc); tmp.updateMatrix(); im.setMatrixAt(i, tmp.matrix);
+        tmp.position.set(it.x, seated ? it.y + it.sit - C.bakeSit * it.sc : it.y, it.z); tmp.rotation.set(0, it.heading, 0); tmp.scale.setScalar(it.sc); tmp.updateMatrix(); im.setMatrixAt(i, tmp.matrix);
         const of = outfitOf(it.b, mod, pp.model);
         im.geometry.attributes.iSuit.setXYZ(i, of.suit.r, of.suit.g, of.suit.b); im.geometry.attributes.iHat.setXYZ(i, of.hat.r, of.hat.g, of.hat.b);
       }
