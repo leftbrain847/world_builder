@@ -14,7 +14,7 @@ import { eraStep } from './eras.js';
 export { die } from './life.js';
 
 // bump whenever the same seed and touches would play out differently (shared links say so when they differ)
-export const HISTORY_VERSION = 2; // 2: family rules (canCouple, first jobs, unique names)
+export const HISTORY_VERSION = 3; // 2: family rules (canCouple, first jobs, unique names); 3: rapport with the hand, and the top rung forks
 export const TICKS_PER_DAY = 144; // one tick = 10 game minutes
 
 // ---------------------------------------------------------------- time and chance
@@ -64,7 +64,18 @@ export const DEFAULT_TUNING = {
   socialPerTick: 1 / 80,
   memoryCap: 40,
   traitDrift: 0.04, // how far one formative memory can move a trait (rung 2+)
-  ladder: { remember: 6, reflect: 16, noticeOddities: 2, resistOddities: 5 },
+  ladder: { remember: 6, reflect: 16, noticeOddities: 2, forkOddities: 5, forkBelief: 0.5 }, // the top rung is a fork (see climbLadder)
+  // rapport: what the hand has been to each person. The lens scores each touch (onNudgeOutcome); the mold keeps the number in bounds
+  rapport: {
+    min: -1, max: 1,
+    partner: 0.5, wary: -0.5, // at the top rung, rapport past these decides the fork; in between they stay Noticing
+    fadeGood: 1, fadeBad: 0.99, // daily: old hurts fade a little, kindness is kept
+    canTurn: true, // someone at the top can turn the other way if rapport crosses the other threshold
+    waryRefuse: 0.7, // chance a wary person walks out of a move
+    partnerResistMult: 0.25, // perks that shrug off the hand (resistHand) work this much on a partner: they choose to go along
+    partnerStay: 18, // extra ticks a moved partner stays put: they follow through
+    momentBonus: 0.1, momentPenalty: 0.1, // choice-card checks: easier for a partner, harder for the wary
+  },
   director: {
     newPlayerTicks: 2 * TICKS_PER_DAY, // guaranteed drama window for a fresh world
     newPlayerBeats: [14, 50, 100, 170, 240],
@@ -190,6 +201,8 @@ export function addBeing(st, spec) {
     formative: 0,
     oddities: 0,
     awareness: 0,
+    rapport: 0, // with the hand, in tuning.rapport bounds
+    fork: null, // at the top rung: 'partner' or 'wary'
     beliefs: {}, // key -> {claim, strength, since, source}
     avoid: {}, // placeId -> weight
     likes: {}, // placeId -> weight
@@ -218,6 +231,8 @@ export function remember(st, b, m) {
   if ((m.valence ?? 0) < 0 && mod(b, 'stoic')) m = { ...m, valence: m.valence * (1 - Math.min(0.8, mod(b, 'stoic'))) };
   const mem = { t: st.tick, ...m };
   b.memories.push(mem);
+  // what the hand caused (during a touch) or what life under the hand brought (while run) shapes rapport
+  if (handDepth > 0 || b.id === st.possessed) feltByHand(st, LENSES.get(st), b, handDepth > 0 ? 'felt' : 'lived', mem);
   if (Math.abs(m.valence ?? 0) >= 0.5) b.notable++;
   b.drama += Math.abs(m.valence ?? 0) * (m.weight ?? 1);
   if (b.memories.length > st.tuning.memoryCap) {
@@ -241,6 +256,21 @@ export function remember(st, b, m) {
     }
     b.formative++;
   }
+}
+
+// ---------------------------------------------------------------- rapport with the hand
+// The lens scores what a touch did to someone (lens.onNudgeOutcome returns a change); the mold only adds and clamps.
+// Signals: 'felt' and 'lived' (a memory, during a touch / while run), and direct touches: 'moved', 'refused', 'fortune', 'rumor', 'gathered', 'stirred', 'boom', 'possessed', 'released'.
+const LENSES = new WeakMap(); // the lens a world is running under, so remember() can ask it; derived, never saved
+let handDepth = 0; // > 0 while a nudge is being applied
+export function addRapport(st, b, d) {
+  const R = st.tuning.rapport;
+  if (!R || !b || b.gone || !Number.isFinite(d) || !d) return;
+  b.rapport = clamp((b.rapport ?? 0) + d, R.min, R.max);
+}
+function feltByHand(st, lens, b, signal, ctx = {}) {
+  if (!b || b.gone || !lens?.onNudgeOutcome) return;
+  addRapport(st, b, lens.onNudgeOutcome(st, api, b, signal, ctx));
 }
 
 export function believe(st, b, key, claim, strength, source) {
@@ -291,6 +321,7 @@ export function addThing(st, spec) {
 
 // ---------------------------------------------------------------- the step
 export function step(st, lens) {
+  LENSES.set(st, lens);
   const T = st.tuning;
   const hour = hourOf(st.tick);
 
@@ -793,17 +824,33 @@ function maybeFormMovement(st, lens) {
 }
 
 // ---------------------------------------------------------------- the waking ladder
-// 0 looping, 1 remembering, 2 reflecting, 3 noticing, 4 resisting
+// 0 looping, 1 remembering, 2 reflecting, 3 noticing, 4 the fork: 'partner' or 'wary', decided by rapport with the hand
 function climbLadder(st, lens, b) {
-  const L = st.tuning.ladder;
+  const L = st.tuning.ladder, R = st.tuning.rapport;
+  const lean = b.rapport >= R.partner ? 'partner' : b.rapport <= R.wary ? 'wary' : null;
+  // checked before today's climb, so everyone spends at least one day Noticing; with no clear lean they stay there
+  if (b.awareness === 3 && lean && b.oddities >= L.forkOddities && (b.beliefs.sky?.strength ?? 0) > L.forkBelief) {
+    b.awareness = 4;
+    b.fork = lean;
+    logEvent(st, { type: 'wake', who: [b.id], where: b.at, weight: 5, rung: 4, fork: lean, text: lens.text.wake(b, 4, lean) });
+    remember(st, b, { kind: 'wake', valence: 0.3 * 4, text: lens.text.wakeMemory(4, lean) });
+    return;
+  }
+  if (b.awareness === 4 && R.canTurn && lean && lean !== b.fork) {
+    const from = b.fork;
+    b.fork = lean;
+    if (from === 'wary' && lean === 'partner') st.meta.mended = (st.meta.mended ?? 0) + 1;
+    logEvent(st, { type: 'fork_turn', who: [b.id], where: b.at, weight: 3, fork: lean, from, text: lens.text.forkTurn?.(b, lean) ?? '' });
+    remember(st, b, { kind: 'fork_turn', valence: lean === 'partner' ? 0.6 : -0.6, text: lens.text.wakeMemory(4, lean) });
+    return;
+  }
   let rung = 0;
   if (b.notable >= L.remember) rung = 1;
   if (rung === 1 && b.notable >= L.reflect) rung = 2;
   if (rung === 2 && b.oddities >= L.noticeOddities && b.traits.curiosity + b.traits.nerve > 0.9) rung = 3;
-  if (rung === 3 && b.oddities >= L.resistOddities && b.traits.nerve > 0.5 && (b.beliefs.sky?.strength ?? 0) > 0.5) rung = 4;
   if (rung > b.awareness) {
     b.awareness = rung;
-    const w = [0, 0.4, 1, 3, 5][rung];
+    const w = [0, 0.4, 1, 3][rung];
     logEvent(st, { type: 'wake', who: [b.id], where: b.at, weight: w, rung, text: lens.text.wake(b, rung) });
     remember(st, b, { kind: 'wake', valence: 0.3 * rung, text: lens.text.wakeMemory(rung) });
     if (rung === 3) believe(st, b, 'sky', lens.watcherClaim, 0.6, b.id);
@@ -838,6 +885,8 @@ function endOfDay(st, lens) {
     const dx = lens.dailyXp?.(st, b);
     if (dx) for (const k in dx) gainXp(st, lens, b, k, dx[k]);
     if (b.cash < 0) b.cash = 0;
+    const R = st.tuning.rapport;
+    if (b.rapport) b.rapport *= b.rapport < 0 ? R.fadeBad : R.fadeGood;
     climbLadder(st, lens, b);
     for (const k in b.beliefs) { b.beliefs[k].strength *= 0.985; if (b.beliefs[k].strength < 0.05) delete b.beliefs[k]; }
     for (const k in b.avoid) { b.avoid[k] *= 0.95; }
@@ -962,24 +1011,34 @@ function director(st, lens) {
 // ---------------------------------------------------------------- nudges (the player's hand)
 // Every nudge is an unexplained event. The engine applies it; villagers interpret it.
 export function applyNudge(st, lens, n) {
+  LENSES.set(st, lens);
+  handDepth++;
+  try { touch(st, lens, n); } finally { handDepth--; }
+}
+function touch(st, lens, n) {
   st.meta.appliedNudges.push(n.id);
   const h = lens.hand;
   switch (n.type) {
     case 'move': {
       const b = beingById(st, n.being), p = placeById(st, n.place);
       if (!b || b.gone || !p) return logEvent(st, { type: 'nudge_miss', weight: 0, nudge: n.id, text: 'The hand closed on nothing.' });
-      if ((b.awareness >= 4 && chance(st, 0.7)) || (b.id !== st.possessed && mod(b, 'resistHand') && chance(st, mod(b, 'resistHand')))) {
-        // resisting: they feel it coming and refuse to stay put
+      const R = st.tuning.rapport;
+      const shrug = mod(b, 'resistHand') * (b.fork === 'partner' ? R.partnerResistMult : 1);
+      if ((b.fork === 'wary' && chance(st, R.waryRefuse)) || (b.id !== st.possessed && shrug && chance(st, shrug))) {
+        // the wary (and anyone the hand slides off) feel it coming and refuse to stay put
         b.lockUntil = 0; b.goal = b.home;
+        feltByHand(st, lens, b, 'refused', { place: p });
         b.oddities++;
         believe(st, b, 'sky', lens.watcherClaim, 0.4, b.id);
         logEvent(st, { type: 'resist', who: [b.id], where: p.id, weight: 4, nudge: n.id, text: h.resisted(b, p) });
         remember(st, b, { kind: 'resist', where: p.id, valence: 0.4, text: h.resistMemory(p), shapes: { nerve: +1 } });
         return;
       }
-      b.x = p.x + p.w / 2; b.y = p.y + p.h / 2; b.at = p.id; b.goal = p.id; b.lockUntil = st.tick + 9; b.jailedUntil = Math.min(b.jailedUntil, st.tick);
+      const from = b.at;
+      b.x = p.x + p.w / 2; b.y = p.y + p.h / 2; b.at = p.id; b.goal = p.id; b.lockUntil = st.tick + 9 + (b.fork === 'partner' ? R.partnerStay : 0); b.jailedUntil = Math.min(b.jailedUntil, st.tick);
+      feltByHand(st, lens, b, 'moved', { place: p, from });
       oddity(st, lens, b, p, 'moved', n);
-      logEvent(st, { type: 'moved', who: [b.id], where: p.id, weight: 1, nudge: n.id, text: h.moved(b, p) });
+      logEvent(st, { type: 'moved', who: [b.id], where: p.id, weight: 1, nudge: n.id, text: b.fork === 'partner' && h.partnered ? h.partnered(b, p) : h.moved(b, p) });
       return;
     }
     case 'fortune': {
@@ -988,6 +1047,7 @@ export function applyNudge(st, lens, n) {
       const M = st.tuning.nudges.maxAmount;
       const amt = Number.isFinite(n.amount) ? Math.round(clamp(n.amount, -M, M)) : 40;
       if (amt >= 0) b.cash += amt; else b.cash = Math.max(0, b.cash + amt);
+      feltByHand(st, lens, b, 'fortune', { amount: amt });
       oddity(st, lens, b, placeById(st, b.at), amt >= 0 ? 'windfall' : 'loss', n);
       logEvent(st, { type: amt >= 0 ? 'windfall' : 'loss', who: [b.id], where: b.at, weight: 1.5, nudge: n.id, text: amt >= 0 ? h.windfall(b, amt) : h.loss(b, -amt) });
       remember(st, b, { kind: amt >= 0 ? 'windfall' : 'loss', where: b.at, valence: amt >= 0 ? 0.7 : -0.7, text: amt >= 0 ? `Found $${amt}, no idea from where` : `$${-amt} gone, just gone`, shapes: amt >= 0 ? { ambition: +1 } : { nerve: -1 } });
@@ -1003,6 +1063,7 @@ export function applyNudge(st, lens, n) {
         const o = beingById(st, hb.other);
         if (o && !o.gone) believe(st, o, `about:${target.id}`, claim, 0.6, null);
       }
+      feltByHand(st, lens, target, 'rumor', { claim });
       logEvent(st, { type: 'rumor', who: [target.id], where: target.at, weight: 1.2, nudge: n.id, text: h.rumor(target, claim) });
       return;
     }
@@ -1022,6 +1083,7 @@ export function applyNudge(st, lens, n) {
       const crowd = Array.isArray(n.beings) ? n.beings : [];
       for (const id of crowd) applyNudge(st, lens, { type: 'move', being: id, place: p.id, id: `${n.id}.g${id}`, t: n.t });
       st.meta.appliedNudges.length = mark;
+      for (const id of crowd) { const b = beingById(st, id); if (b?.at === p.id) feltByHand(st, lens, b, 'gathered', { place: p }); }
       for (const a of present(st, p.id)) for (const b of present(st, p.id)) if (a.id < b.id) { const bd = bond(st, a.id, b.id); bd.met = Math.max(1, bd.met); bd.trust = clamp(bd.trust + 0.08, -1, 1); }
       logEvent(st, { type: 'gathering', where: p.id, who: crowd.slice(0, 6), weight: 3, hand: true, nudge: n.id, text: lens.hand.gathering?.(p, crowd.length) ?? `A crowd gathers at the ${p.name}.` });
       return;
@@ -1035,6 +1097,7 @@ export function applyNudge(st, lens, n) {
       // something in them shifts toward noticing the hand
       const b = beingById(st, n.being);
       if (!b || b.gone) return;
+      feltByHand(st, lens, b, 'stirred', {});
       oddity(st, lens, b, placeById(st, b.at), 'stirred', n);
       b.oddities += (Number.isFinite(n.amount) ? clamp(n.amount, 0, st.tuning.nudges.maxStir) : 1.5) - 1;
       logEvent(st, { type: 'stir', who: [b.id], where: b.at, weight: 1.2, hand: true, nudge: n.id, text: lens.hand.stir?.(b) ?? `${b.name} looks up, suddenly sure of something.` });
@@ -1047,7 +1110,7 @@ export function applyNudge(st, lens, n) {
         burn(st, lens, p, true);
       } else {
         p.prosperity = (p.prosperity ?? 1) + 0.5;
-        for (const b of st.beings) if (b.work === p.id && !b.gone) { b.cash += 15; oddity(st, lens, b, p, 'boom', n); }
+        for (const b of st.beings) if (b.work === p.id && !b.gone) { b.cash += 15; feltByHand(st, lens, b, 'boom', { place: p }); oddity(st, lens, b, p, 'boom', n); }
         logEvent(st, { type: 'boom', where: p.id, weight: 2, nudge: n.id, text: h.boom(p) });
       }
       return;
@@ -1062,6 +1125,7 @@ export function applyNudge(st, lens, n) {
       st.meta.nextMoment = st.tick + st.tuning.moments.firstAfter;
       b.possessedTimes = (b.possessedTimes ?? 0) + 1;
       b.goal = b.at ?? b.goal; b.lockUntil = 0;
+      feltByHand(st, lens, b, 'possessed', {});
       if (b.awareness >= 3) { b.oddities += 0.5; remember(st, b, { kind: 'possessed', valence: 0.2, text: lens.hand.possessedMemory() }); }
       logEvent(st, { type: 'possess', who: [b.id], where: b.at, weight: 1, hand: true, nudge: n.id, text: lens.hand.possess(b) });
       return;
@@ -1153,6 +1217,7 @@ function release(st, lens, b, nudgeId) {
   resolvePending(st, lens, b);
   st.possessed = null;
   b.lockUntil = 0;
+  feltByHand(st, lens, b, 'released', {});
   logEvent(st, { type: 'release', who: [b.id], where: b.at, weight: 1, hand: true, nudge: nudgeId, text: lens.hand.release(b) });
   remember(st, b, { kind: 'release', valence: 0.1, text: lens.hand.releaseMemory() });
 }
@@ -1211,7 +1276,7 @@ export function runTo(lens, seed, nudges, tick, tuning, from) {
 }
 
 export function fingerprint(st) {
-  const core = st.beings.map((b) => [b.id, Math.round(b.x * 10), Math.round(b.y * 10), b.cash, b.awareness, b.movement, b.memories.length, Object.entries(b.beliefs).map(([k, v]) => k + v.claim + v.strength.toFixed(3)).join('/')].join(',')).join(';');
+  const core = st.beings.map((b) => [b.id, Math.round(b.x * 10), Math.round(b.y * 10), b.cash, b.awareness, b.fork, (b.rapport ?? 0).toFixed(3), b.movement, b.memories.length, Object.entries(b.beliefs).map(([k, v]) => k + v.claim + v.strength.toFixed(3)).join('/')].join(',')).join(';');
   return hashString(core + '|' + st.events.length + '|' + st.rng.s + '|' + Object.keys(st.bonds).length).toString(16);
 }
 
@@ -1224,5 +1289,5 @@ function deepMerge(a, b) {
 }
 
 // handed to lenses so they never reach into engine internals
-export const api = { canCouple, rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, peekBond, bondsOf, burn, placeById, beingById, present, standing, gainXp, mod, skillLevel, totalLevel, TICKS_PER_DAY, hourOf, dayOf };
+export const api = { canCouple, rand, chance, pick, pickWeighted, addBeing, addThing, logEvent, remember, believe, bond, peekBond, bondsOf, burn, addRapport, placeById, beingById, present, standing, gainXp, mod, skillLevel, totalLevel, TICKS_PER_DAY, hourOf, dayOf };
 setLifeApi(api);
