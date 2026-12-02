@@ -656,6 +656,8 @@ export function createCrowd(parent, o) {
      * loading, poses waiting to bake): { live, made, dropped, reused, materials, limit, models, pending } (memory checks).
      */
     stats() { return { ...pool.stats(), materials: liveMats, limit, models: models.size, pending: [...loading].filter((n) => !models.has(n) && !failed.has(n)).length + jobs.length }; },
+    /** The loaded townsperson models' scenes: textures and geometry every rig of a model shares (memory checks). */
+    modelRoots: () => [...models.values()].map((m) => m.gltf.scene),
     /** Free every rig (the view is going). */
     dispose() { pool.clear(); },
     /**

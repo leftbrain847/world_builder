@@ -53,6 +53,7 @@ server.listen(0, '127.0.0.1', async () => {
       nameGeo(m.geometry, who); if (m.isInstancedMesh) { const n = m.instanceMatrix.array.byteLength; if (!sizeOwner.has(n)) sizeOwner.set(n, who + ' instances'); }
     });
     scan(D.scene, false); if (D.roomScene?.()) scan(D.roomScene(), true);
+    for (const root of D.crowdModels?.() ?? []) root.traverse((m) => { if (!m.isMesh) return; for (const mat of [].concat(m.material)) for (const v of Object.values(mat)) if (v?.isTexture) nameTex(v, 'townsperson model texture (shared)'); nameGeo(m.geometry, 'townsperson model (shared)'); });
     const g = new Map();
     for (const e of window.__gpuNew(since)) { const who = e.kind === 'tex' ? texOwner.get(e.obj) ?? `unnamed texture ${e.shape}` : sizeOwner.get(e.bytes) ?? `unnamed ${e.shape.split(' ')[0]} buffer`;
       const k = `${e.kind} ${who}`, r = g.get(k) ?? g.set(k, { key: k, n: 0, mb: 0 }).get(k); r.n++; r.mb += e.bytes / 1048576; }

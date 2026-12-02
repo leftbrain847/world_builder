@@ -612,6 +612,7 @@ export async function mountStreet(host, o) {
         stick: () => ({ ...stick.value(), id: stickId, prefs: { ...prefs } }), controlled: () => { const a = controlled(); return { x: a.x, z: a.z, heading: a.heading, speed: a.speed, moving: a.moving, steerV: a.steerV ?? 0, ghost: !!a.ghost }; }, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
         /** rigged people alive and their cloned materials (tools/street/mem_budget.cjs) */
         crowd: () => crowd.stats(),
+        crowdModels: () => crowd.modelRoots(),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
         body: (id) => crowd.bodyOf(id),
         joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
