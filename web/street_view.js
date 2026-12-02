@@ -23,8 +23,7 @@ export const STREET = {
   exposure: 0.95,
   fov: 52,
   glass: { opacity: 0.14, env: 0.7 }, // shop windows down here: clear enough to see the room behind
-  smallWidth: 700, // narrower than this (CSS px) counts as a phone
-  dpr: { small: 1.25, big: 1.5 },
+  dpr: { small: 1.25, big: 1.5 }, // small: a phone (the engine's PHONE, one test for textures, AO and everything else here)
   fog: { color: 0xb6c0c8, density: 0.0042 },
   shadow: { size: 4096, box: 30 }, // the sun's shadow box (m) follows whoever the camera is with
   hills: { r: 240, h: 16 }, // a ring of low hills far beyond the town, so the horizon isn't the land's edge
@@ -59,7 +58,7 @@ export async function mountStreet(host, o) {
   setBase(base);
   const W0 = o.world();
   const plan = makePlan(W0, { streetsX: o.streetsX, streetsY: o.streetsY });
-  const small = host.clientWidth < STREET.smallWidth;
+  const small = PHONE; // the engine's test (vendor/3d_engine/budget.js), so a screen never gets phone textures with desktop AO
   const W = () => host.clientWidth, H = () => host.clientHeight;
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, small ? STREET.dpr.small : STREET.dpr.big)); renderer.setSize(W(), H());
@@ -98,7 +97,7 @@ export async function mountStreet(host, o) {
     const crowd = createCrowd(folk, { gl, base, alive: () => alive });
 
     const cam = new THREE.PerspectiveCamera(STREET.fov, W() / H(), 0.08, 900);
-    const comp = makeComposer(renderer, scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
+    const comp = makeComposer(renderer, scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: BUDGET.ao });
     const grade = comp.passes.find((q) => q.uniforms?.vig);
 
     // ---- the townsfolk on foot: one walker per being, driven by the sim (town_walkers.js)
