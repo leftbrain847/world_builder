@@ -59,6 +59,7 @@
  "shrink": {
   "attr": "_SHRINK",
   "channels": [
+   "hat",
    "shirt",
    "shoes",
    "suit"
