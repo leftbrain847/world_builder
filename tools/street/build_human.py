@@ -746,7 +746,7 @@ def apply_action(name, bv, Ls, rs, lock_speed=0.0, clip=None):
     return act, scale, meas
 
 meta = {'clips': {}}
-if MASKS: meta['shrink'] = SHRINK_META
+if MASKS and not spec.get('closet'): meta['shrink'] = SHRINK_META
 acts = []
 for cname, clip in spec['clips'].items():
     bv, Ls, rs, fps, speed, ab = prepare(clip)
@@ -807,19 +807,44 @@ if ML:
     for n, b in rig.items():
         hs = b['head']; ids = sorted(H.groups[hs['cube_name']]) if hs['strategy'] == 'CUBE' else hs['vertex_indices']
         jsets[n] = (np.array(ids), body_ids[jtree.query(H.v[ids].mean(0))[1]])
-    names, blobs, joints, entries = [], [], {}, 0
+    names, blobs, joints, entries, scales = [], [], {}, 0, []
+    DENSE = {}; alias = {}
     for name in ML['targets']:
         Dm = dense(name) * 0.1
         D = np.einsum('nij,nj->ni', JR, np.einsum('nij,nj->ni', JH, Dm))
-        keep = np.flatnonzero(np.linalg.norm(D, axis=1) > ML.get('min_delta', 2e-4))  # body and helpers (garments are fitted to both)
-        MS = ML.get('scale', 2.0)  # KHR_mesh_quantization: normalized int16, dequantized by the node's scale (0.06 mm steps)
-        q = np.clip(np.round(D[keep] / MS * 32767), -32767, 32767).astype('<i2')
-        names.append(name); blobs.append((keep.astype('<u2'), q)); entries += len(keep)
+        # an incr/decr pair that are each other's negative is stored once: the other is an alias (extras targetAlias)
+        for a_, b_ in (('-decr', '-incr'), ('-down', '-up'), ('-in', '-out'), ('-backward', '-forward')):
+            twin = name[:-len(a_)] + b_ if name.endswith(a_) else None
+            if twin in DENSE and np.abs(D[body_ids] + DENSE[twin][body_ids]).max() < max(ML.get('alias_tol', 1.5e-3), ML.get('alias_rel', 0.0) * np.abs(DENSE[twin][body_ids]).max()): alias[name] = [twin, -1]; break
+        DENSE[name] = D
+        names.append(name); blobs.append(None); scales.append(0)
         jd = {}
         for n, (ids, near) in jsets.items():
             v = JR[near] @ (JH[near] @ Dm[ids].mean(0))
             if np.linalg.norm(v) > 1e-4: jd[n] = [round(float(x), 5) for x in v]
         if jd: joints[name] = jd
+    # the body's vertices only (garments follow through the body: web/character/build.js), moves under min_delta dropped,
+    # values normalized int8 with a scale per target (mesh extras `targetScales`: metres at 1.0). An incr/decr pair
+    # shares one sparse index list over both supports (two accessors may point at one indices bufferView).
+    supp = {n: set(body_ids[np.linalg.norm(DENSE[n][body_ids], axis=1) > ML.get('min_delta', 1e-3)].tolist()) for n in names if n not in alias}
+    PAIRS = (('-decr', '-incr'), ('-down', '-up'), ('-in', '-out'), ('-backward', '-forward'), ('-concave', '-convex'), ('-compress', '-uncompress'))
+    def twin_of(n):
+        for a_, b_ in PAIRS:
+            for x, y in ((a_, b_), (b_, a_)):
+                if n.endswith(x) and n[:-len(x)] + y in supp: return n[:-len(x)] + y
+        return None
+    group = {}
+    for k, n in enumerate(names):
+        if n in alias: continue
+        t = twin_of(n); key = min(n, t) if t else n
+        group[n] = key
+    keys = {}
+    for n, key in group.items(): keys.setdefault(key, set()).update(supp[n])
+    for k, n in enumerate(names):
+        if n in alias: continue
+        keep = np.array(sorted(keys[group[n]]), dtype=np.int64); D = DENSE[n]
+        ts = float(np.abs(D[keep]).max()) if len(keep) else 1.0
+        blobs[k] = (group[n], keep.astype('<u2'), np.clip(np.round(D[keep] / max(ts, 1e-9) * 127), -127, 127).astype('i1')); scales[k] = round(ts, 6); entries += len(keep)
     buf = bytearray(); views = []; accs = []
     def view(b):
         while len(buf) % 4: buf.append(0)
@@ -827,17 +852,21 @@ if ML:
     MS = ML.get('scale', 2.0); base = np.clip(np.round(BASE_GL / MS * 32767), -32767, 32767).astype('<i2')
     accs.append({'bufferView': view(base.tobytes()), 'componentType': 5122, 'normalized': True, 'count': N, 'type': 'VEC3', 'min': base.min(0).tolist(), 'max': base.max(0).tolist()})
     tg = []
-    for idx, val in blobs:
-        a = {'componentType': 5122, 'normalized': True, 'count': N, 'type': 'VEC3', 'min': np.minimum(0, val.min(0) if len(val) else 0).tolist(), 'max': np.maximum(0, val.max(0) if len(val) else 0).tolist()}
-        if len(idx): a['sparse'] = {'count': len(idx), 'indices': {'bufferView': view(idx.tobytes()), 'componentType': 5123}, 'values': {'bufferView': view(val.tobytes())}}
+    iview = {}
+    for b in blobs:
+        gk, idx, val = b if b else (None, np.zeros(0, '<u2'), np.zeros((0, 3), 'i1'))
+        a = {'componentType': 5120, 'normalized': True, 'count': N, 'type': 'VEC3', 'min': np.minimum(0, val.min(0) if len(val) else 0).tolist(), 'max': np.maximum(0, val.max(0) if len(val) else 0).tolist()}
+        if len(idx):
+            if gk not in iview: iview[gk] = view(idx.tobytes())
+            a['sparse'] = {'count': len(idx), 'indices': {'bufferView': iview[gk], 'componentType': 5123}, 'values': {'bufferView': view(val.tobytes())}}
         accs.append(a); tg.append({'POSITION': len(accs) - 1})
     od = ML['out']; os.makedirs(od, exist_ok=True); stem = ML.get('name', 'morphs')
     open(os.path.join(od, stem + '.bin'), 'wb').write(bytes(buf))
     g = {'asset': {'version': '2.0', 'generator': 'world_builder tools/street/build_human.py morph_lib'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
          'nodes': [{'name': 'morphs', 'mesh': 0, 'scale': [MS, MS, MS]}], 'extensionsUsed': ['KHR_mesh_quantization'], 'extensionsRequired': ['KHR_mesh_quantization'], 'buffers': [{'uri': stem + '.bin', 'byteLength': len(buf)}], 'bufferViews': views, 'accessors': accs,
          'meshes': [{'name': 'base', 'primitives': [{'attributes': {'POSITION': 0}, 'mode': 0, 'targets': tg}], 'weights': [0] * len(tg),
-                     'extras': {'targetNames': names, 'joints': joints, 'vertices': N, 'body': [int(body_ids[0]), int(body_ids[-1])]}}]}
+                     'extras': {'targetNames': names, 'targetScales': scales, 'targetAlias': alias, 'joints': joints, 'vertices': N, 'body': [int(body_ids[0]), int(body_ids[-1])]}}]}
     json.dump(g, open(os.path.join(od, stem + '.gltf'), 'w'), separators=(',', ':'))
-    print('morph library', len(names), 'targets', entries, 'entries', len(buf) // 1024, 'KB')
+    print('morph library', len(names), 'targets', entries, 'entries', len(alias), 'aliased', len(buf) // 1024, 'KB')
 json.dump(meta, open(OUT.replace('.glb', '.json'), 'w'), indent=1)
 print('wrote', OUT, os.path.getsize(OUT) // 1024, 'KB')

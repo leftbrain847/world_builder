@@ -175,10 +175,50 @@ PACK_TARGETS = [f'{S}/mh/packs/x/animal01/targets', f'{S}/mh/packs/x/ears01/targ
 def morph_spec():
     t = json.loads(subprocess.run(['node', os.path.join(S, 'tools/street/controls_json.mjs')], capture_output=True, text=True, check=True).stdout)['targets']
     sp = spec('_morphs', CAST['mannequin'])
-    sp.update(out=f"{S}/ps4/build/lib/_morphs.glb", proxies=[], clips={}, morph_lib={'out': f'{S}/ps4/build/lib', 'name': 'morphs', 'targets': t, 'composite': COMPOSITE, 'dirs': PACK_TARGETS, 'min_delta': 2e-4})
+    sp.update(out=f"{S}/ps4/build/lib/_morphs.glb", proxies=[], clips={}, morph_lib={'out': f'{S}/ps4/build/lib', 'name': 'morphs', 'targets': t, 'composite': COMPOSITE, 'dirs': PACK_TARGETS, 'min_delta': 2e-3, 'alias_rel': 0.12})
     return sp
 
-def closet_spec(n): raise KeyError(n)  # the wardrobe closets: below
+# ---------------- the wardrobe: garments, hair, brows and horns fitted once to the canonical body, each with its MakeHuman
+# fit (map.bin) and its shrink mask over the base mesh (base.bin), so the designer can put any of them on anyone
+# (web/character/build.js refits them through the base mesh). One closet file per slot, loaded only when that slot's
+# choices are used. Mesh names are '<slot>__<id>'; `label` is what the designer shows.
+SYS = lambda kind, n, **k: {"file": f"{kind}/{n}/{n}.mhclo", **k}
+PKH = lambda rel, **k: {"file": f"{PK}/{rel}", **k}
+CLOSET = {
+  'closet_hair': [SYS('hair', n, label=l) for n, l in [('short01', 'Cropped'), ('short02', 'Short side part'), ('short03', 'Short swept'), ('short04', 'Short neat'),
+      ('bob01', 'Bob'), ('bob02', 'Bob with fringe'), ('ponytail01', 'Ponytail'), ('braid01', 'Braid'), ('long01', 'Long'), ('afro01', 'Afro')]]
+    + [PKH(f'hair01/hair/{n}/{n}.mhclo', label=l) for n, l in [('toigo_curled_under_bob', 'Curled bob'), ('toigo_blunt_bob_with_bangs', 'Blunt bob, bangs'),
+      ('rehmanpolanski_hair_bun_brown', 'Bun'), ('elvs_reverse_french_braid_bun', 'Braided bun'), ('culturalibre_hair_02', 'Swept back'), ('o4saken_long01', 'Very long'),
+      ('littleright_bobcut_hair', 'Bob cut'), ('cortu_shaggy_green_hair', 'Shaggy (green)')]],
+  'closet_brows': [SYS('eyebrows', f'eyebrow{i:03d}', label=f'Brows {i}') for i in range(1, 13)],
+  'closet_hat': [SYS('clothes', 'fedora01', label='Fedora', clip=0.015), SYS('clothes', 'fedora_cocked', label='Cocked fedora', clip=0.015)]
+    + [PKH(f'hats01/clothes/{n}/{n}.mhclo', label=l) for n, l in [('jujube_newsboy_cap', 'Newsboy cap'), ('aethelraed_unraed_cloche_hat', 'Cloche'), ('grinsegold_uncle_joshis_hat', 'Country hat')]]
+    + [PKH(f'hats02/clothes/{n}/{n}.mhclo', label=l) for n, l in [('culturalibre_warrior_helmet', 'Warrior helmet')]],
+  'closet_horns': [PKH(f'bodyparts01/clothes/{n}/{n}.mhclo', label=l) for n, l in [('culturalibre_faun_horns', 'Faun horns'), ('culturalibre_minotaur_horns', 'Bull horns'),
+      ('freezychan_lucoa_quetzalcoatl_horns', 'Swept horns'), ('jaldmic_houndoom_horns', 'Ram horns')]],
+  'closet_suit': [SYS('clothes', n, label=l) for n, l in [('male_worksuit01', 'Work suit'), ('male_elegantsuit01', 'Three-piece suit'), ('male_casualsuit01', 'Casual suit 1'),
+      ('male_casualsuit03', 'Casual suit 3'), ('male_casualsuit05', 'Open jacket'), ('female_elegantsuit01', 'Skirt suit'), ('female_casualsuit01', 'Casual dress')]]
+    + [PKH(f'suits01/clothes/{n}/{n}.mhclo', label=l) for n, l in [('toigo_male_suit_tie_and_jacket', 'Suit and tie'), ('toigo_male_double-breasted_suit', 'Double-breasted'),
+      ('toigo_suit_with_jacket_and_bowtie', 'Bow tie'), ('toigo_female_suit', 'Ladies suit'), ('toigo_female_double-breasted_suit', 'Ladies double-breasted')]]
+    + [PKH(f'dress01/clothes/{n}/{n}.mhclo', label=l) for n, l in [('aethelraed_flapper_dress', 'Flapper dress'), ('toigo_shift_dress', 'Shift dress'),
+      ('toigo_dress_with_tiered_skirt', 'Tiered dress'), ('toigo_halter_dress_midi', 'Halter dress'), ('mindfront_kimono', 'Kimono')]]
+    + [PKH(f'suits02/clothes/{n}/{n}.mhclo', label=l) for n, l in [('donitz_monk_robe', 'Monk robe'), ('thegreatengineer_galactic_warrior_uniform', 'Star uniform')]]
+    + [PKH('pants01/clothes/toigo_wool_pants/toigo_wool_pants.mhclo', label='Wool trousers')],
+  'closet_shirt': [PKH(f'shirts01/clothes/{n}/{n}.mhclo', label=l) for n, l in [('toigo_fisherman_sweater', 'Fisherman sweater'), ('toigo_basic_tucked_t-shirt', 'Tucked shirt'),
+      ('namuhekam_male_polo_shirt', 'Polo shirt')]],
+  'closet_shoes': [SYS('clothes', n, label=l) for n, l in [('shoes01', 'Oxfords'), ('shoes02', 'Work shoes'), ('shoes03', 'Brogues'), ('shoes04', 'Patent shoes')]]
+    + [PKH(f'shoes01/clothes/{n}/{n}.mhclo', label=l) for n, l in [('toigo_ankle_boots_male', 'Ankle boots'), ('toigo_ankle_boots_female', 'Ladies boots'), ('cortu_t-bar', 'T-bar shoes'),
+      ('toigo_flats', 'Flats'), ('culturalibre_hero_boots_1', 'Tall boots')]],
+}
+def closet_spec(n):
+    slot = n[len('closet_'):]
+    sp = spec(n, CAST['mannequin'])
+    items = []
+    for it in CLOSET[n]:
+        mid = os.path.splitext(os.path.basename(it['file']))[0].replace('-', '_').lower()
+        items.append({**{k: v for k, v in it.items() if k != 'label'}, 'name': f'{slot}__{mid}', 'label': it['label'], 'alpha': slot in ('hair', 'brows'), 'rough': 0.85 if slot in ('suit', 'shirt') else 0.6})
+    sp.update(proxies=items, clips={}, closet=True, closed=[], cover_names=f'^({slot})__' if slot in ('suit', 'shirt', 'shoes', 'hat') else '^$')
+    return sp
 
 def run(p):
     r = subprocess.run([f"{S}/blv/bin/python", '-I', os.path.join(os.path.dirname(__file__), 'build_human.py'), '--', p], capture_output=True, text=True)
@@ -191,3 +231,9 @@ if __name__ == '__main__':
         json.dump(morph_spec() if n == '_morphs' else closet_spec(n) if n.startswith('closet_') else spec(n, CAST[n]), open(p, 'w'), indent=1)
         r, tail = run(p)
         print(n, r.returncode, *tail[-6:], sep='\n  ')
+    # the wardrobe's index: slot -> [{ id, file, mesh, label }] (packed to people/closet.json by pack_people.mjs --lib)
+    if any(n.startswith('closet_') for n in names):
+        idx = {}
+        for n in CLOSET:
+            for it in closet_spec(n)['proxies']: idx.setdefault(n[len('closet_'):], []).append({'id': it['name'].split('__', 1)[1], 'file': n, 'mesh': it['name'], 'label': it['label']})
+        json.dump({'slots': idx}, open(f"{S}/ps4/build/lib/closet.json", 'w'), indent=1)

@@ -240,12 +240,12 @@ import { setDesignSource } from './character/looks.js';
     const assets = STREET_OK ? () => import('./character/build.js') : null;
     import('./character/designer.js').then(async ({ openDesigner }) => {
       const base = STREET_OK ? `${import.meta.env.BASE_URL}street/` : null;
-      let cast = [], who = null, options = {};
-      if (assets) { try { const m = await assets(); cast = await m.castList(base); options = m.wardrobeOptions ? await m.wardrobeOptions(base) : {}; if (b) who = { id: b.id, name: b.name, model: m.modelFor(b, cast) }; } catch { cast = []; } }
+      let cast = [], who = null, options = {}, labels = {};
+      if (assets) { try { const m = await assets(); cast = await m.castList(base); ({ options, labels } = await m.wardrobeOptions(base)); if (b) who = { id: b.id, name: b.name, model: m.modelFor(b, cast) }; } catch { cast = []; } }
       if (b && !who) who = { id: b.id, name: b.name, model: null };
       designer = openDesigner({
         stage: STREET_OK ? () => import('./character/stage3d.js') : () => import('./character/stage2d.js'),
-        base, assets, cast, who, options, design: opts.blank ? null : (b && world.designs?.[b.id]) || null,
+        base, assets, cast, who, options, labels, design: opts.blank ? null : (b && world.designs?.[b.id]) || null,
         people: () => world.beings.filter((x) => !x.gone).map((x) => ({ id: x.id, name: x.name, model: '' })).sort((p, q) => p.name.localeCompare(q.name)),
         onApply: (whoId, spec) => { nudge({ type: 'design', being: whoId, spec }); toast(`${B(whoId)?.name ?? 'They'} has a new look`, true); render(); },
         onClose: () => { designer = null; street?.setPaused(viewMode === 'city'); },

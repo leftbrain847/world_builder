@@ -24,7 +24,14 @@ export const DZ = {
   maxSaved: 40,
   wildness: 0.35,
   doubleTap: 320, // ms
-  swatches: ['#f1d3c0', '#e0ac8a', '#c68e65', '#9c6a46', '#6e4a33', '#3d2a20', '#3f6fd6', '#6f9a3c', '#b8c8bf', '#9b3d3d', '#7c5bc4', '#e8e8f0'],
+  // swatches by what the colour is for (the colour picker beside them reaches anything)
+  palettes: {
+    skin: ['#f6dcc8', '#eac2a4', '#d9a37f', '#c68e65', '#a8714d', '#8a5a3c', '#6b432c', '#4a2e1f', '#3f6fd6', '#6f9a3c', '#b8c8bf', '#9b3d3d', '#7c5bc4', '#d7d7e0'],
+    hair: ['#1b1512', '#3a2a1e', '#5a3d2b', '#7a5434', '#a6744a', '#c9a06a', '#e6cf9a', '#b0472a', '#8a8580', '#dedad3', '#2f5fd0', '#d0408a', '#3fae6a', '#f2e14c'],
+    eyes: ['#3b2a1e', '#6b4a2b', '#4a6b3a', '#3b6b8a', '#6f8ea8', '#8a8a8a', '#111111', '#c9a43a', '#b8302a', '#7c5bc4', '#f2efe9', '#e8d6a0'],
+    cloth: ['#1e1e22', '#33312e', '#3b3a36', '#4a4f5a', '#283048', '#2f5d43', '#5b3d24', '#7a1f3d', '#8a2b2b', '#a8916b', '#c8b07a', '#d9d2c0', '#f2efe6', '#6f8ea8'],
+  },
+  paletteOf: (c) => (/^(skin|blush|makeup|lips|nails)/.test(c.id) ? 'skin' : /^(hair|brow|horn|tail)/.test(c.id) ? 'hair' : /^(iris|sclera)/.test(c.id) ? 'eyes' : 'cloth'),
   // sections inside the long tabs: [title, test(control)]
   sections: {
     body: [['Overall', (c) => ['height', 'weight', 'muscle', 'age', 'gender', 'proportions'].includes(c.id)],
@@ -73,7 +80,7 @@ export function openDesigner(o) {
   for (const g of groups) { const t = btn(g.label, 'dz-tab'); t.dataset.tab = g.id; t.setAttribute('role', 'tab'); tabs.append(t); }
   const bResetTab = btn('Reset tab', 'dz-btn'), bRandTab = btn('Randomise tab', 'dz-btn');
   const wildBox = el('label', 'dz-wild'), wildIn = el('input'); wildIn.type = 'range'; wildIn.min = '0'; wildIn.max = '1'; wildIn.step = '0.01'; wildIn.value = String(wild); wildIn.setAttribute('aria-label', 'Wildness: how far from human a randomise goes');
-  wildBox.append(el('span', null, 'Wild'), wildIn);
+  wildBox.append(el('span', null, 'Ordinary'), wildIn, el('span', null, 'Wild'));
   const bApply = btn('Apply', 'dz-btn pri');
   foot.append(bResetTab, bRandTab, wildBox, bApply);
   panel.append(tabs, list, foot);
@@ -105,7 +112,7 @@ export function openDesigner(o) {
     if (c.slot === 'horns') return ['none', ...o2];
     return ['keep', ...o2];
   }
-  const label = (v) => String(v).replace(/^keep$/, 'As built').replace(/^none$/, 'None').replace(/_/g, ' ');
+  const label = (v) => o.labels?.[v] ?? String(v).replace(/^keep$/, 'As built').replace(/^none$/, 'None').replace(/_/g, ' ');
   function remember() { past.push(JSON.stringify(spec)); if (past.length > C.undo) past.shift(); future.length = 0; syncUndo(); }
   function set(c, v, record = true) {
     if (record && !gesture) remember();
@@ -122,7 +129,9 @@ export function openDesigner(o) {
       input = el('input'); input.type = 'color'; input.setAttribute('aria-label', c.label);
       input.addEventListener('input', () => { if (!gesture) { remember(); gesture = true; } set(c, input.value, false); });
       input.addEventListener('change', () => { gesture = false; });
-      const sw = el('div', 'dz-chips'); for (const h of C.swatches) { const s = btn('', 'dz-chip dz-sw', h); s.style.background = h; s.addEventListener('click', () => set(c, h)); sw.append(s); }
+      const sw = el('div', 'dz-chips');
+      if (c.default === '#ffffff') { const k = btn('As built', 'dz-chip'); k.dataset.v = '#ffffff'; k.addEventListener('click', () => set(c, '#ffffff')); sw.append(k); }
+      for (const h of C.palettes[C.paletteOf(c)]) { const s = btn('', 'dz-chip dz-sw', h); s.dataset.v = h; s.style.background = h; s.addEventListener('click', () => set(c, h)); sw.append(s); }
       r.append(input, sw);
     } else if (c.kind === 'choice') {
       input = el('div', 'dz-chips'); input.setAttribute('role', 'radiogroup'); input.setAttribute('aria-label', c.label);
@@ -143,7 +152,7 @@ export function openDesigner(o) {
   function syncRow(c) {
     const x = rows.get(c.id); if (!x) return; const v = valueOf(c), moved = v !== c.default;
     x.r.classList.toggle('moved', moved); x.rst.disabled = !moved;
-    if (c.kind === 'color') { x.input.value = v; x.val.textContent = v; }
+    if (c.kind === 'color') { x.input.value = v; x.val.textContent = c.default === '#ffffff' && v === '#ffffff' ? 'As built' : v; for (const ch of x.r.querySelectorAll('.dz-chip')) ch.classList.toggle('on', ch.dataset.v === v); }
     else if (c.kind === 'choice') { x.val.textContent = label(v); for (const ch of x.input.children) ch.classList.toggle('on', ch.dataset.v === v); }
     else { if (+x.input.value !== v) x.input.value = String(v); x.val.textContent = fmt(c, v); x.r.classList.toggle('beyond', c.kind === 'morph' && Math.abs(v) > 1); }
   }

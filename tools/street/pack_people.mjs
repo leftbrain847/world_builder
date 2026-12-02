@@ -6,12 +6,11 @@
 //
 // Per person:
 //   1. optimize + quantize (README step 4), the shrink masks to 8 bits;
-//   2. the MakeHuman fit attributes build_human.py writes on every mesh (_MHREF: three base-mesh vertices, _MHW: their
-//      weights) move out of the glTF into <name>.map.bin, which only the designer and custom looks load. The street's
-//      first load does not grow. Layout per mesh (offsets 4-aligned, listed in <name>.json under `map`):
-//        kind 1 (each vertex is one base vertex, the body): uint16 base index per vertex
-//        kind 3 (a fitted garment): uint16 x3 base indices, then int16 x3 weights * 16384, per vertex
-//   3. <name>.base.bin (every base vertex's rest position and the garments' masks over them) is copied as it is.
+//   2. the MakeHuman fit attributes build_human.py writes on every mesh (_MHREF/_MHW) come out of the glTF; the body's
+//      (each vertex's base-mesh vertex: uint16 per vertex) goes to <name>.map.bin, which only the designer and custom
+//      looks load (table in <name>.json `map`, mesh names in `meshes`). Garments ship no map: web/character/build.js
+//      derives their fit from the body at load (the asset budget, tests/street_assets.test.mjs). The street's first
+//      load does not grow.
 import { readFileSync, writeFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -50,7 +49,7 @@ export function stripMap(gltfFile, mapFile) {
         b.writeUInt16LE(Math.round(R[v * 4 + c]), (v * 3 + c) * 2);
         b.writeInt16LE(Math.max(-32767, Math.min(32767, Math.round(W[v * 4 + c] * PACK.weightQ))), count * 6 + (v * 3 + c) * 2);
       }
-      table.push({ mesh: m.name, count, kind: 3, offset: push(b), q: PACK.weightQ });
+      void b; // garments: derived at load (see above)
     }
     delete A._MHREF; delete A._MHW;
   }
@@ -66,14 +65,24 @@ function packPerson(name) {
   const table = stripMap(f, join(dir, `${name}.map.bin`));
   gt('prune', f, f); // drops the stripped accessors and rewrites the buffer without them
   const meta = JSON.parse(readFileSync(join(BUILD, `${name}.json`), 'utf8'));
-  meta.map = table;
+  meta.map = table; meta.meshes = JSON.parse(readFileSync(f, 'utf8')).meshes.map((m) => m.name);
   writeFileSync(join(OUT, `${name}.json`), JSON.stringify(meta, null, 1));
-  if (existsSync(join(BUILD, `${name}.base.bin`))) copyFileSync(join(BUILD, `${name}.base.bin`), join(dir, `${name}.base.bin`));
   console.log('packed', name, table.map((t) => `${t.mesh}:${t.kind}`).join(' '));
 }
 
+/** Trim a packed person's map to the body only (garments are derived at load) and record its mesh names. */
+function trimMap(name) {
+  const dir = join(OUT, name), metaF = join(OUT, `${name}.json`), meta = JSON.parse(readFileSync(metaF, 'utf8')), mapF = join(dir, `${name}.map.bin`), b = readFileSync(mapF);
+  const parts = []; let off = 0; const table = [];
+  for (const t of meta.map) { if (t.kind !== 1) continue; const pad = (4 - (off % 4)) % 4; if (pad) { parts.push(Buffer.alloc(pad)); off += pad; } const seg = b.subarray(t.offset, t.offset + t.count * 2); table.push({ ...t, offset: off }); parts.push(seg); off += seg.length; }
+  meta.map = table; meta.meshes = JSON.parse(readFileSync(join(dir, `${name}.gltf`), 'utf8')).meshes.map((m) => m.name);
+  writeFileSync(mapF, Buffer.concat(parts)); writeFileSync(metaF, JSON.stringify(meta, null, 1));
+  rmSync(join(dir, `${name}.base.bin`), { force: true });
+  console.log('trimmed', name, off, 'bytes');
+}
 const args = process.argv.slice(2);
-if (args[0] === '--lib') {
+if (args[0] === '--trim') { for (const n of args.slice(1)) trimMap(n); }
+else if (args[0] === '--lib') {
   for (const f of ['morphs.gltf', 'morphs.bin']) copyFileSync(join(BUILD, 'lib', f), join(OUT, f));
   console.log('morph library copied');
 } else {

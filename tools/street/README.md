@@ -96,3 +96,32 @@ is deleted, because nothing inside a shoe can be seen and a kept foot bends out 
   applied, not one covered skin vertex stands more than 2 mm out of its garment in 8 walk, 8 run and 4 idle frames
   (skin within 2 cm of an opening of the garment covering it, a collar, cuff or hem, is meant to show and is not checked); and where `layer` extras pair two
   garments, the inner one never comes out through the outer one at the waist.
+
+## Characters (the designer's data)
+
+The character designer (`web/character/`) shapes the real townsfolk with MakeHuman's own targets. Everything it needs
+is built here and loaded only when the designer opens or someone wears a design; the street's first load is unchanged.
+
+- **Morph library** `people/morphs.gltf` + `.bin`: every target the controls name (`web/character/controls.js`, read
+  through `controls_json.mjs`), baked once by `cast.py _morphs` (`build_human.py` `morph_lib`) as sparse glTF morph
+  targets over the base mesh's vertices, body and helpers (garments are fitted to the tights and skirt helpers too),
+  normalized int16 with the node's scale (KHR_mesh_quantization). Each delta is carried through the hand curl and the
+  rest-arm repose (`JH`, `JR`: measured on ghost copies of the base mesh posed with the body), so it lands in the
+  packed models' rest space. Composites (`COMPOSITE` in `cast.py`) turn MakeHuman's macro blends (height, weight,
+  muscle, age, gender, proportions, bust) into plain deltas; `synth/ear-elf` is built in `build_human.py`. The mesh
+  extras carry each target's joint moves.
+- **Map** `people/<name>/<name>.map.bin`: for every vertex of every packed mesh, its base-mesh vertex (the body) or its
+  three reference vertices and weights (a garment, hair, brows, eyes: the `.mhclo` fit). `build_human.py` writes them as
+  `_MHREF`/`_MHW` attributes; `pack_people.mjs` moves them out of the glTF into this file (table in `<name>.json` `map`).
+  A morph reaches a garment exactly as MakeHuman fits it, so clothes follow every shape.
+- **Base** `people/<name>/<name>.base.bin`: every base vertex's final rest position (int16, `q` per metre) and each
+  garment's shrink mask over the base vertices (uint8), for fitting any garment to any body.
+- **Pack**: `GLTF_TRANSFORM=<gltf-transform v4.5.1> node tools/street/pack_people.mjs [names]` (optimize, 8-bit masks,
+  strip the map, prune), `node tools/street/pack_people.mjs --lib`, then `speck_push.mjs` and `phone_assets.py` as above.
+- **Snug panels** (`snug` on a garment in `cast.py`): a panel standing off the skin is pulled in to `max_gap` along the
+  skin's normal within a height band and takes the skin's bone weights under it, and the skin under it follows those.
+  amos's open jacket (`SNUG`): median 3.0 cm off the belly at rest, 2.4 at idle and 2.9 walking before; 1.4 cm in all
+  three after, the same cloth vertices tracked through the clips (`panel_gap.mjs`).
+- **Checks**: `tests/people_morphs.test.mjs` applies sampled morph extremes to the packed people on the CPU and runs the
+  poke-through check on them; `tools/street/designer_shots.cjs <out> [land]` shoots every tab, the presets, a garment
+  on a morphed body and a designed townsperson walking on the street (iPhone 13, the real CSP).

@@ -10,6 +10,8 @@
 import * as THREE from 'three';
 import { morphWeights, boneShapes, shapeBones, characterValues, controlValue, faceNormals, tintable, setTint, TINT } from '../../vendor/3d_engine/index.js';
 import { WB_CONTROLS } from './controls.js';
+import { tuckSkin } from './follow.js';
+import { bodyFit, deriveRefs } from './fit.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { fitBody, prepPerson, ASSET, setBase } from '../street3d.js';
 
@@ -41,6 +43,8 @@ export const CHAR = {
   slots: { body: 'skin', hair: 'hair', brows: 'brows', eyes: 'eyes', lashes: 'brows', suit: 'suit', shirt: 'shirt', hat: 'hat', shoes: 'shoes', horns: 'horns', tail: 'tail' },
 };
 const GARMENTS = ['suit', 'shirt', 'hat', 'shoes'];
+const WARDROBE = ['suit', 'shirt', 'hat', 'shoes', 'hair', 'brows', 'horns']; // slots a closet item can fill
+const slotOf = (m) => m.userData.slot ?? m.name;
 
 // ---------------------------------------------------------------- data
 const files = new Map(); // url -> Promise<ArrayBuffer|object>
@@ -49,7 +53,47 @@ function get(url, type = 'arraybuffer') {
   return files.get(url);
 }
 /** Forget loaded data (the designer closed and nobody wears a design): it is reloaded when next needed. */
-export function dropData() { files.clear(); libP = null; persons.clear(); }
+export function dropData() {
+  files.clear(); libP = null; persons.clear(); wardIdx = null;
+  for (const p of donors.values()) p.then((c) => c.scene.traverse((m) => { if (m.isMesh) { m.geometry.dispose(); for (const t of Object.values(m.material)) if (t?.isTexture) t.dispose(); m.material.dispose(); } }), () => {});
+  donors.clear();
+}
+
+// ---------------------------------------------------------------- the wardrobe: every garment anyone in town wears
+// Any garment can go on anyone: it is loaded from its owner's model on demand and refitted to the new body through the
+// base mesh (addItem). Its id is '<owner>_<mesh>' (amos_suit).
+let wardIdx = null;
+const donors = new Map(); // person -> Promise<{ scene, data }>
+const SLOT_WORD = { suit: 'outfit', shirt: 'top', hat: 'hat', shoes: 'shoes', hair: 'hair', brows: 'eyebrows' };
+/** The wardrobe: { slots: { slot: [{ id, person, mesh, label }] } } from the cast's packed meshes. */
+export function wardrobeIndex(base) {
+  return wardIdx ??= (async () => {
+    const slots = {};
+    for (const p of await castList(base)) {
+      const meta = await get(`${base}people/${p}.json`, 'json').catch(() => null);
+      for (const mesh of meta?.meshes || []) if (SLOT_WORD[mesh]) (slots[mesh] ||= []).push({ id: `${p}_${mesh}`, person: p, mesh, label: `${p[0].toUpperCase()}${p.slice(1)}'s ${SLOT_WORD[mesh]}` });
+    }
+    return { slots };
+  })();
+}
+/** Choice options and labels for the designer: { options: { slot: [ids] }, labels: { id: label } }. */
+export async function wardrobeOptions(base) {
+  const ix = await wardrobeIndex(base), options = {}, labels = {};
+  for (const [slot, items] of Object.entries(ix.slots)) { options[slot] = items.map((x) => x.id); for (const x of items) labels[x.id] = x.label; }
+  return { options, labels };
+}
+function loadDonor(base, person, lib) {
+  if (!donors.has(person)) donors.set(person, Promise.all([loadPersonModel(base, person), loadPerson(base, person)]).then(([g, data]) => ({ scene: g.scene, data, fit: fitOf(g.scene, data, lib) })));
+  return donors.get(person);
+}
+/** A loaded model's body on the base mesh (fit.js bodyFit), from its body's bind-space rest positions. */
+function fitOf(root, data, lib) {
+  let body = null; root.updateMatrixWorld(true); root.traverse((m) => { if (!body && m.isSkinnedMesh && m.name === 'body') body = m; });
+  if (!body || !data.meshes.body) return null;
+  const pos = body.geometry.attributes.position, P = new Float32Array(pos.count * 3), v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) { v.fromBufferAttribute(pos, i).applyMatrix4(body.bindMatrix); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; }
+  return bodyFit(P, data.meshes.body.idx, lib.base, lib.count);
+}
 
 let libP = null;
 /** The morph library: { targets: Map(name -> { idx: Uint16Array, d: Float32Array (metres) }), joints, count }. */
@@ -60,30 +104,24 @@ export function loadLibrary(base) {
     prim.targets.forEach((t, k) => {
       const a = g.accessors[t.POSITION], sp = a.sparse; if (!sp) { targets.set(ex.targetNames[k], { idx: new Uint16Array(0), d: new Float32Array(0) }); return; }
       const iv = g.bufferViews[sp.indices.bufferView], vv = g.bufferViews[sp.values.bufferView];
-      const idx = new Uint16Array(bin, iv.byteOffset || 0, sp.count).slice(), q = new Int16Array(bin, vv.byteOffset || 0, sp.count * 3), d = new Float32Array(sp.count * 3);
-      for (let i = 0; i < d.length; i++) d[i] = (q[i] / 32767) * ms;
+      const idx = new Uint16Array(bin, iv.byteOffset || 0, sp.count).slice(), ts = ex.targetScales?.[k] || ms, q = new Int8Array(bin, vv.byteOffset || 0, sp.count * 3), d = new Float32Array(sp.count * 3);
+      for (let i = 0; i < d.length; i++) d[i] = (q[i] / 127) * ts; // normalized int8; 1.0 = the target's own scale (extras targetScales)
       targets.set(ex.targetNames[k], { idx, d });
     });
-    return { targets, joints: ex.joints || {}, count: ex.vertices };
+    for (const [n, [of, f]] of Object.entries(ex.targetAlias || {})) { const t = targets.get(of); if (t) targets.set(n, { idx: t.idx, d: t.d.map((x) => x * f) }); }
+    const pa = g.accessors[prim.attributes.POSITION], pv = g.bufferViews[pa.bufferView], pq = new Int16Array(bin, pv.byteOffset || 0, pa.count * 3), canon = new Float32Array(pa.count * 3);
+    for (let i = 0; i < canon.length; i++) canon[i] = (pq[i] / 32767) * ms;
+    return { targets, joints: ex.joints || {}, count: ex.vertices, base: canon };
   })();
 }
 
 const persons = new Map();
-/** A packed person's designer data: meta (<name>.json), the base-mesh map per mesh, every base vertex's rest position
- * and the garments' masks over the base vertices. */
+/** A packed person's designer data: meta (<name>.json) and the body's base-mesh map ({ body: { kind: 1, idx } }). */
 export function loadPerson(base, name) {
   if (!persons.has(name)) persons.set(name, (async () => {
-    const meta = await get(`${base}people/${name}.json`, 'json');
-    const map = await get(`${base}people/${name}/${name}.map.bin`), bb = await get(`${base}people/${name}/${name}.base.bin`);
-    const meshes = {};
-    for (const t of meta.map || []) {
-      if (t.kind === 1) meshes[t.mesh] = { kind: 1, idx: new Uint16Array(map, t.offset, t.count) };
-      else { const w = new Int16Array(map, t.offset + t.count * 6, t.count * 3), wf = new Float32Array(t.count * 3); for (let i = 0; i < wf.length; i++) wf[i] = w[i] / t.q; meshes[t.mesh] = { kind: 3, refs: new Uint16Array(map, t.offset, t.count * 3), w: wf }; }
-    }
-    const B = meta.base, n = B.count, q = new Int16Array(bb, 0, n * 3), pos = new Float32Array(n * 3);
-    for (let i = 0; i < pos.length; i++) pos[i] = q[i] / B.q;
-    const masks = {}; B.masks.forEach((m, k) => { masks[m] = new Uint8Array(bb, n * 6 + k * n, n); });
-    return { meta, meshes, pos, masks, shrinkScale: B.shrink_scale };
+    const meta = await get(`${base}people/${name}.json`, 'json'), map = await get(`${base}people/${name}/${name}.map.bin`), meshes = {};
+    for (const t of meta.map || []) if (t.kind === 1) meshes[t.mesh] = { kind: 1, idx: new Uint16Array(map, t.offset, t.count) };
+    return { meta, meshes };
   })());
   return persons.get(name);
 }
@@ -119,8 +157,10 @@ const isWhite = (hex) => /^#f{6}$/i.test(hex);
  */
 export function makeShaper(root, data, lib, o = {}) {
   root.updateMatrixWorld(true);
+  const base = o.base;
   const meshes = [];
-  root.traverse((m) => { if (m.isMesh && data.meshes[m.name]) meshes.push(m); });
+  const fit = fitOf(root, data, lib); // the body on the base mesh, before anything is shaped (fit.js)
+  root.traverse((m) => { if (fit && m.isMesh && (m.name === 'body' || data.meta.meshes?.includes(m.name))) meshes.push(m); });
   for (const m of meshes) {
     m.geometry = m.geometry.clone(); m.material = m.material.clone(); m.material.userData = { ...m.material.userData };
     const g = m.geometry, pos = g.attributes.position, nor = g.attributes.normal, n = pos.count;
@@ -132,7 +172,7 @@ export function makeShaper(root, data, lib, o = {}) {
     }
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     if (nor) g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
-    m.userData.shape = { map: data.meshes[m.name], rest, rn, restFace: nor && g.index ? unit(faceNormals(rest, g.index.array)) : null, toLocal, toModel, nmLocal: new THREE.Matrix3().getNormalMatrix(toLocal), P: new Float32Array(n * 3) };
+    m.userData.shape = { map: m.name === 'body' ? data.meshes.body : deriveRefs(rest, fit), rest, rn, restFace: nor && g.index ? unit(faceNormals(rest, g.index.array)) : null, toLocal, toModel, nmLocal: new THREE.Matrix3().getNormalMatrix(toLocal), P: new Float32Array(n * 3) };
     tintable(m.material); m.material.userData.tint.meanL = meanLight(m.material.map); m.material.userData.bakeTint = bakeTintFn(m.material);
     m.userData.designed = true;
   }
@@ -144,7 +184,7 @@ export function makeShaper(root, data, lib, o = {}) {
     const t = lib.targets.get(name); if (!t || !t.idx.length) return null;
     const mag = Array.from(t.idx, (_, k) => Math.hypot(t.d[k * 3], t.d[k * 3 + 1], t.d[k * 3 + 2])), cut = [...mag].sort((a, b) => b - a)[Math.max(0, Math.floor(mag.length * top) - 1)];
     const c = [0, 0, 0]; let s = 0;
-    t.idx.forEach((i, k) => { if (mag[k] < cut) return; const w = mag[k]; for (let r = 0; r < 3; r++) c[r] += (data.pos[i * 3 + r] + D[i * 3 + r]) * w; s += w; });
+    t.idx.forEach((i, k) => { if (mag[k] < cut) return; const w = mag[k]; for (let r = 0; r < 3; r++) c[r] += (fit.B[i * 3 + r] + D[i * 3 + r]) * w; s += w; });
     return s ? c.map((x) => x / s) : null;
   };
   const mouth = () => { const a = marks(CHAR.lipsTarget[0]), b = marks(CHAR.lipsTarget[1]); return a && b ? a.map((x, r) => (x + b[r]) / 2) : a || b; };
@@ -171,13 +211,27 @@ export function makeShaper(root, data, lib, o = {}) {
       if (map.kind === 1) for (let i = 0; i < n; i++) { const o3 = map.idx[i] * 3; P[i * 3] += D[o3]; P[i * 3 + 1] += D[o3 + 1]; P[i * 3 + 2] += D[o3 + 2]; }
       else for (let i = 0; i < n; i++) for (let j = 0; j < 3; j++) { const wj = map.w[i * 3 + j]; if (!wj) continue; const o3 = map.refs[i * 3 + j] * 3; P[i * 3] += wj * D[o3]; P[i * 3 + 1] += wj * D[o3 + 1]; P[i * 3 + 2] += wj * D[o3 + 2]; }
       const N2 = S.restFace ? turnNormals(S, P, m.geometry.index.array) : null;
-      if (m.name === 'hair') warpHair(P, V, headOf());
-      if (m.name === 'brows') warpBrows(P, V);
-      if (GARMENTS.includes(m.name) && N2) garment(m.name, P, N2, V, m);
+      const sl = slotOf(m);
+      if (sl === 'hair') warpHair(P, V, headOf());
+      if (sl === 'brows') warpBrows(P, V);
+      if (sl === 'horns') hornSize(P, V);
+      if (GARMENTS.includes(sl) && N2) garment(sl, P, N2, V, m);
       writeBack(m, P, N2); rep.meshes++;
     }
-    // a slot set to 'none' takes that garment off ('keep' wears the model's own)
-    for (const m of meshes) if (GARMENTS.includes(m.name)) m.visible = V[m.name] !== 'none';
+    // what is worn: 'keep' the model's own, 'none' takes it off, a wardrobe id wears that item (once wear() fetched it)
+        for (const m of meshes) {
+      const sl = slotOf(m); if (!WARDROBE.includes(sl)) continue;
+      const ch = V[sl] ?? 'keep';
+      if (m.userData.item) { m.visible = ch === m.userData.item; }
+      else m.visible = ch === 'keep' || (ch !== 'none' && !meshes.some((x) => x.userData.item === ch && slotOf(x) === sl)); // an item still loading: their own until it comes
+    }
+    if (body) {
+      body.userData.fitMasks = null; // a wardrobe item's skin is tucked under it below, like any reshaped garment
+      // a reshaped body: covered skin that the shape pushed past its garment tucks back under it (follow.js)
+      const shaped = lastW !== '' || meshes.some((m) => m.userData.item && m.visible);
+      const geo = (m) => ({ P: m.userData.shape.P, N: unit(faceNormals(m.userData.shape.P, m.geometry.index.array)), index: m.geometry.index.array });
+      body.userData.fitFollow = shaped ? tuckSkin(geo(body), meshes.filter((m) => m.visible && GARMENTS.includes(slotOf(m))).map(geo)) : null;
+    }
     // skin under the clothes: each worn garment's mask (plus more where a garment was pulled in tight)
     const extra = {}; for (const s of GARMENTS) { const f = V[`${s}_fit`]; if (f < 0) extra[s] = -f * CHAR.fitPush * CHAR.fitTightSink; }
     if (body) { const g = body.geometry; g.userData.rest = Float32Array.from(g.attributes.position.array); delete g.userData.fit; }
@@ -211,6 +265,49 @@ export function makeShaper(root, data, lib, o = {}) {
       if (part && y > cy) x += part * CHAR.hairPart * Math.min(1, (y - cy) / 0.08);
       P[i] = x; P[i + 1] = y + lift; P[i + 2] = z;
     }
+  }
+  function hornSize(P, V) {
+    if (V.horn_size === 1 || !P.length) return;
+    let lo = Infinity, cx = 0, cz = 0, n = P.length / 3; for (let i = 0; i < P.length; i += 3) { lo = Math.min(lo, P[i + 1]); cx += P[i]; cz += P[i + 2]; } cx /= n; cz /= n;
+    for (let i = 0; i < P.length; i += 3) { P[i] = cx + (P[i] - cx) * V.horn_size; P[i + 1] = lo + (P[i + 1] - lo) * V.horn_size; P[i + 2] = cz + (P[i + 2] - cz) * V.horn_size; }
+  }
+  // ---- wardrobe items: refit through the base mesh to this body, skinned to its skeleton by bone name
+  async function wear(spec) {
+    if (!base) return false;
+    const ix = await wardrobeIndex(base); let added = false;
+    for (const sl of WARDROBE) {
+      const ch = controlValue(spec, WB_CONTROLS.find((c) => c.id === sl)); if (!ch || ch === 'keep' || ch === 'none') continue;
+      if (meshes.some((m) => m.userData.item === ch && slotOf(m) === sl)) continue;
+      const item = ix.slots[sl]?.find((x) => x.id === ch); if (!item) continue;
+      const d = await loadDonor(base, item.person, lib); if (d.fit) { addItem(sl, item, d); added = true; }
+    }
+    if (added) prepPerson(root);
+    return added;
+  }
+  /** Put a donor's garment on this body: refitted through the base mesh (its fit derived on the donor's body), skinned
+   * to this skeleton by bone name. Morphs then reach it like any of this model's own garments. */
+  function addItem(sl, item, d) {
+    let src = null; d.scene.traverse((m) => { if (!src && m.isSkinnedMesh && m.name === item.mesh) src = m; });
+    if (!src || !body) return;
+    const sg = src.geometry, n = sg.attributes.position.count, toM = src.bindMatrix, nm = new THREE.Matrix3().getNormalMatrix(toM), v = new THREE.Vector3();
+    const G = new Float32Array(n * 3), Nn = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { v.fromBufferAttribute(sg.attributes.position, i).applyMatrix4(toM); G.set([v.x, v.y, v.z], i * 3); if (sg.attributes.normal) { v.fromBufferAttribute(sg.attributes.normal, i).applyMatrix3(nm).normalize(); Nn.set([v.x, v.y, v.z], i * 3); } }
+    const map = deriveRefs(G, d.fit), Bt = fit.B, Bd = d.fit.B, P = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { for (let r = 0; r < 3; r++) P[i * 3 + r] = G[i * 3 + r]; for (let j = 0; j < 3; j++) { const wj = map.w[i * 3 + j]; if (!wj) continue; const o = map.refs[i * 3 + j] * 3; for (let r = 0; r < 3; r++) P[i * 3 + r] += wj * (Bt[o + r] - Bd[o + r]); } }
+    const sk = body.skeleton, to = src.skeleton.bones.map((b) => Math.max(0, sk.bones.findIndex((x) => x.name === b.name)));
+    const si = sg.attributes.skinIndex, sw = sg.attributes.skinWeight, I4 = new Uint16Array(n * 4), W4 = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { I4[i * 4 + k] = to[si.getComponent(i, k)]; W4[i * 4 + k] = sw.getComponent(i, k); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+    if (sg.attributes.uv) g.setAttribute('uv', sg.attributes.uv.clone());
+    g.setAttribute('skinIndex', new THREE.BufferAttribute(I4, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(W4, 4)); g.setIndex(sg.index.clone());
+    const mat = src.material.clone(); mat.userData = {};
+    const m = new THREE.SkinnedMesh(g, mat); m.name = `${sl}+`; m.frustumCulled = false; m.castShadow = true; m.receiveShadow = true;
+    root.add(m); m.bind(sk, new THREE.Matrix4());
+    const I = new THREE.Matrix4();
+    m.userData = { slot: sl, item: item.id, designed: true, shape: { map, rest: P, rn: Nn, restFace: unit(faceNormals(P, g.index.array)), toLocal: I, toModel: I, nmLocal: new THREE.Matrix3(), P: new Float32Array(n * 3) } };
+    tintable(mat); mat.userData.tint.meanL = meanLight(mat.map); mat.userData.bakeTint = bakeTintFn(mat);
+    meshes.push(m);
   }
   function warpBrows(P, V) {
     for (const side of [1, -1]) {
@@ -263,13 +360,13 @@ export function makeShaper(root, data, lib, o = {}) {
       setTint(skin, { color: col('skin'), mix: V.skin_mix, hue: V.skin_hue, sat: V.skin_sat, light: V.skin_light, spots: V.freckles, spotAge: V.age_spots, decals: dec });
       skin.roughness = 1 - 0.6 * V.skin_shine;
     }
-    const hair = mat('hair'), hb = meshes.find((m) => m.name === 'hair');
-    if (hair) { let top = -Infinity, lo = Infinity; const P = hb.userData.shape.P; for (let i = 1; i < P.length; i += 3) { top = Math.max(top, P[i]); lo = Math.min(lo, P[i]); }
+    const each = (sl, fn) => { for (const m of meshes) if (slotOf(m) === sl) fn(m.material, m); };
+    each('hair', (hair, hb) => { let top = -Infinity, lo = Infinity; const P = hb.userData.shape.P; for (let i = 1; i < P.length; i += 3) { top = Math.max(top, P[i]); lo = Math.min(lo, P[i]); }
       const k = hb.userData.shape.toLocal; const tl = new THREE.Vector3(0, top, 0).applyMatrix4(k).y, ll = new THREE.Vector3(0, lo, 0).applyMatrix4(k).y;
-      recolour(hair, col('hair_color'), { tip: col('hair_tip'), tipMix: V.hair_tip_mix, gradTop: tl, gradLen: Math.max(1e-3, tl - ll) }); }
-    recolour(mat('brows'), col('brow_color')); recolour(mat('lashes'), col('brow_color'));
+      recolour(hair, col('hair_color'), { tip: col('hair_tip'), tipMix: V.hair_tip_mix, gradTop: tl, gradLen: Math.max(1e-3, tl - ll) }); });
+    each('brows', (m) => recolour(m, col('brow_color'))); recolour(mat('lashes'), col('brow_color')); each('horns', (m) => recolour(m, col('horn_color')));
     const eyes = mat('eyes'); if (eyes) setTint(eyes, { radial: isWhite(col('iris')) && isWhite(col('sclera')) && V.iris_size === 1 ? 0 : 1, radialSize: 0.16 * V.iris_size, inner: col('iris'), outer: col('sclera') });
-    for (const g of GARMENTS) { const m = mat(g); if (!m) continue; recolour(m, col(`${g}_color`), { color2: col(`${g}_color2`), pattern: col(`${g}_pattern`), patternScale: V[`${g}_pattern_scale`], patternTurn: V[`${g}_pattern_turn`] }); }
+    for (const g of GARMENTS) each(g, (m) => { recolour(m, col(`${g}_color`), { color2: col(`${g}_color2`), pattern: col(`${g}_pattern`), patternScale: V[`${g}_pattern_scale`], patternTurn: V[`${g}_pattern_turn`] }); });
   }
   function tailOf(V, spec) {
     if (!body) return;
@@ -286,7 +383,7 @@ export function makeShaper(root, data, lib, o = {}) {
     else { tail.geometry.dispose(); tail.geometry = geo; }
     tail.visible = true; tail.material.color.set(controlValue(spec, WB_CONTROLS.find((c) => c.id === 'tail_color')));
   }
-  return { root, apply, meshes, dispose() { for (const m of meshes) { m.geometry.dispose(); m.material.dispose(); } if (tail) { tail.geometry.dispose(); tail.material.dispose(); } } };
+  return { root, apply, wear, meshes, dispose() { for (const m of meshes) { m.geometry.dispose(); m.material.dispose(); } if (tail) { tail.geometry.dispose(); tail.material.dispose(); } } };
 }
 function unit(N) { for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; } return N; }
 /** Normals that turn with the surface: rest normal plus how much the face normals turned there. */
@@ -329,7 +426,7 @@ export async function buildLook(design, o) {
   const [g, data, lib] = await Promise.all([o.gl.loadAsync(ASSET.person(o.base, base)), loadPerson(o.base, base), loadLibrary(o.base)]);
   prepPerson(g.scene);
   const restHip = hipY(g.scene);
-  const sh = makeShaper(g.scene, data, lib), rep = sh.apply(design);
+  const sh = makeShaper(g.scene, data, lib, { base: o.base }); await sh.wear(design); const rep = sh.apply(design);
   return { scene: g.scene, animations: shapedClips(g.animations, rep, restHip), shaper: sh, base };
 }
 /** The hips' height at rest (m), from the skeleton's bind. */

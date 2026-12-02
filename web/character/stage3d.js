@@ -7,7 +7,7 @@ import { CHARACTER, shapeBones, boneShapes, controlValue, setTint, tintable } fr
 import { WB_CONTROLS } from './controls.js';
 
 export const STAGE3D = {
-  camera: { fov: 30, body: { y: 0.95, dist: 4.6 }, face: { y: 1.62, dist: 1.25 }, ease: 0.12, zoom: [0.25, 2.2] },
+  camera: { fov: 30, body: { y: 0.95, dist: 4.6 }, face: { y: 1.62, dist: 1.25 }, faceUp: 0.08, ease: 0.12, zoom: [0.25, 2.2] },
   spin: { idle: 0.35, after: 2.5 },
   colors: { bg: 0x1d2026, floor: 0x2a2e35, ring: 0x3a3f48 },
   maxPixelRatio: 2,
@@ -44,7 +44,14 @@ export function createStage(host, o) {
   const up = (e) => ptrs.delete(e.pointerId);
   cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
   cv.addEventListener('wheel', (e) => { e.preventDefault(); zoom = clampZ(zoom * (1 + Math.sign(e.deltaY) * 0.1)); idleT = 0; }, { passive: false });
-  const wantCam = () => (face || (CHARACTER.faceGroups.includes(tab) && tab !== 'hair') ? C.camera.face : C.camera.body);
+  // the camera frames the head where the shapes put it (a giant, a goblin): the head bone's height, each frame
+  const _hv = new THREE.Vector3(); let headBone = null;
+  const headY = () => { if (!headBone && fig) fig.traverse((b) => { if (!headBone && b.isBone && b.name === 'Head') headBone = b; }); return headBone ? headBone.getWorldPosition(_hv).y : null; };
+  const wantCam = () => {
+    const faceOn = face || (CHARACTER.faceGroups.includes(tab) && tab !== 'hair'), hy = headY();
+    if (hy == null) return faceOn ? C.camera.face : C.camera.body;
+    return faceOn ? { y: hy + C.camera.faceUp, dist: C.camera.face.dist * Math.max(0.6, Math.min(2.5, (hy + 0.25) / 1.7)) } : { y: (hy + 0.25) * 0.52, dist: C.camera.body.dist * Math.max(0.6, (hy + 0.25) / 1.7) };
+  };
 
   async function load(s) {
     spec = s; const seq = ++loadSeq; loaded = false; drop();
@@ -55,13 +62,14 @@ export function createStage(host, o) {
       if (!alive || seq !== loadSeq) { freeTree(g.scene); return; }
       build.prepPerson(g.scene);
       restHip = build.hipY(g.scene); clipsBase = g.animations;
-      fig = g.scene; shaper = build.makeShaper(fig, data, lib);
+      fig = g.scene; shaper = build.makeShaper(fig, data, lib, { base: o.base });
       mixer = new THREE.AnimationMixer(fig); lastClipKey = '';
     } else fig = standIn();
     fig.traverse((m) => { if (m.isMesh) m.frustumCulled = false; });
     turn.add(fig); loaded = true; dirty = true;
   }
   function drop() {
+    headBone = null;
     if (mixer && fig) { mixer.stopAllAction(); mixer.uncacheRoot(fig); } mixer = null; action = null;
     if (shaper) { shaper.dispose(); shaper = null; }
     if (fig) { fig.removeFromParent(); freeTree(fig); fig = null; }
@@ -69,6 +77,7 @@ export function createStage(host, o) {
   function reshape() {
     if (!fig || !spec) return;
     if (shaper) {
+      const sh = shaper; sh.wear(spec).then((added) => { if (added && sh === shaper) dirty = true; }, () => {}); // a wardrobe item loads, then shows
       const rep = shaper.apply(spec);
       const k = `${(rep.lift || 0).toFixed(4)}|${rep.hips.toArray().map((x) => x.toFixed(4))}|${walking}`;
       if (k !== lastClipKey && clipsBase) {

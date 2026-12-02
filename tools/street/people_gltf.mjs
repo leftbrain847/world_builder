@@ -6,6 +6,7 @@
 // sampled frame has cloth of that garment just behind it (within `behind`, facing the same way) and none in front of
 // it (within `front`): it stands out of the cloth there. Points within `edge` of a garment's opening (collar, cuff,
 // hem: edges used by one triangle) are not checked, since skin there is meant to show when it moves out.
+import { tuckSkin } from '../../web/character/follow.js';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -65,6 +66,7 @@ export function load(file) {
     const lim = g.accessors[g.meshes[g.nodes[m.ni].mesh].primitives[0].attributes.POSITION].normalized ? 1 : Infinity;
     for (let v = 0; v < m.count; v++) {
       let s = 0; for (const c of on) s = Math.max(s, S[v * 4 + c]); s *= sh.scale / k;
+      if (m.follow) s += m.follow[v] / k; // the designer's shapes: skin tucked back under its garment (web/character/follow.js)
       for (let r = 0; r < 3; r++) P[v * 3 + r] = Math.max(-lim, Math.min(lim, P[v * 3 + r] - sh.N[v * 3 + r] * s));
     }
     m.P = { ...m.P, data: P }; m.fitted = on.length; m.on = on;
@@ -123,9 +125,39 @@ export function load(file) {
       a.data[v * 3 + r] = nz ? q / NORM[t] : q;
     }
   };
-  return { g, meshes, pose, clips: Object.keys(anims), duration, mask };
+  /** Shape the person: deltas { mesh: Float64Array of model-space metres per vertex } added to the raw positions (the
+   * character designer's morphs, see tests/people_morphs.test.mjs); the body's outfit mask is applied again after. */
+  function morph(deltas) {
+    for (const [name, d] of Object.entries(deltas)) {
+      const m = meshes[name]; if (!m) continue;
+      const D = m.skin ? mul(W0(m.skin.joints[0]), m.skin.ibm.slice(0, 16)) : W0(m.ni), L = inv3([D[0], D[1], D[2], D[4], D[5], D[6], D[8], D[9], D[10]]), P = Float64Array.from(m.P0);
+      for (let v = 0; v < m.count; v++) { const x = d[v * 3], y = d[v * 3 + 1], z = d[v * 3 + 2]; for (let r = 0; r < 3; r++) P[v * 3 + r] += L[r] * x + L[3 + r] * y + L[6 + r] * z; }
+      m.P0 = P; m.P = { ...m.P, data: Float64Array.from(P) };
+    }
+    // as build.js: covered skin the shape pushed past its garment tucks back under it, measured at rest
+    const body = meshes.body;
+    if (body?.shrink) {
+      body.follow = null; fit(body);
+      const rest = pose(null, 0, true), geo = (n) => ({ P: rest[n], N: vnorm(rest[n], meshes[n].idx), index: meshes[n].idx });
+      body.follow = tuckSkin(geo('body'), Object.keys(meshes).filter((k) => /^(suit|shirt|shoes|hat)/.test(k)).map(geo));
+    }
+    for (const m of Object.values(meshes)) if (m.shrink && m.skin) fit(m);
+  }
+  return { g, meshes, pose, clips: Object.keys(anims), duration, mask, morph };
 }
 
+/** Unit vertex normals from triangle winding. */
+function vnorm(P, I) {
+  const N = new Float64Array(P.length);
+  for (let t = 0; t < I.length; t += 3) { const a = I[t] * 3, b = I[t + 1] * 3, c = I[t + 2] * 3, u = [P[b] - P[a], P[b + 1] - P[a + 1], P[b + 2] - P[a + 2]], w = [P[c] - P[a], P[c + 1] - P[a + 1], P[c + 2] - P[a + 2]], n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; for (const o of [a, b, c]) for (let r = 0; r < 3; r++) N[o + r] += n[r]; }
+  for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; }
+  return N;
+}
+/** Inverse of a 3x3 column-major matrix [c0 c1 c2]. */
+function inv3(a) {
+  const [a0, a1, a2, b0, b1, b2, c0, c1, c2] = a, A = b1 * c2 - b2 * c1, B = -(a1 * c2 - a2 * c1), Cc = a1 * b2 - a2 * b1, det = a0 * A + b0 * B + c0 * Cc;
+  return [A / det, B / det, Cc / det, -(b0 * c2 - b2 * c0) / det, (a0 * c2 - a2 * c0) / det, -(a0 * b2 - a2 * b0) / det, (b0 * c1 - b1 * c0) / det, -(a0 * c1 - a1 * c0) / det, (a0 * b1 - a1 * b0) / det];
+}
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], crs = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
 /** Triangles of one or more meshes in a pose: positions, vertex normals, vertex -> triangles, a spatial hash, and the
