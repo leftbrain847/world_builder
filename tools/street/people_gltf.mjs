@@ -15,6 +15,7 @@ export const POKE = {
   reach: 0.03,   // m: a garment covers a point when its surface is within this along the point's normal
   cos: 0.3,      // and faces the same way (so a bare arm is not claimed by the torso it hangs beside)
   edge: 0.02,    // m: points this close to a garment opening are not checked
+  tucked: 0.025, // m: unless another garment lies this close to that opening (it is tucked under it)
   behind: 0.015, // m: cloth this close behind a point...
   front: 0.08,   // m: ...with no cloth this far in front of it means the point stands out of the cloth
   cell: 0.03,    // m: spatial hash cell
@@ -172,7 +173,9 @@ export function claims(m, src, targets, o = {}) {
   for (let t = 0; t < S.tri.length; t += 3) for (let e = 0; e < 3; e++) { const a = S.tri[t + e], b = S.tri[t + (e + 1) % 3], k = a < b ? a * 1e7 + b : b * 1e7 + a; ecnt.set(k, (ecnt.get(k) || 0) + 1); }
   const bk = (q) => q.map((x) => Math.floor(x / c.edge)).join(',');
   // openings per garment: skin is excused only near an opening of the garment that covers it
-  for (const [k, n] of ecnt) if (n === 1) for (const x of [Math.floor(k / 1e7), k % 1e7]) { const q = vtx(S, x), kk = S.of[S.vt.get(x)[0]] + '|' + bk(q); if (!bgrid.has(kk)) bgrid.set(kk, []); bgrid.get(kk).push(q); }
+  // an opening tucked under another garment (a trouser waistband under a sweater) shows nothing: no excuse there
+  const others = (x, g) => { const [i, j, k] = [0, 1, 2].map((r) => Math.floor(S.pos[x * 3 + r] / c.cell)); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) for (const u of S.grid.get(`${i + a},${j + b},${k + d}`) || []) if (S.of[S.vt.get(u)[0]] !== g && Math.hypot(...sub(vtx(S, u), vtx(S, x))) < c.tucked) return true; return false; };
+  for (const [k, n] of ecnt) if (n === 1) for (const x of [Math.floor(k / 1e7), k % 1e7]) { const g = S.of[S.vt.get(x)[0]]; if (others(x, g)) continue; const q = vtx(S, x), kk = g + '|' + bk(q); if (!bgrid.has(kk)) bgrid.set(kk, []); bgrid.get(kk).push(q); }
   const nearEdge = (x, g) => { const [i, j, k] = x.map((r) => Math.floor(r / c.edge)); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) for (let d = -1; d <= 1; d++) for (const q of bgrid.get(`${g}|${i + a},${j + b},${k + d}`) || []) if (Math.hypot(...sub(x, q)) < c.edge) return true; return false; };
   const hits = [];
   for (let v = 0; v < m.meshes[src].count; v++) {
