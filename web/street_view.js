@@ -110,6 +110,7 @@ export async function mountStreet(host, o) {
     let target = walkers.setTarget(o.being?.id ?? o.world().beings.find((x) => !x.gone)?.id);
     // the explorer: a bodiless agent for the Explore camera
     const explorer = makeAgent({ x: target.agent.x, z: target.agent.z, heading: 0, gait: 'stop' });
+    const withExplorer = [explorer], NOBODY = []; // the extra agents in the street's crowd step (made once)
     // ---- markers: a brass ring under whoever is selected, a small pale ring where you tapped to go
     const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
@@ -397,7 +398,8 @@ export async function mountStreet(host, o) {
         if (sdt > 0) {
           sclock += sdt;
           if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); talks.sync(o.world(), sclock); if (inside) syncInside(); else talkOut(); }
-          const { done, mine } = walkers.step(sdt, inside ? [] : [explorer]);
+          const door = inside?.pp.door; // indoors the street is out of sight: only those near the door step with the crowd
+          const { done, mine } = walkers.step(sdt, inside ? NOBODY : withExplorer, inside ? (door ? { x: door.sx, z: door.sz } : null) : cam.position);
           if (!inside) ride.step(sdt, cam.position);
           if (inside) { if (stepInside(sdt)) { pin.visible = false; onMoved?.(state()); } }
           else {

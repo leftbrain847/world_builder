@@ -90,3 +90,32 @@ test('Stop halts the person you move; Walk with nowhere to go keeps going ahead'
   for (let i = 0; i < 10; i++) walkers.step(0.1);
   assert.ok(Math.abs(w.agent.x - x1) < 0.3, 'stopped');
 });
+
+test('far from the camera a walker glides along their route (no wall, no crowd steering) and still gets there', () => {
+  const { world, plan, walkers } = town();
+  const b = world.beings.find((x) => !x.gone && x.at === x.goal && placeOf(plan, x.at)?.door);
+  const from = placeOf(plan, b.at), to = plan.places.find((p) => p.door && p.id !== from.id && Math.hypot(p.door.sx - from.door.sx, p.door.sz - from.door.sz) > 40);
+  b.goal = to.id; b.at = null; walkers.sync(null);
+  const w = walkers.get(b.id), eye = { x: -1000, z: -1000 };
+  let t = 0, moved = 0, last = { x: w.agent.x, z: w.agent.z };
+  for (; t < 240 && w.inside == null; t += 0.1) {
+    walkers.step(0.1, [], eye); assert.ok(!wall(plan, w.agent), `glided into a wall at ${w.agent.x.toFixed(1)},${w.agent.z.toFixed(1)}`);
+    if (w.agent.x !== last.x || w.agent.z !== last.z) { moved++; last = { x: w.agent.x, z: w.agent.z }; }
+  }
+  assert.equal(w.inside, to.id, `got to the ${to.key}`);
+  assert.ok(moved < t / 0.1 / 3, 'stepped now and then, not every frame');
+});
+
+test('a walker near the camera steps every frame; the step reuses its result set', () => {
+  const { world, plan, walkers } = town();
+  const b = world.beings.find((x) => !x.gone && x.at === x.goal && placeOf(plan, x.at)?.door);
+  const to = plan.places.find((p) => p.door && p.id !== b.at);
+  b.goal = to.id; b.at = null; walkers.sync(null);
+  const w = walkers.get(b.id);
+  for (let i = 0; i < 40 && !w.route; i++) walkers.step(0.1, [], w.agent); // their route is worked out (a few a step)
+  assert.ok(w.route, 'a route');
+  const r1 = walkers.step(0.1, [], w.agent), x1 = w.agent.x, z1 = w.agent.z;
+  const r2 = walkers.step(0.1, [], w.agent);
+  assert.ok(w.agent.x !== x1 || w.agent.z !== z1, 'moved this frame');
+  assert.equal(r1.done, r2.done, 'the same Set, cleared');
+});
