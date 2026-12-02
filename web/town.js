@@ -14,6 +14,9 @@ import { createBodies, POSE } from './body_pose.js';
 import { floorsHeight, blockRect } from './town_plan.js';
 import { createRigPool } from './rig_pool.js';
 import { lookKey, designForKey, isLookKey } from './character/looks.js';
+// a component of an attribute, interleaved or not (three r160's InterleavedBufferAttribute has no getComponent; a
+// borrowed garment's skin weights come interleaved, and building a look with one failed)
+const comp = (a, i, k) => (k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i));
 
 export const TOWN_ART = {
   pad: 40, // cells of land drawn past each map edge, so no view shows the void
@@ -302,7 +305,7 @@ export function simplify(geo, q) {
     let j = keyOf.get(key);
     if (j === undefined) { j = sums.length; keyOf.set(key, j); sums.push(names.map((a) => new Float64Array(geo.attributes[a].itemSize))); counts.push(0); }
     remap[i] = j; counts[j]++;
-    names.forEach((a, ai) => { const at = geo.attributes[a]; for (let c = 0; c < at.itemSize; c++) sums[j][ai][c] += at.getComponent(i, c); });
+    names.forEach((a, ai) => { const at = geo.attributes[a]; for (let c = 0; c < at.itemSize; c++) sums[j][ai][c] += comp(at, i, c); });
   }
   const out = new THREE.BufferGeometry();
   names.forEach((a, ai) => { const at = geo.attributes[a], Arr = at.array.constructor, arr = new Arr(sums.length * at.itemSize);
@@ -601,7 +604,7 @@ export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, s
  */
 export function createCrowd(parent, o) {
   const C = { ...CROWD, ...(o.config ?? {}) };
-  const per = new Map(), models = new Map(), loading = new Set(), failed = new Set(), jobs = [], outfits = new Map();
+  const per = new Map(), models = new Map(), loading = new Set(), failed = new Set(), jobs = [], urgent = [], outfits = new Map(); // urgent: a designed look's bakes, ahead of the town's
   let manifest = null;
   const crowdM = crowdMaterial();
   fetch(`${o.base}manifest.json`).then((x) => x.json()).then((m) => { manifest = m; }).catch(() => {});
@@ -631,15 +634,15 @@ export function createCrowd(parent, o) {
       const rig = SkeletonUtils.clone(g.scene), mixer = new THREE.AnimationMixer(rig);
       const clip = (n) => g.animations.find((a) => a.name === n) ?? g.animations[0];
       const pose = (n, f) => { mixer.stopAllAction(); const a = mixer.clipAction(clip(n)); a.reset().play(); mixer.setTime(f * clip(n).duration); return bakePose(rig, slots, C.grid); };
-      const geos = [], cap = C.perModel;
-      for (const [n, f] of [['walk', C.poses[0]], ['walk', C.poses[1]], ['idle', 0.3]]) jobs.push(() => { geos.push(pose(n, f)); });
-      jobs.push(() => { // seated (hands in the lap): far people in a seat or a vehicle, so nobody stands up through a car
+      const geos = [], cap = C.perModel, q = isLookKey(name) ? urgent : jobs; // a design just applied shows first
+      for (const [n, f] of [['walk', C.poses[0]], ['walk', C.poses[1]], ['idle', 0.3]]) q.push(() => { geos.push(pose(n, f)); });
+      q.push(() => { // seated (hands in the lap): far people in a seat or a vehicle, so nobody stands up through a car
         mixer.stopAllAction(); const a = mixer.clipAction(clip('idle')); a.reset().play(); mixer.setTime(0.3 * clip('idle').duration);
         const n = { root: rig }, it = { x: 0, y: 0, z: 0, heading: 0, sc: 1, sit: C.bakeSit, floor: 0, legs: null, seed: 0 };
         bodies.apply(n, it, bodies.behaviour({ ctx: { ride: 'passenger' } }), 10, 0);
         geos.push(bakePose(rig, slots, C.grid)); rig.position.set(0, 0, 0); rig.quaternion.identity(); rig.updateMatrixWorld(true);
       });
-      jobs.push(() => {
+      q.push(() => {
         const inst = geos.map((geo) => { geo.setAttribute('iSuit', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3)); geo.setAttribute('iHat', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3).fill(1), 3));
           const im = new THREE.InstancedMesh(geo, crowdM, cap); im.count = 0; im.castShadow = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); parent.add(im); return im; });
         models.set(name, { gltf: g, inst, slots, cap });
@@ -647,10 +650,10 @@ export function createCrowd(parent, o) {
     }).catch((err) => { failed.add(name); console.warn('townsperson model unavailable', name, err); });
   }
   function outfitOf(b, mod, name) {
-    if (outfits.has(b.id)) return outfits.get(b.id);
+    const ok = `${b.id}|${name}`; if (outfits.has(ok)) return outfits.get(ok); // per look: a design changes what they wear
     const of = { suit: new THREE.Color(1, 1, 1), hat: new THREE.Color(1, 1, 1) };
     for (const [mesh, c] of outfit(mod.gltf.scene, name, b.id)) { const s = mod.slots.get(mesh.name); if (s === 1) of.suit.set(c); else if (s === 2) of.hat.set(c); }
-    outfits.set(b.id, of); return of;
+    outfits.set(ok, of); return of;
   }
   // the nearest few are rigged: a bounded pool of skinned clones (rig_pool.js); a dropped rig frees what it alone holds
   let liveMats = 0, limit = 0; // limit: the pool's size on the last frame (near + spare)
@@ -712,7 +715,7 @@ export function createCrowd(parent, o) {
     /** Move the bodies' clock on by s seconds without the sim (screenshots of a rhythm: a cup raised, a broom swept). */
     advanceClock(s) { clock += s; },
     /** Bake one queued pose (call once a frame, so loading never stalls the page). */
-    work() { jobs.shift()?.(); },
+    work() { (urgent.length ? urgent : jobs).shift()?.(); },
     /** What a rigged body is doing now: { body, layers: { name: weight } } (UAT, screenshots), or null. */
     bodyOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
@@ -721,7 +724,7 @@ export function createCrowd(parent, o) {
      * Rigged people alive now and the clothing materials cloned for them, and how much is still on its way (models
      * loading, poses waiting to bake): { live, made, dropped, reused, materials, limit, models, pending } (memory checks).
      */
-    stats() { return { ...pool.stats(), materials: liveMats, limit, models: models.size, looks: [...models.keys()].filter(isLookKey).length, wearing: [...per.values()].filter((pp) => isLookKey(pp.model)).length, pending: [...loading].filter((n) => !models.has(n) && !failed.has(n)).length + jobs.length }; },
+    stats() { return { ...pool.stats(), materials: liveMats, limit, models: models.size, looks: [...models.keys()].filter(isLookKey).length, wearing: [...per.values()].filter((pp) => isLookKey(pp.model)).length, pending: [...loading].filter((n) => !models.has(n) && !failed.has(n)).length + jobs.length + urgent.length }; },
     /** The loaded townsperson models' scenes: textures and geometry every rig of a model shares (memory checks). */
     modelRoots: () => [...models.values()].map((m) => m.gltf.scene),
     /** Free every rig (the view is going). */

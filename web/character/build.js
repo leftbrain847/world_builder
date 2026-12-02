@@ -16,6 +16,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { fitBody, prepPerson, ASSET, setBase } from '../street3d.js';
 
 import { lookFor } from '../street_cast.js';
+// a component of an attribute, interleaved or not (three r160's InterleavedBufferAttribute has no getComponent; a
+// borrowed garment's skin weights come interleaved, and building a look with one failed)
+const comp = (a, i, k) => (k === 0 ? a.getX(i) : k === 1 ? a.getY(i) : k === 2 ? a.getZ(i) : a.getW(i));
 
 export { prepPerson };
 /** The cast's model names (the street manifest's people). */
@@ -308,7 +311,7 @@ export function makeShaper(root, data, lib, o = {}) {
     for (let i = 0; i < n; i++) { for (let r = 0; r < 3; r++) P[i * 3 + r] = G[i * 3 + r]; for (let j = 0; j < map.k; j++) { const wj = map.w[i * map.k + j]; if (!wj) continue; const o = map.refs[i * map.k + j] * 3; for (let r = 0; r < 3; r++) P[i * 3 + r] += wj * (Bt[o + r] - Bd[o + r]); } }
     const sk = body.skeleton, to = src.skeleton.bones.map((b) => Math.max(0, sk.bones.findIndex((x) => x.name === b.name)));
     const si = sg.attributes.skinIndex, sw = sg.attributes.skinWeight, I4 = new Uint16Array(n * 4), W4 = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { I4[i * 4 + k] = to[si.getComponent(i, k)]; W4[i * 4 + k] = sw.getComponent(i, k); }
+    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { I4[i * 4 + k] = to[comp(si, i, k)]; W4[i * 4 + k] = comp(sw, i, k); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(n * 3), 3)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
     if (sg.attributes.uv) g.setAttribute('uv', sg.attributes.uv.clone());
@@ -343,7 +346,7 @@ export function makeShaper(root, data, lib, o = {}) {
       if (sleeve != null && sleeve !== 1 && si) for (const side of ['Left', 'Right']) {
         const fa = bone(`${side}ForeArm`), hand = bone(`${side}Hand`); if (fa < 0) continue; const e = at(fa);
         for (let v = 0; v < si.count; v++) {
-          let wf = 0; for (let k = 0; k < 4; k++) { const b = si.getComponent(v, k); if (b === fa || b === hand) wf += sw.getComponent(v, k); }
+          let wf = 0; for (let k = 0; k < 4; k++) { const b = comp(si, v, k); if (b === fa || b === hand) wf += comp(sw, v, k); }
           if (wf < 0.5) continue; const i = v * 3, s = 1 + (sleeve - 1) * wf;
           P[i] = e.x + (P[i] - e.x) * s; P[i + 1] = e.y + (P[i + 1] - e.y) * s; P[i + 2] = e.z + (P[i + 2] - e.z) * s;
         }
@@ -395,7 +398,7 @@ export function makeShaper(root, data, lib, o = {}) {
     else { tail.geometry.dispose(); tail.geometry = geo; }
     tail.visible = true; tail.material.color.set(controlValue(spec, WB_CONTROLS.find((c) => c.id === 'tail_color')));
   }
-  return { root, apply, wear, meshes, dispose() { for (const m of meshes) { m.geometry.dispose(); m.material.dispose(); } if (tail) { tail.geometry.dispose(); tail.material.dispose(); } } };
+  return { root, apply, wear, meshes, dispose() { for (const m of [...meshes, tail]) { if (!m) continue; m.geometry.dispose(); for (const mt of [m.material].flat()) mt?.dispose?.(); } } }; // material may be an array (the inspector's x-ray layers)
 }
 function unit(N) { for (let i = 0; i < N.length; i += 3) { const l = Math.hypot(N[i], N[i + 1], N[i + 2]) || 1; N[i] /= l; N[i + 1] /= l; N[i + 2] /= l; } return N; }
 /** Normals that turn with the surface: rest normal plus how much the face normals turned there. */

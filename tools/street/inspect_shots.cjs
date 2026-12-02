@@ -99,7 +99,17 @@ server.listen(0, '127.0.0.1', async () => {
       await p.evaluate(() => document.querySelector('.insp-clear').click()); await shot('8c_clear_screen.png');
       const vis = await p.evaluate(() => ['.insp-top', '.insp-panel', '.insp-cams', '.insp-show'].map((q) => { const e = document.querySelector(q); return !!e && e.getClientRects().length > 0; }));
       if (vis[0] || vis[1] || vis[2] || !vis[3]) bad.push(`clear screen: header/panel/cameras/pill visible = ${vis}`);
-      await p.evaluate(() => document.querySelector('.insp-show').click()); if ((await I((d) => d.state().ui)) !== 'bar') bad.push('Controls pill did not restore the play-bar level');
+      // a designed look is inspected as the street draws it (J: "design changes don't always carry into ... inspect")
+      await p.evaluate(() => document.querySelector('.insp-show').click());
+      const dId = await I((d) => d.state().id);
+      await p.evaluate((id) => window.__wb.nudge({ type: 'design', being: id, spec: { kind: 'character', version: 2, values: { b_head: 1.4, ear_elf: 1.5, skin_mix: 1 }, colors: { skin: '#5b8fd6' } } }), dId);
+      await p.evaluate((id) => window.__wb.inspector.pick(id), dId); await settle();
+      const dm = await I((d) => d.state().model); if (!/designed/.test(dm)) bad.push(`inspector: a designed being shows as ${dm}, not their design`); else log('  designed look inspected:', dm);
+      const tints = await I((d) => d.tints()); log('  tints:', JSON.stringify(tints));
+      const skin = tints.find((t) => t.name === 'body'); if (!skin || skin.color !== '#5b8fd6' || !skin.keyed) bad.push(`inspector: the design's skin colour isn't drawn (${JSON.stringify(skin)})`);
+      await shot('8d_designed_look.png');
+      await p.evaluate((id) => window.__wb.nudge({ type: 'design', being: id, spec: null }), dId); await p.evaluate((id) => window.__wb.inspector.pick(id), dId); await settle();
+      await p.evaluate(() => document.querySelector('.insp-clear').click()); await p.evaluate(() => document.querySelector('.insp-show').click()); if ((await I((d) => d.state().ui)) !== 'bar') bad.push('Controls pill did not restore the play-bar level');
       await p.evaluate(() => document.querySelector('.insp-fold').click()); if ((await I((d) => d.state().ui)) !== 'full') bad.push('unfold did not restore the full panel');
       for (const c of ['walk>idle', 'idle>walk']) {
         const w = await I((d, c) => { d.clip(c); return d.reads().map((r) => `${r.width}`); }, c);
