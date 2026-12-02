@@ -5,8 +5,8 @@
 // - When the sim sends someone somewhere, they come out of their door and walk a route along the streets to the next
 //   door (or their spot in an open place like the park), then go in.
 // - Walkers whose sim self already arrived hurry; far from the camera they are simply there.
-// - The person you move (tap to go, Walk/Run/Stop) follows you until they stand idle and the sim sends them on.
-import { makeAgent, goTo, setGait, step, NAV } from '../vendor/3d_engine/nav.js';
+// - The person you move (the stick, tap to go, Walk/Run/Stop) follows you until they stand idle and the sim sends them on.
+import { makeAgent, goTo, setGait, step, steer, NAV } from '../vendor/3d_engine/nav.js';
 import { beingById } from '../engine/mold.js';
 import { placeOf, findPath, nearestWalkable, clampOut, streetSpot, destOf } from './town_plan.js';
 
@@ -89,7 +89,7 @@ export function createWalkers(plan, world, o = {}) {
         if (!w) { add(b); continue; }
         if (w.hold || aloft(w.agent)) continue; // gone indoors with you (the room moves them), or up a ladder, on a roof or in a vehicle (you're moving them)
         if (w.ctl) { // you're moving them; once they stand idle, the sim's next errand takes them back
-          if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise) continue;
+          if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise || w.agent.steerV > 0) continue;
           w.ctl = false;
         }
         if (b.goal !== w.goal) { w.goal = b.goal; w.meeting = false; comeOut(w); need(w, b); continue; }
@@ -118,7 +118,7 @@ export function createWalkers(plan, world, o = {}) {
       for (const a of step(agents, dt, plan.bounds)) done.add(a);
       let mine = false;
       for (const w of near) { const a = w.agent; if (!a.fixed && !aloft(a)) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
-      for (const a of extra) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; }
+      for (const a of extra) if (!a.ghost) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } // a ghost (the explorer) goes through walls
       farDt += dt;
       if (farDt >= C.far.every) { for (const w of far) if (glide(w, farDt)) mine = true; farDt = 0; }
       return { done, mine };
@@ -161,6 +161,13 @@ export function createWalkers(plan, world, o = {}) {
     },
     /** The talk is over: back indoors (or to their spot) as the sim has them. */
     part(id) { const w = all.get(id); if (!w?.meeting) return; w.meeting = false; settle(w, w.goal); if (w === target) w.inside = null; },
+    /** The stick, this step: the followed person heads (dx, dz) at speed01 (the engine's steer), under your control. */
+    steer(dx, dz, speed01) {
+      const w = target; if (!w || w.hold || w.agent.climb || w.agent.seated) return false;
+      w.ctl = true; w.inside = null; w.route = null; w.wantRoute = false; w.meeting = false;
+      steer(w.agent, dx, dz, speed01);
+      return true;
+    },
     /** Walk, Run or Stop for the followed person. Walk/Run with nowhere to go keeps going ahead. */
     gait(g) {
       const w = target; if (!w) return;
