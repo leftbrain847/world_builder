@@ -129,6 +129,7 @@ export function createWorld(lens, seed, tuning = {}) {
     director: { tension: 0, lastDrama: 0, beatsDone: 0, log: [], start: (lens.startHour ?? 0) * 6 },
     roles: {}, // emergent: who holds what, e.g. roles.mayor
     movements: [],
+    designs: {}, // being id -> character design (the 'design' nudge): looks only, never read by the sim
     meta: { ripples: 0, appliedNudges: [] },
     possessed: null,
     skillDefs: lens.skills ? skillDefs(lens) : null,
@@ -1146,6 +1147,16 @@ function touch(st, lens, n) {
       st.moment = null;
       const b = beingById(st, st.possessed);
       if (b) release(st, lens, b, n.id);
+      return;
+    }
+    case 'design': {
+      // a being's look (a character design: shapes, colours, clothes). Purely visual: nothing in the sim reads
+      // st.designs, and this draws no randomness and logs no event, so a history with or without design nudges is the
+      // same (tests/designs.test.mjs). A null spec puts their own look back.
+      if (!beingById(st, n.being)) return;
+      st.designs ??= {};
+      if (n.spec == null || typeof n.spec !== 'object') delete st.designs[n.being];
+      else st.designs[n.being] = JSON.parse(JSON.stringify(n.spec));
       return;
     }
     case 'walk': {
