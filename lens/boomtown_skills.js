@@ -209,6 +209,7 @@ export const QUESTS = [
   { kind: 'mayor', hard: true, cooldown: TICKS_PER_DAY * 3, weight: (st, api, b) => (b.age >= 25 && st.roles.mayor !== b.id ? 0.5 : 0), make: () => ({ text: 'Become mayor', goal: 1, reward: { xp: { charisma: 120, hustle: 40 }, cash: 50 }, days: 8 }), progress: (st, api, b) => (st.roles.mayor === b.id ? 1 : 0) },
   { kind: 'convert', cooldown: TICKS_PER_DAY * 2, weight: (st, api, b) => (b.movement ? 1.5 : 0), make: (st, api, b) => ({ text: 'Bring 2 people into your movement', goal: 2, base: tally(b, 'recruit'), reward: { xp: { faith: 45, charisma: 15 } }, days: 4 }), progress: (st, api, b, q) => tally(b, 'recruit') - q.base },
   { kind: 'wake', hard: true, cooldown: TICKS_PER_DAY * 4, weight: (st, api, b) => (b.awareness < 3 ? 0.35 : 0), make: (st, api, b) => ({ text: 'Make them notice you (reach Noticing)', goal: 3, reward: { xp: { curiosity: 60, faith: 40 } }, days: 10 }), progress: (st, api, b) => b.awareness },
+  { kind: 'partner', hard: true, cooldown: TICKS_PER_DAY * 4, weight: (st, api, b) => (b.awareness === 3 ? 0.6 : 0), make: () => ({ text: 'Win them over (reach Partnering)', goal: 1, reward: { xp: { kindness: 60, faith: 40 } }, days: 10 }), progress: (st, api, b) => (b.fork === 'partner' ? 1 : 0) },
 ];
 
 function rivalOf(st, api, b) {
@@ -230,7 +231,9 @@ export const MILESTONES = [
   { id: 'boss', name: 'Promotion', desc: 'Someone you ran runs their shop', test: (st) => everPossessed(st).some((b) => st.places.some((p) => p.boss === b.id)) },
   { id: 'love', name: 'Matchmaker', desc: 'Someone you ran falls in love', test: (st) => everPossessed(st).some((b) => Object.entries(st.bonds).some(([k, v]) => v.couple && k.split('|').map(Number).includes(b.id))) },
   { id: 'prophet', name: 'Prophet', desc: 'Someone you ran leads a movement', test: (st) => everPossessed(st).some((b) => st.movements.some((m) => !m.dissolved && m.leader === b.id)) },
-  { id: 'awake', name: 'They Know', desc: 'Someone in the city reaches Resisting', test: (st) => st.beings.some((b) => b.awareness >= 4) },
+  { id: 'awake', name: 'They Know', desc: 'Someone in the city becomes your partner', test: (st) => st.beings.some((b) => b.fork === 'partner') },
+  { id: 'wary', name: 'Once Bitten', desc: 'Someone in the city turns wary of you', test: (st) => st.beings.some((b) => b.fork === 'wary') },
+  { id: 'mended', name: 'Second Chance', desc: 'Win back someone who was wary of you', test: (st) => (st.meta.mended ?? 0) >= 1 },
   ...SKILLS.map((sk) => ({ id: 'master_' + sk.id, name: `Master of ${sk.name}`, desc: `Raise someone you ran to ${sk.name} 8`, test: (st) => everPossessed(st).some((b) => b.skills[sk.id].level >= 8) })),
   { id: 'arc_step', name: 'First Step', desc: 'Finish a step on any road', test: (st) => (st.meta.arcSteps ?? 0) >= 1 },
   { id: 'arc_done', name: 'The Whole Road', desc: 'Walk a road to the end', test: (st) => Object.keys(st.meta.arcsDone ?? {}).length >= 1 },

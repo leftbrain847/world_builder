@@ -152,15 +152,26 @@ export const MOMENTS = [
       if (ok) { const iw = st.places.find((p) => p.key === 'ironworks'); b.work = iw.id; b.job = 'ironworker'; return { text: `${b.name} is hired at the Ironworks. Shift starts at seven.`, xp: opt === 'lift' ? { grit: 20, craft: 10 } : { charisma: 20, craft: 10 }, weight: 2.5, valence: 0.8 }; }
       return { text: 'The foreman picks someone else.', xp: { grit: 5 }, valence: -0.4 };
     } },
-  { kind: 'the_hand', weight: 3, when: (st, api, b) => b.awareness >= 2 || (b.possessedTimes ?? 0) >= 2,
+  { kind: 'the_hand', weight: 3, when: (st, api, b) => b.fork !== 'partner' && (b.awareness >= 2 || (b.possessedTimes ?? 0) >= 2),
     make: () => ({ title: 'Your own hand', text: 'Your hand reaches for the door before you decided to open it. You stand very still and watch it.',
       options: [{ id: 'resist', label: 'Pull it back', check: { skill: 'grit', base: 0.25 } }, { id: 'pray', label: 'Ask it what it wants', check: { skill: 'faith', base: 0.3 } }, { id: 'write', label: 'Write down everything', check: { skill: 'curiosity', base: 0.35 } }] }),
     resolve(st, api, b, m, opt, ok) {
       b.oddities += ok ? 1.5 : 0.5;
-      if (ok && opt === 'resist') { b.mods.resistHand = Math.round(((b.mods.resistHand ?? 0) + 0.05) * 1000) / 1000; return { text: `${b.name} wrestles their own hand still. For a second, the hand lets go.`, xp: { grit: 30 }, weight: 3.5 }; }
-      if (ok && opt === 'pray') { api.believe(st, b, 'sky', 'A hand reaches down from above the city', 0.5, b.id); return { text: `${b.name} asks the air what it wants. The air, very slightly, answers.`, xp: { faith: 30 }, weight: 3.5 }; }
-      if (ok) { b.oddities += 1; return { text: `${b.name} fills a notebook with times and places the hand has moved them.`, xp: { curiosity: 30 }, weight: 3.5 }; }
-      return { text: `${b.name} decides they imagined it.`, xp: { [opt === 'resist' ? 'grit' : opt === 'pray' ? 'faith' : 'curiosity']: 8 } };
+      // valence feeds rapport: holding the hand off is neutral (a perk, not a grudge); being answered warms them to it
+      if (ok && opt === 'resist') { b.mods.resistHand = Math.round(((b.mods.resistHand ?? 0) + 0.05) * 1000) / 1000; return { text: `${b.name} wrestles their own hand still. For a second, the hand lets go.`, xp: { grit: 30 }, weight: 3.5, valence: 0 }; }
+      if (ok && opt === 'pray') { api.believe(st, b, 'sky', 'A hand reaches down from above the city', 0.5, b.id); return { text: `${b.name} asks the air what it wants. The air, very slightly, answers.`, xp: { faith: 30 }, weight: 3.5, valence: 0.6 }; }
+      if (ok) { b.oddities += 1; return { text: `${b.name} fills a notebook with times and places the hand has moved them.`, xp: { curiosity: 30 }, weight: 3.5, valence: 0.4 }; }
+      return { text: `${b.name} decides they imagined it.`, xp: { [opt === 'resist' ? 'grit' : opt === 'pray' ? 'faith' : 'curiosity']: 8 }, valence: 0 };
+    } },
+  // a partner knows you're in there, and makes room for you
+  { kind: 'together', weight: 3, when: (st, api, b) => b.fork === 'partner',
+    make: () => ({ title: 'Together', text: 'You feel them notice you settle in, and they don\'t mind a bit. "Well, then. Where to?"',
+      options: [{ id: 'plan', label: 'Make a plan together', check: { skill: 'curiosity', base: 0.45 } }, { id: 'lead', label: 'Let them lead today' }, { id: 'thanks', label: 'Thank them', check: { skill: 'kindness', base: 0.5 } }] }),
+    resolve(st, api, b, m, opt, ok) {
+      if (opt === 'lead') return { text: `${b.name} takes the long way round, pointing things out, glad of the company.`, xp: { kindness: 12, curiosity: 8 }, valence: 0.5 };
+      if (opt === 'plan' && ok) return { text: `${b.name} and the hand sketch out the week on the back of an envelope. It's a good plan.`, xp: { curiosity: 30, hustle: 15 }, weight: 2.5, valence: 0.6 };
+      if (opt === 'thanks' && ok) return { text: `${b.name} feels the thanks land somewhere warm, and laughs out loud in the street.`, xp: { kindness: 25, faith: 15 }, weight: 2.5, valence: 0.7 };
+      return { text: `${b.name} can't quite catch what the hand means today. No harm done.`, xp: { [opt === 'plan' ? 'curiosity' : 'kindness']: 8 }, valence: 0 };
     } },
 ];
 
