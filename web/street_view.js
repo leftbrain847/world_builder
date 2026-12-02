@@ -388,6 +388,7 @@ export async function mountStreet(host, o) {
       return { x: best.c.x, y: Math.max(STREET.groundEye, best.c.y), z: best.c.z };
     };
     let paused = false, last = performance.now(), raf = 0, lastFree = 0, lastSync = -1e9;
+    let shot = null; // debug.view: () => { pos, look } each frame, for screenshots
     const sunDir = new THREE.Vector3(), fogBase = new THREE.Color(STREET.fog.color);
     function frame(now) {
       if (!alive) return;
@@ -425,8 +426,9 @@ export async function mountStreet(host, o) {
         }
         const ta = rig.mode === 'explore' ? explorer : target.agent;
         tp = (rig.mode !== 'explore' && ride.camTarget()) || { x: ta.x, y: T.onTop(ta.x, ta.z), z: ta.z, heading: ta.heading };
-        const f = rig.update(tp, dt, clamp);
-        cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
+        const f = rig.update(tp, dt, clamp), sv = shot?.();
+        if (sv) { cam.position.set(sv.pos.x, sv.pos.y, sv.pos.z); cam.lookAt(sv.look.x, sv.look.y, sv.look.z); tp = { x: sv.look.x, y: 0, z: sv.look.z, heading: 0 }; } // a screenshot's camera (debug.view); the sun's shadow box follows it
+        else { cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z); }
         const fov = rig.fov(STREET.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
         // light from the hour, as in the City view
         const S = skyAt(o.hour ? o.hour() : 12);
@@ -542,6 +544,8 @@ export async function mountStreet(host, o) {
         sit(name) { const s = inside?.R.room.spots.find((q) => q.name === name); if (s) sitMe(s); return !!inside?.seat && inside.seat === s; },
         /** the free seats you could take now (names) */
         freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
+        /** hold the camera where fn says each frame (() => { pos: {x, y, z}, look: {x, y, z} }), or null to give it back (screenshots) */
+        view(fn) { shot = typeof fn === 'function' ? fn : null; },
         put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
       dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
