@@ -1,7 +1,7 @@
 // The character designer on an iPhone 13 (touch, portrait; `land` for landscape), served with the platform's real CSP:
 // every tab, presets (ordinary and not), a garment on a morphed body, and a designed townsperson walking in the
 // street. Fails on any CSP violation, page error or failed request. Run after `npm run build`:
-//   node tools/street/designer_shots.cjs <out dir> [land] [only=<step,...>]
+//   node tools/street/designer_shots.cjs <out dir> [land] [only=<step,...>]   (env PRESETS='Big head,Goblin': only those)
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium, devices } = require('playwright');
 const ROOT = path.join(__dirname, '..', '..');
@@ -46,13 +46,14 @@ server.listen(0, '127.0.0.1', async () => {
     if (want('tabs')) for (const t of ['body', 'head', 'face', 'eyes', 'nose', 'mouth', 'ears', 'hair', 'skin', 'clothes', 'colours']) {
       await p.evaluate((x) => window.__wb.designer.tab(x), t); await settle(700); await shot(`tab_${t}${LAND ? '_land' : ''}.png`);
     }
-    const preset = async (id, file) => {
+    const preset = async (id, file, face) => {
       await p.evaluate(() => document.querySelector('.dz-top [aria-label^="Looks"]').click()); await settle(300);
       await p.evaluate((pid) => { const c = [...document.querySelectorAll('.dz-card')].find((x) => x.querySelector('b').textContent === pid); c.click(); }, id);
       await settle(400); await loaded(); await p.evaluate(() => window.__wb.designer.tab('body')); await settle(2500); await shot(file);
+      if (face) { await p.evaluate((t) => window.__wb.designer.tab(t), face); await settle(2500); await shot(file.replace('.png', '_face.png')); }
     };
-    if (want('presets')) for (const [n, f] of [['Shopkeeper', 'ordinary_1_shopkeeper.png'], ['Farmhand', 'ordinary_2_farmhand.png'], ['Grandmother', 'ordinary_3_grandmother.png'],
-      ['Big head', 'wild_1_big_head.png'], ['Blue elf', 'wild_2_blue_elf.png'], ['Big eyes', 'wild_3_big_eyes.png'], ['Goblin', 'wild_4_goblin.png'], ['Faun', 'wild_5_faun.png'], ['Pig baron', 'wild_6_pig_baron.png'], ['Flapper', 'ordinary_4_flapper.png']]) await preset(n, f);
+    if (want('presets')) for (const [n, f, face] of [['Shopkeeper', 'ordinary_1_shopkeeper.png'], ['Farmhand', 'ordinary_2_farmhand.png'], ['Grandmother', 'ordinary_3_grandmother.png'],
+      ['Big head', 'wild_1_big_head.png'], ['Blue elf', 'wild_2_blue_elf.png', 'ears'], ['Big eyes', 'wild_3_big_eyes.png', 'eyes'], ['Goblin', 'wild_4_goblin.png', 'nose'], ['Faun', 'wild_5_faun.png'], ['Pig baron', 'wild_6_pig_baron.png'], ['Flapper', 'ordinary_4_flapper.png']].filter(([n]) => !process.env.PRESETS || process.env.PRESETS.split(',').includes(n))) await preset(n, f, face);
     if (want('garment')) { // a garment on a heavily morphed body, close up on the belly and chest
       await p.evaluate(() => { const d = window.__wb.designer; d.setSpec({ kind: 'character', version: 2, base: 'banker', values: { weight: 1.2, belly: 1, muscle: 0.8, chest: 1, hips: 1 } }); });
       await loaded(); await settle(2500); await shot('garment_on_morphed_body.png');
