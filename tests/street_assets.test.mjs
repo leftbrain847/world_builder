@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { lookFor, LOOKS } from '../web/street_cast.js';
 
 const DIR = new URL('../public/street/', import.meta.url).pathname;
-const BUDGET_MB = 50;
+const BUDGET_MB = 52; // J raised it from 50 on 2026-12-02 for the designer's morphs and fits (they load only when the designer opens)
 const manifest = JSON.parse(readFileSync(join(DIR, 'manifest.json'), 'utf8'));
 const credits = readFileSync(join(DIR, 'CREDITS.md'), 'utf8');
 

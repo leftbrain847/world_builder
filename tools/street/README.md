@@ -99,3 +99,42 @@ is deleted, because nothing inside a shoe can be seen and a kept foot bends out 
   applied, not one covered skin vertex stands more than 2 mm out of its garment in 8 walk, 8 run and 4 idle frames
   (skin within 2 cm of an opening of the garment covering it, a collar, cuff or hem, is meant to show and is not checked); and where `layer` extras pair two
   garments, the inner one never comes out through the outer one at the waist.
+
+## Characters (the designer's data)
+
+The character designer (`web/character/`) shapes the real townsfolk with MakeHuman's own targets. What it needs is
+built here and loaded only when the designer opens or someone wears a design; the street's first load is unchanged.
+
+- **Morph library** `people/morphs.gltf` + `.bin` (1.6 MB): every target the controls name (`web/character/controls.js`,
+  read through `controls_json.mjs`), baked once by `cast.py _morphs` (`build_human.py` `morph_lib`) as sparse glTF
+  morph targets over the base mesh's body vertices. Each delta is carried through the hand curl and the rest-arm
+  repose (`JH`, `JR`, measured on ghost copies of the base mesh posed with the body), so it lands in the packed
+  models' rest space. Values are normalized int8 with a scale per target (mesh extras `targetScales`), moves under
+  `min_delta` (2 mm) are dropped, an incr/decr pair shares one sparse index list, and a decr that is its incr's
+  negative is an alias (`targetAlias`). Composites (`COMPOSITE` in `cast.py`) turn MakeHuman's macro blends (height,
+  weight, muscle, age, gender, proportions, bust) into plain deltas; `synth/ear-elf` is built in `build_human.py`.
+  The mesh extras carry each target's joint moves; POSITION is the canonical base (int16, the node's scale).
+- **Map** `people/<name>/<name>.map.bin` (about 100 KB a person): for every vertex of every packed mesh, its base-mesh
+  vertex (the body) or MakeHuman's own fit (a garment, hair, brows, eyes: three reference vertices from the `.mhclo`,
+  two int8 weights, the third is what is left). `build_human.py` writes them as `_MHREF`/`_MHW`; `pack_people.mjs`
+  strips them from the glTF, and `pack_people.mjs --maps <names>` writes the map from a fresh, deterministic optimize of
+  the build (same vertex order, checked). A reference on one of MakeHuman's helper vertices (the tights and skirt
+  helpers many garments are fitted to) is moved to the nearest body vertex: the library moves body vertices only.
+  A morph reaches every garment as MakeHuman fits it, so clothes follow every shape, and any garment in town can be
+  refitted to anyone through the base mesh (the wardrobe: `build.js` loads it from its owner). A mesh without a map
+  is fitted to the body at load (`web/character/fit.js`).
+- **Pack**: `GLTF_TRANSFORM=<gltf-transform v4.5.1> node tools/street/pack_people.mjs [names]` (optimize, 8-bit masks,
+  strip the map, prune), `node tools/street/pack_people.mjs --lib`, then `speck_push.mjs` and `phone_assets.py` as above.
+- **Closets** (`CLOSET` in `cast.py`, `cast.py closet_<slot>`): garments nobody in town wears (more hair, horns, robes,
+  helmets), built the same way. Not packed: the asset budget (J's call).
+- **Snug panels** (`snug` on a garment in `cast.py`): a panel standing off the skin is pulled in to `max_gap` along the
+  skin's normal within a height band and takes the skin's bone weights under it, and the skin under it follows those.
+  amos's open jacket (`SNUG`): median 3.0 cm off the belly at rest, 2.4 at idle and 2.9 walking, p90 5.0-5.6 cm, before;
+  2.5, 2.2 and 2.4 cm, p90 3.6-4.3 cm, after, the same cloth vertices tracked through the clips (`panel_gap.mjs`). A
+  tighter pull (1.2 cm) brought the shirt under it out through the jacket: the panel is pulled in only past 3 cm and
+  the fix is mostly in its weights.
+- **Skin under reshaped clothes**: after a shape, covered skin that ended up in front of its garment tucks back under
+  it (`web/character/follow.js`). `tests/people_morphs.test.mjs` applies sampled morph extremes from the real library
+  and runs the poke-through check: at most 3 skin vertices per frame (13 mm) in the human range (±1), 8 (16 mm) past it.
+- **Shots**: `tools/street/designer_shots.cjs <out> [land]`: every tab, the presets, a garment on a morphed body and a
+  designed townsperson walking on the street (iPhone 13, the real CSP).

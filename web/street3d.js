@@ -303,15 +303,18 @@ function darkInside(m) {
  * `_SHRINK`, a channel per garment; its node extras name the channels (`shrink_channels`, matching the garment mesh
  * names) and give the scale (`shrink_scale`, metres at 1.0). The sink is the max over the garments now worn (visible
  * meshes); hide or swap a garment and call this again. Geometry is shared by every copy of a model, so all copies of
- * one model must wear the same garments.
+ * one model must wear the same garments. o.extra: { garment: metres } sinks the skin under that garment further (a
+ * garment the character designer pulled in tight); o.masks (or body.userData.fitMasks): metres per body vertex from
+ * wardrobe items the designer put on (their own masks, over the base mesh). o.follow (or body.userData.fitFollow): metres more
+ * per body vertex, where the designer's shapes pushed covered skin out of its garment (web/character/follow.js).
  */
-export function fitBody(root) {
+export function fitBody(root, o = {}) {
   let body = null; const worn = new Set();
   root.updateMatrixWorld(true);
   root.traverse((o) => { if (o.isSkinnedMesh && o.name === 'body') body = o; else if (o.isMesh && o.visible) worn.add(o.name); });
   const g = body?.geometry, a = g?.attributes._shrink, chans = String(body?.userData.shrink_channels || '').split(',').filter(Boolean);
-  if (!a || !chans.length) return;
-  const on = chans.map((c, i) => (worn.has(c) ? i : -1)).filter((i) => i >= 0), key = on.join(',');
+  if (!a || (!chans.length && !body.userData.fitMasks)) return;
+  const extra = o.extra ?? body.userData.fitExtra, fm = o.masks ?? body.userData.fitMasks, fo = o.follow ?? body.userData.fitFollow, on = chans.map((c, i) => (worn.has(c) ? i : -1)).filter((i) => i >= 0), ex = on.map((i) => extra?.[chans[i]] || 0), key = on.join(',') + '|' + ex.join(',') + (fm || fo ? '|designed' : ''); // a designed look re-fits on every change (build.js clears g.userData.fit)
   if (g.userData.fit === key) return;
   const pos = g.attributes.position, nor = g.attributes.normal;
   if (!g.userData.rest) { const r = new Float32Array(pos.count * 3); for (let i = 0; i < pos.count; i++) { r[i * 3] = pos.getX(i); r[i * 3 + 1] = pos.getY(i); r[i * 3 + 2] = pos.getZ(i); } g.userData.rest = r; }
@@ -322,8 +325,7 @@ export function fitBody(root) {
   // quantized (normalized) positions live in [-1, 1]: a sole sunk past -1 would wrap round to the top of the head
   const lim = pos.normalized ? 1 : Infinity, cl = (v) => Math.max(-lim, Math.min(lim, v));
   for (let i = 0; i < pos.count; i++) {
-    let s = 0; for (const c of on) s = Math.max(s, c === 0 ? a.getX(i) : c === 1 ? a.getY(i) : c === 2 ? a.getZ(i) : a.getW(i));
-    s *= sc; pos.setXYZ(i, cl(rest[i * 3] - nor.getX(i) * s), cl(rest[i * 3 + 1] - nor.getY(i) * s), cl(rest[i * 3 + 2] - nor.getZ(i) * s));
+    let s = 0; on.forEach((c, j) => { const v = c === 0 ? a.getX(i) : c === 1 ? a.getY(i) : c === 2 ? a.getZ(i) : a.getW(i); if (v > 0) s = Math.max(s, v * sc + ex[j] / (k || 1)); }); if (fm) s = Math.max(s, fm[i] / (k || 1)); if (fo) s += fo[i] / (k || 1); pos.setXYZ(i, cl(rest[i * 3] - nor.getX(i) * s), cl(rest[i * 3 + 1] - nor.getY(i) * s), cl(rest[i * 3 + 2] - nor.getZ(i) * s));
   }
   pos.needsUpdate = true; g.userData.fit = key;
 }
@@ -341,7 +343,7 @@ export function prepPerson(root) {
 /** A stable outfit (suit and hat colours) for one model; the same seed dresses a person the same in the street and the city. */
 export function outfit(root, name, seed) {
   const tr = rng(seed), out = new Map();
-  root.traverse((o) => { if (o.isMesh && (/hat/.test(o.name) || (/suit/.test(o.name) && CLOTH[name]))) {
+  root.traverse((o) => { if (o.isMesh && !o.userData.designed && (/hat/.test(o.name) || (/suit/.test(o.name) && CLOTH[name]))) {
     const pal = /hat/.test(o.name) ? HATS : CLOTH[name] || CLOTH.any; out.set(o, pal[Math.floor(tr() * pal.length)]); } });
   return out;
 }
