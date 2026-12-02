@@ -31,5 +31,6 @@
     "vite": "7.3.7",
     "vitest": "5.1.1",
     "wrangler": "4.162.0"
-  }
+  },
+  "license": "UNLICENSED"
 }
