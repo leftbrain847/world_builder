@@ -10,7 +10,7 @@ export const MINIMAP = {
   paintPx: 1.6, // px per metre in the offscreen picture of the town (its size: the town's metres x this, x dpr)
   dpr: 2, // at most
   redraw: { move: 0.5, turn: 0.035 }, // m moved or rad turned before the map is drawn again
-  names: { font: '600 9px system-ui, -apple-system, "Segoe UI", sans-serif', max: 9, hit: 14 }, // place names: font (system fonts only), how many, tap slop (px)
+  names: { font: '600 9px system-ui, -apple-system, "Segoe UI", sans-serif', max: 9, hit: 14, gap: 2 }, // place names: font (system fonts only), how many, tap slop (px), min space between names (px)
   colors: { bg: 'rgba(30,27,23,0.78)', land: '#5b5345', road: '#8d867a', walk: '#a59d8e', building: '#3a3229', open: '#4f6a3c', home: '#4a3d30', ring: 'rgba(255,255,255,0.55)', you: '#f0c062', cone: 'rgba(240,192,98,0.35)', look: 'rgba(255,255,255,0.8)', name: '#f4ecda', north: '#e8d9a8' },
   cone: { r: 18, half: 0.55 }, // px, rad: the facing cone
   prefs: { explore: true, street: false, north: false }, // a new player's settings: shown in Explore, off in Behind/Eyes, turning with you
@@ -71,6 +71,8 @@ export function createMinimap(host, o, C = MINIMAP) {
     const near = (o.names ?? []).map((n) => ({ n, d: Math.hypot(n.x - me.x, n.z - me.z) })).filter((q) => q.d < C.span * 0.6).sort((a, b) => a.d - b.d).slice(0, C.names.max);
     for (const { n } of near) {
       const p = worldToMap(n.x, n.z, view.at, s, rot, cx, cy), w = g.measureText(n.text).width;
+      // nearest first; a name that would overlap one already drawn is left out (tap the map nearer it instead)
+      if (view.labels.some((l) => Math.abs(p.x - l.x) < (w + 4 + l.w) / 2 + C.names.gap && Math.abs(p.y - l.y) < 12 + C.names.gap)) continue;
       g.fillStyle = 'rgba(0,0,0,0.45)'; g.fillRect(p.x - w / 2 - 2, p.y - 6, w + 4, 12); g.fillStyle = C.colors.name; g.fillText(n.text, p.x, p.y);
       view.labels.push({ id: n.id, x: p.x, y: p.y, w: w + 4 });
     }

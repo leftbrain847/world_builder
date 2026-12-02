@@ -465,6 +465,8 @@ ul.plain li .muted{font-size:12px}
 #mmbtn[aria-pressed="true"]{color:var(--accent,#d9b45b)}
 .minimap{position:absolute;z-index:3;right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)) + 60px);bottom:calc(var(--sheeth) + 30px);border-radius:50%;overflow:hidden;box-shadow:0 2px 10px rgba(0,0,0,.35);touch-action:none;transition:bottom .3s var(--ease)}
 .minimap[hidden]{display:none}
+/* the coach bar and the hint sit over the bottom centre: the map rises above them while they show */
+#game:has(#coach:not([hidden])) .minimap,#game:has(#hint:not([hidden]):not(:empty)) .minimap{bottom:calc(var(--sheeth) + 80px)}
 .minimap canvas{display:block}
 @media (max-height:520px){#zbar{top:auto;bottom:calc(var(--sheeth) + 16px);right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)))}#lift{top:calc(var(--top) + 108px);right:calc(var(--panel) + max(12px,env(safe-area-inset-right,0px)) + 56px);transform:none}.minimap{transform:scale(.8);transform-origin:bottom right;right:calc(50% - 110px)}}
 #game.clean #zbar,#game.clean #mmbtn,#game.clean .minimap{visibility:hidden}
