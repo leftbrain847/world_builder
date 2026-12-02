@@ -34,7 +34,8 @@ const PROPS = ['street_lamp_01', 'fire_hydrant', 'metal_trash_can', 'wooden_barr
 // ---------------------------------------------------------------- merging: the whole town becomes one mesh per material
 // lit: the place's number + 1 (0 = none) stamped on the geometry of window materials, so each place's windows can glow on
 // their own (occupied at night) while the town stays one mesh per material
-function collect(bins, obj, lit = 0) {
+// bld: the place's number + 1 (0 = not a building) stamped on every vertex, so walls can be cut away per building (cutaway)
+function collect(bins, obj, lit = 0, bld = 0) {
   obj.updateMatrixWorld(true);
   obj.traverse((o) => {
     if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || o.userData.keep) return;
@@ -47,14 +48,16 @@ function collect(bins, obj, lit = 0) {
     if (!g.attributes.uv) g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count * 2), 2));
     g.applyMatrix4(o.matrixWorld);
     if (bins.litMats?.has(m)) g.setAttribute('lit', new THREE.BufferAttribute(new Float32Array(g.attributes.position.count).fill(lit), 1));
-    if (!bins.has(m)) bins.set(m, { geos: [], cast: false });
-    const b = bins.get(m); b.geos.push(g); b.cast ||= o.castShadow;
+    g.setAttribute('bld', new THREE.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(bld), 1));
+    if (!bins.has(m)) bins.set(m, { geos: [], cast: false, cut: false });
+    const b = bins.get(m); b.geos.push(g); b.cast ||= o.castShadow; b.cut ||= bld > 0;
   });
 }
 function flush(bins, parent) {
   for (const [m, b] of bins) {
     const mesh = new THREE.Mesh(mergeGeometries(b.geos), m);
     mesh.castShadow = b.cast && !m.transparent; mesh.receiveShadow = true; parent.add(mesh);
+    if (b.cut && bins.cut) bins.cut.take(mesh);
     for (const g of b.geos) g.dispose();
   }
   bins.clear();
@@ -79,6 +82,43 @@ function litGlow(mats, n, L) {
   const base = new THREE.Color(L.color), K = [L.room, L.glass];
   return { lit, set(night) { glow.forEach((g, k) => g.value.copy(base).multiplyScalar(night * (K[k] ?? L.glass))); } };
 }
+/**
+ * Per-building cutaway (Walls Cutaway / Down, web/walls.js): every material a building is drawn with discards what lies
+ * above its building's cut height (uCut[place number], world y). Off (no WB_CUT define, no discard) until a building is
+ * cut, so the town costs nothing extra with the walls up. The sun's shadow uses a depth material cut the same way, so a
+ * cut-away roof casts no shadow into the room under it. Returns { heights (Float32Array, set them), take(mesh), set(on) }.
+ */
+function cutaway(n) {
+  const heights = new Float32Array(Math.max(1, n)).fill(CUT_OFF), uCut = { value: heights }, mats = new Set();
+  const patch = (m) => {
+    const before = m.onBeforeCompile, key = m.customProgramCacheKey?.bind(m);
+    m.onBeforeCompile = (sh, r) => {
+      before?.call(m, sh, r);
+      sh.uniforms.uCut = uCut;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n#ifdef WB_CUT\nattribute float bld; uniform float uCut[${heights.length}]; varying float vCut; varying float vCutY;\n#endif`)
+        .replace('#include <project_vertex>', '#include <project_vertex>\n#ifdef WB_CUT\nvCut = bld > 0.5 ? uCut[int(bld + 0.5) - 1] : 1e5; vCutY = (modelMatrix * vec4(transformed, 1.0)).y;\n#endif');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n#ifdef WB_CUT\nvarying float vCut; varying float vCutY;\n#endif')
+        .replace('#include <clipping_planes_fragment>', '#ifdef WB_CUT\nif (vCutY > vCut) discard;\n#endif\n#include <clipping_planes_fragment>');
+    };
+    m.customProgramCacheKey = () => `${key ? key() : ''}|cut${heights.length}`;
+    m.needsUpdate = true; mats.add(m);
+  };
+  let depth = null, on = false;
+  return {
+    heights,
+    take(mesh) {
+      if (!mats.has(mesh.material)) patch(mesh.material);
+      if (mesh.castShadow) { if (!depth) { depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking }); patch(depth); } mesh.customDepthMaterial = depth; }
+    },
+    /** Turn the cut on (some building is cut) or off: the shaders switch once, not every frame. */
+    set(v) {
+      if (!!v === on) return; on = !!v;
+      for (const m of mats) { m.defines ??= {}; if (on) m.defines.WB_CUT = ''; else delete m.defines.WB_CUT; m.needsUpdate = true; }
+    },
+    get on() { return on; },
+  };
+}
+export const CUT_OFF = 1e4; // a cut height that cuts nothing
 const shadows = (o) => { o.traverse((m) => { if (m.isMesh) { m.castShadow = !m.material.transparent; m.receiveShadow = true; } }); return o; };
 
 // ---------------------------------------------------------------- special places (all sizes in metres, facade at z = 0 facing +z)
@@ -312,6 +352,7 @@ export async function buildTown(world, plan, M, o) {
   const U = plan.U, R = plan.C.road, L0 = world.land, W = L0.w, H = L0.h, P = C.pad;
   const group = new THREE.Group(), bins = new Map();
   bins.litMats = new Set([M.room, M.glassDark]);
+  const cut = bins.cut = cutaway(world.places.length);
   const litOn = litGlow([M.room, M.glassDark], world.places.length, C.lit);
   const heightAt = (L, x, y) => L.height[Math.min(L.h - 1, Math.max(0, Math.floor(y))) * L.w + Math.min(L.w - 1, Math.max(0, Math.floor(x)))];
   const smoothH = (L, x, y) => { const ix = Math.floor(x), iy = Math.floor(y), fx = x - ix, fy = y - iy;
@@ -396,7 +437,7 @@ export async function buildTown(world, plan, M, o) {
         bg.position.set(F.x, y0, F.z); bg.rotation.y = pl.rot; bg.translateZ(0.05); bg.visible = false; shadows(bg); group.add(bg); rec.boards = bg;
       }
     }
-    collect(bins, obj, pl.open ? 0 : rec.idx + 1); rec.h = h;
+    collect(bins, obj, pl.open ? 0 : rec.idx + 1, pl.open ? 0 : rec.idx + 1); rec.h = h; rec.y0 = y0; rec.id = pl.id;
     const top = pl.facade ? pl.facade.toWorld(0, 0.3) : { x: cx, z: cz };
     const fl = new THREE.Mesh(plane(w + 1.6, d + 1.6, 4), floodM); fl.rotation.x = -Math.PI / 2; fl.position.set(cx, 0.45, cz); fl.visible = false; group.add(fl); rec.flood = fl;
     const fire = new THREE.Sprite(fireM); fire.scale.set(w * 0.9, h * 0.8, 1); fire.position.set(top.x, y0 + h * 0.6, top.z); fire.visible = false; group.add(fire); rec.fire = fire;
@@ -489,12 +530,14 @@ export async function buildTown(world, plan, M, o) {
       const on = b.p.burning > 0; if (on && !burning) burning = b;
       b.fire.visible = on; if (on) b.fire.material.opacity = 0.55 + 0.3 * Math.sin(t / 90 + b.p.id);
       for (const s of b.smoke) { s.visible = on; if (on) { const q = ((t / 2600 + s.userData.i / 4) % 1); s.position.y = (b.h + 2) + q * 12; s.scale.setScalar(3 + q * 7); s.material.opacity = 0.6; } }
-      if (b.boards) b.boards.visible = !!b.p.closed;
+      if (b.boards) b.boards.visible = !!b.p.closed && cut.heights[b.idx] >= CUT_OFF; // a cut-away building shows no boards
       b.flood.visible = !!b.p.flooded;
     }
     return burning;
   }
-  return { group, recs, onTop, lampGlass, pools, update, props, poles, lit: litOn.lit, get burning() { return burning; } };
+  // the cutaway (web/walls.js): cut.heights[place index] is the world height above which that building isn't drawn
+  const cutApi = { heights: cut.heights, set: (v) => cut.set(v), get on() { return cut.on; }, recOf: (id) => recs.find((q) => q.id === id) ?? null };
+  return { group, recs, onTop, lampGlass, pools, update, props, poles, lit: litOn.lit, cut: cutApi, get burning() { return burning; } };
 }
 
 // ---------------------------------------------------------------- townsfolk: baked poses drawn instanced, the nearest rigged
@@ -547,6 +590,7 @@ export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, s
   sit: POSE.sit, // the seated pose lives with the other body layers (body_pose.js POSE)
   spare: 6, // rigged people pooled beyond the number drawn near (rig_pool.js): someone who steps out of the near set and back keeps theirs
   bakeSit: 0.5, // m: the seat height the far people's seated pose is baked at (shifted to each real seat when drawn)
+  blend: { in: 2.8, out: 1.6 }, // 1/s: how fast the walk and run clips fade in and out (out slower: a stop eases into the standing stance)
   cullGrow: 1.6, // a rigged body's bounding sphere is its rest pose's this many times over, so a reach, a seat or a bed stays inside it
 };
 
@@ -702,16 +746,17 @@ export function createCrowd(parent, o) {
           nn++;
           const n = pool.take(pp, pp.model, limit); n.root.visible = true;
           n.root.position.set(it.x, it.y, it.z); n.root.rotation.y = it.heading; n.root.scale.setScalar(it.sc);
-          const k = Math.min(1, settle * 5); // clip weights settle on the frame's real time, like the layers
-          n.w += ((moving && !running ? 1 : 0) - n.w) * k; n.r += ((running ? 1 : 0) - n.r) * k;
+          const kin = Math.min(1, settle * C.blend.in), kout = Math.min(1, settle * C.blend.out); // clip weights settle on the frame's real time, like the layers; a walk fades out slower than it fades in (no snap to the standing stance)
+          const ww = moving && !running ? 1 : 0, rw = running ? 1 : 0;
+          n.w += (ww - n.w) * (ww > n.w ? kin : kout); n.r += (rw - n.r) * (rw > n.r ? kin : kout);
           const body = bodies.behaviour({ ...it, ctx: { ...(it.ctx ?? {}), moving, running, seated: it.sit != null } });
-          n.tk += ((body.clip === 'talk' && !moving ? 1 : 0) - n.tk) * k;
+          n.tk += ((body.clip === 'talk' && !moving ? 1 : 0) - n.tk) * kin;
           const stand = Math.max(0, 1 - n.w - n.r);
           n.walk.weight = n.w; n.run.weight = n.r; n.talk.weight = stand * n.tk; n.idle.weight = stand * (1 - n.tk);
           n.walk.timeScale = Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)); n.run.timeScale = Math.max(0.7, Math.min(1.6, it.speed / 3.4));
           n.talk.timeScale = body.gesture ?? 1;
           bodies.restore(n); n.mixer.update(dt);
-          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, settle, clock); // after the clip: the layers
+          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null, gait: n.w + n.r }, body, settle, clock); // after the clip: the layers
           n.body = body.name;
           it.pose?.(n.root, it); // a pose drawn over the clip and layers (climbing a ladder)
           continue;

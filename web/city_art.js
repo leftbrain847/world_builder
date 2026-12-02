@@ -12,6 +12,8 @@ import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.j
 import { parkedFleet } from './town_traffic.js';
 import { placeLadders } from './town_ladders.js';
 import { buildLadders } from './street_ladders.js';
+import { createDollhouse } from './dollhouse.js';
+import { wallModeOf } from './walls.js';
 
 export const CITY_ART = {
   pitchDeg: 45, // camera tilt: 90 is straight down
@@ -67,6 +69,10 @@ export async function createCityArt(host, world, opts) {
     // ---- people
     const crowd = createCrowd(town, { gl, base, alive: () => alive });
     const track = new Map(); // being id -> { heading, x, y, speed }
+    // walls Cutaway / Down (web/walls.js): the buildings round the middle of the view open up, rooms and people inside
+    let curW = world;
+    const doll = createDollhouse({ plan, world: () => curW, M, T, parent: town, small, city: true });
+    let walls = wallModeOf(opts.walls); doll.setMode(walls);
 
     // ---- finishing: bloom, the grade, SMAA (no GTAO: three r160's GTAO pass can't take an orthographic camera)
     const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 400);
@@ -124,6 +130,10 @@ export async function createCityArt(host, world, opts) {
         if (burning) burnLight.position.set((burning.rect[0] + burning.rect[2]) / 2 / U, burning.h * 0.5 / U, (burning.rect[3] + 2) / U);
 
         crowd.work();
+        curW = w;
+        const cxm = (cam.left + cam.right) / 2 * U, czm = -(cam.top + cam.bottom) / 2 / k * U; // the middle of the view, on the ground (m)
+        doll.update({ dt, sdt: dt, focus: { x: cxm, z: czm }, now: t, hour: S.hour ?? opts.hourOf(w.tick) });
+        const held = walls !== 'up' ? doll.held() : null;
         // people: who is where, which way they face, and how fast they go
         const pxH = personH * kc * view.s;
         nearMode = nearMode ? pxH >= C.lod.farPx : pxH >= C.lod.nearPx;
@@ -131,7 +141,7 @@ export async function createCityArt(host, world, opts) {
         vis.length = 0;
         const cxv = (cam.left + cam.right) / 2, cyv = -(cam.top + cam.bottom) / 2 / k;
         for (const b of w.beings) {
-          if (b.gone || !crowd.person(b)) continue;
+          if (b.gone || !crowd.person(b) || held?.has(b.id)) continue; // someone in an open room is drawn in it
           let tr = track.get(b.id); if (!tr) { tr = { heading: ((b.id % 5) - 2) * 0.35, x: null, y: null, speed: 0 }; track.set(b.id, tr); }
           const [x, y, , lifted] = posOf(b);
           if (tr.x != null && dt > 0) { const dx = x - tr.x, dy = y - tr.y, dist = Math.hypot(dx, dy);
@@ -142,6 +152,7 @@ export async function createCityArt(host, world, opts) {
           const sc = C.personScale * (b.age < 16 ? C.kidScale : 1) * (b.id === w.possessed ? 1.12 : 1);
           vis.push({ b, x: x * U, y: T.onTop(x * U, y * U), z: y * U, heading: tr.heading, speed: Math.min(tr.speed, 2.2), sc, d: Math.hypot(x - cxv, y - cyv) });
         }
+        if (held) for (const it of doll.items((id) => { const b = w.beings.find((q) => q.id === id); return b && crowd.person(b) ? b : null; }, (b) => C.personScale * (b.age < 16 ? C.kidScale : 1))) { it.d = Math.hypot(it.x / U - cxv, it.z / U - cyv); vis.push(it); }
         if (nearMode) vis.sort((a, b) => a.d - b.d);
         crowd.draw(vis, nearMode ? cap : 0, dt, t);
         fitShadow(); shadows.frame(sun.target.position, sunDir, scene);
@@ -150,7 +161,10 @@ export async function createCityArt(host, world, opts) {
       },
       /** rigged people alive and their cloned materials (memory checks) */
       crowdStats: () => crowd.stats(),
-      dispose() { alive = false; crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
+      /** Walls Up / Cutaway / Down (player setting). */
+      setWalls(m) { walls = wallModeOf(m); doll.setMode(walls); },
+      dollhouse: () => doll.debug(),
+      dispose() { alive = false; doll.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); throw err; }
 }

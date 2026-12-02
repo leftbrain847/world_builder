@@ -70,6 +70,17 @@ export function roomFrame(planPlace, spec) {
   };
 }
 
+/**
+ * Where a place's room stands in the town, as a rigid transform of the room's own frame: the room's origin at street
+ * (x, z), turned by rot about y (three.js rotation.y; a heading h in the room is h + rot in the street), the same map
+ * as roomFrame's toStreet. Also the facade's whole lot ({ x, z, w, d }: centre and size in the facade's frame turned by
+ * rot), which the dollhouse floors under the room. y: the building's ground (the kerb it stands on).
+ */
+export function roomPlacement(planPlace, spec, y = 0) {
+  const f = roomFrame(planPlace, spec), o = f.toStreet(0, 0), F = planPlace.facade, lot = F.toWorld(0, -F.d / 2);
+  return { x: o.x, y, z: o.z, rot: f.rot, lot: { x: lot.x, z: lot.z, w: F.w, d: F.d } };
+}
+
 const inRectM = (r, p, m) => p.x > r.minX - m && p.x < r.maxX + m && p.z > r.minZ - m && p.z < r.maxZ + m;
 
 /**

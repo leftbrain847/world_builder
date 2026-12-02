@@ -209,6 +209,29 @@ server.listen(0, '127.0.0.1', async () => {
       if (limit && maxLive > limit) errs.push(`${maxLive} rigged people alive, pool holds ${limit}`);
       if (spots.length < WALK.min) errs.push(`only ${spots.length} walk spots (need ${WALK.min})`);
       e = w1;
+      // ---- the same walk with the walls Down (web/walls.js): rooms open round the camera like a dollhouse, built and freed
+      // as it moves, their people from the same rig pool. A warm-up pass, then the same pass again, measured: both end at
+      // the same spot, so the same rooms are open at both readings and anything a closed room failed to free shows as growth
+      if (process.env.WALLS_DOWN !== '0') {
+        await p.evaluate(() => window.__wb.street.setWalls('down'));
+        let maxRooms = 0;
+        const roomsNow = () => p.evaluate(() => window.__wb.street.debug.doll.open.length);
+        const order = pass(lastWarm + 1, true);
+        for (const q of order) { await visit(q); maxRooms = Math.max(maxRooms, await roomsNow()); }
+        await loaded(); await settle();
+        const d0 = await snap('walls down: walk start'); d0.seq = await p.evaluate(() => window.__gpuSeq());
+        for (const q of order.map((x) => ({ ...x, warm: false }))) { await visit(q); maxRooms = Math.max(maxRooms, await roomsNow()); }
+        await loaded(); await settle(); const d1 = await snap('walls down: walk end');
+        for (const c of await p.evaluate(gpuCensus, d0.seq)) console.log(`  walls down, new and alive: ${c.key.padEnd(40)} x${String(c.n).padStart(3)}  ${c.mb.toFixed(2)} MB`);
+        const dh = (d1.heap - d0.heap) / 1048576, dg = (d1.tex + d1.buf - d0.tex - d0.buf) / 1048576;
+        console.log(`walls down: heap growth ${dh.toFixed(1)} MB, GPU growth ${dg.toFixed(1)} MB over ${spots.length} spots; most rooms open ${maxRooms}; most rigs live ${maxLive} (pool ${limit})`);
+        if (!maxRooms) errs.push('walls down: no room opened on the walk');
+        if (dh > WALK.leakMb) errs.push(`walls down: heap grew ${dh.toFixed(1)} MB (limit ${WALK.leakMb} MB)`);
+        if (dg > WALK.gpuMb) errs.push(`walls down: GPU memory grew ${dg.toFixed(1)} MB (limit ${WALK.gpuMb} MB)`);
+        if (limit && maxLive > limit) errs.push(`walls down: ${maxLive} rigged people alive, pool holds ${limit}`);
+        await p.evaluate(() => window.__wb.street.setWalls('up'));
+        e = d1;
+      }
     }
     peak = e.peak;
   } catch (err) { errs.push('test: ' + err.message.slice(0, 200)); }

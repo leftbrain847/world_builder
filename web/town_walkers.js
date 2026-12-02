@@ -21,6 +21,7 @@ export const WALK = {
   // beyond dist (m) from the camera nobody is drawn, so walkers there skip the crowd steering and glide straight along
   // their route, every `every` seconds of street time at once
   far: { dist: 120, every: 0.5 },
+  turnRate: 4, // rad/s at most for people on foot (the engine's default, 7 = 401 deg/s, swung the legs round in a frame or two)
 };
 
 /** Walkers for everyone in world(). o: { config }. */
@@ -31,6 +32,7 @@ export function createWalkers(plan, world, o = {}) {
   const B = (id) => beingById(world(), id);
   // reused every step: who is stepped with the crowd, who glides, who arrived
   const near = [], far = [], agents = [], done = new Set();
+  const navCfg = { ...NAV, turnRate: C.turnRate }; // the engine's nav, turning at a walker's pace
   let farDt = 0;
   function need(w, b) { w.wantRoute = true; w.dest = destOf(plan, world(), b, b.goal); if (!queue.includes(w)) queue.push(w); }
   function settle(w, at) { // at their place: indoors (hidden) unless it's open air or the camera is with them
@@ -116,7 +118,7 @@ export function createWalkers(plan, world, o = {}) {
         if (eye && w !== target && !aloft(a) && Math.hypot(a.x - eye.x, a.z - eye.z) > C.far.dist) far.push(w); else { near.push(w); agents.push(a); }
       }
       for (const a of extra) agents.push(a);
-      for (const a of step(agents, dt, plan.bounds)) done.add(a);
+      for (const a of step(agents, dt, plan.bounds, navCfg)) done.add(a);
       const t = target; // the stick let go of them and they've eased to a stand: they stand fixed (nobody shoves them), resting
       if (t && !(t.agent.steerV > 0)) { if (t.stick) { t.stick = false; t.agent.fixed = true; } if (t.rest > 0) t.rest = Math.max(0, t.rest - dt); }
       let mine = false;
