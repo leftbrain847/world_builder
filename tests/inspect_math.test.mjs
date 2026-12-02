@@ -22,12 +22,28 @@ test('foot yaw is + for toes out on either side, and the centreline offset is + 
   assert.equal(r.hip, 95);
 });
 
+test('foot yaw comes from the foot bone\'s side axis when given: a foot pointing down at toe-off reads steady', () => {
+  // toe almost straight below the ankle and a little inward: the floor line says toes in by ~45 degrees; the side axis says straight
+  const toeOff = stand({ lf: [0.09, 0.17, 0], lt: [0.088, 0.02, 0.002] });
+  assert.ok(readLegs(toeOff).L.yaw < -30);
+  assert.equal(readLegs({ ...toeOff, lfx: [1, -0.3, 0], rfx: [1, 0, 0] }).L.yaw, 0);
+  assert.ok(readLegs({ ...stand(), lfx: [0.98, 0, -0.17], rfx: [1, 0, 0] }).L.yaw > 9, 'a side axis turned out reads toes out');
+});
+
 test('a foot past the middle is flagged as crossing, and the knee caving in reads negative', () => {
   const r = readLegs(stand({ ll: [0.02, 0.5, 0], lf: [-0.04, 0.08, 0], lt: [-0.06, 0.02, 0.14] }));
   assert.ok(r.L.off < 0);
   assert.equal(r.cross, true);
   const k = readLegs(stand({ ll: [0.03, 0.5, 0] }));
   assert.ok(k.L.kneeOut < -4, `knee in: ${k.L.kneeOut}`);
+});
+
+test('a shoe whose inner edge is past the middle is flagged apart from the foot', () => {
+  const r = readLegs({ ...stand({ lf: [0.03, 0.08, 0], lt: [0.03, 0.02, 0.14] }), lshoe: -0.012, rshoe: 0.04 });
+  assert.equal(r.cross, false);
+  assert.equal(r.shoeCross, true);
+  assert.equal(r.L.shoe, -1.2);
+  assert.deepEqual(scanFlags([r, readLegs(stand())]).shoe, [0]);
 });
 
 test('the sides follow the hips: a person whose left is on -x reads the same', () => {
