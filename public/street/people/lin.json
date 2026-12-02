@@ -25,8 +25,8 @@
   "idle": {
    "frames": 90,
    "fps": 30.000120000480003,
-   "speed": 0.0,
-   "root_speed": 0.0,
+   "speed": 0,
+   "root_speed": 0,
    "src": "111/111_28.bvh",
    "loop": [
     302,
@@ -36,8 +36,8 @@
   "talk": {
    "frames": 124,
    "fps": 30.000120000480003,
-   "speed": 0.0,
-   "root_speed": 0.0,
+   "speed": 0,
+   "root_speed": 0,
    "src": "018/18_08.bvh",
    "loop": [
     99,
@@ -63,5 +63,77 @@
    "suit"
   ],
   "scale": 0.04
- }
+ },
+ "base": {
+  "count": 19158,
+  "q": 16384,
+  "masks": [
+   "shoes",
+   "suit"
+  ],
+  "shrink_scale": 0.04,
+  "body": [
+   0,
+   13379
+  ]
+ },
+ "map": [
+  {
+   "mesh": "body",
+   "count": 10309,
+   "kind": 1,
+   "offset": 0
+  },
+  {
+   "mesh": "brows",
+   "count": 124,
+   "kind": 3,
+   "offset": 20620,
+   "q": 127
+  },
+  {
+   "mesh": "eyes",
+   "count": 96,
+   "kind": 3,
+   "offset": 21612,
+   "q": 127
+  },
+  {
+   "mesh": "hair",
+   "count": 5935,
+   "kind": 3,
+   "offset": 22380,
+   "q": 127
+  },
+  {
+   "mesh": "lashes",
+   "count": 250,
+   "kind": 3,
+   "offset": 69860,
+   "q": 127
+  },
+  {
+   "mesh": "shoes",
+   "count": 17958,
+   "kind": 3,
+   "offset": 71860,
+   "q": 127
+  },
+  {
+   "mesh": "suit",
+   "count": 9369,
+   "kind": 3,
+   "offset": 215524,
+   "q": 127
+  }
+ ],
+ "meshes": [
+  "body",
+  "brows",
+  "eyes",
+  "hair",
+  "lashes",
+  "shoes",
+  "suit"
+ ]
 }
