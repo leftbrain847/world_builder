@@ -29,7 +29,7 @@ HR = spec.get('relax_hands')
 if HR:
     from scipy.spatial.transform import Rotation as Rr
     gb, gw = H.rig('game_engine')
-    V0 = H.v.copy(); acc = np.zeros_like(V0); wsum = np.zeros(len(V0))
+    V0 = H.v.copy(); acc = np.zeros_like(V0); wsum = np.zeros(len(V0)); accR = np.zeros((len(V0), 3, 3))
     for sd, sg in (('l', 1), ('r', -1)):
         idx_h, pin_h = gb[f'index_01_{sd}']['head'], gb[f'pinky_01_{sd}']['head']
         along = gb[f'middle_01_{sd}']['tail'] - gb[f'middle_01_{sd}']['head']; along /= np.linalg.norm(along)
@@ -52,9 +52,11 @@ if HR:
                 vw = gw.get(b.__class__ and f'{fing}_0{k + 1}_{sd}')
                 if vw is None: continue
                 w[vw[:, 0].astype(int)] = vw[:, 1]
-                acc += w[:, None] * (V0 @ T[0].T + T[1]); wsum += w
+                acc += w[:, None] * (V0 @ T[0].T + T[1]); wsum += w; accR += w[:, None, None] * T[0]
     H.v = acc + (1 - wsum)[:, None] * V0
+    JH = accR + (1 - wsum)[:, None, None] * np.eye(3)  # how the curl turns a small move at each vertex (morph library)
     print('relaxed hands; moved verts', int((wsum > 1e-3).sum()))
+if not HR: JH = np.broadcast_to(np.eye(3), (len(H.v), 3, 3))
 bones, weights = H.rig('cmu_mb')
 proxies = [Proxy(os.path.join(spec['assets'], p['file']), H) for p in spec['proxies']]
 deleted = set().union(*[p.delete for p in proxies]) if proxies else set()
@@ -118,6 +120,41 @@ for p, ps in LAYERED:
             if s > -mg and d * d - s * s < LAY['lateral'] ** 2:
                 p.v[i] = p.v[i] - n * min(LAY['cap'], s + mg); fix += 1
     print('layer', ps.get('name'), 'under', [qs.get('name') for q, qs in LAYERED if qs['layer'] > ps['layer']], 'sunk verts', int((sink > 0).sum()), 'max mm', round(float(sink.max()) * 1000, 1), 'pushed in', fix)
+# ---------------- snug: a garment panel that stands off the skin (an open jacket's front over the belly) is pulled in to
+# `max_gap` m along the skin's normal and takes the skin's bone weights under it (blended by `weights`), within a height
+# band (fractions of standing height) on the front of the body. MakeHuman weights a garment from its reference vertices,
+# so a jacket front referenced to the chest and hips stayed put while the belly under it moved back with the spine
+# (amos: 3.8 cm off at idle, 4-5 cm walking, from the inspector).
+SNUG_W = {}
+for p, ps in zip(proxies, spec['proxies']):
+    sn = ps.get('snug')
+    if not sn: continue
+    from scipy.spatial import cKDTree
+    bodyv = sorted({i for k in H.body_faces for i in H.base.f[k]}); bn = vnormals(H.v, [H.base.f[k] for k in H.body_faces])
+    tree_b = cKDTree(H.v[bodyv]); top = H.v[bodyv, 1].max(); lo_, hi_ = sn.get('band', [0.5, 0.72]); gap = sn.get('max_gap', 0.012)
+    cz = H.v[bodyv, 2].mean(); ramp = sn.get('ramp', 0.04)
+    d, nn = tree_b.query(p.v, k=sn.get('k', 4)); moved = 0; SNUG_W[id(p)] = {}
+    bwt = {}
+    for b, vw in weights.items():
+        a = np.zeros(len(H.v)); a[vw[:, 0].astype(int)] = vw[:, 1]; bwt[b] = a
+    for i in range(len(p.v)):
+        y = p.v[i, 1] / top
+        if not (lo_ <= y <= hi_) or p.v[i, 2] < cz or d[i, 0] > sn.get('reach', 0.12): continue
+        ease = min(1.0, (y - lo_) / sn.get('band_ramp', 0.03), (hi_ - y) / sn.get('band_ramp', 0.03))
+        j = bodyv[nn[i, 0]]; n = bn[j]; off = float((p.v[i] - H.v[j]) @ n)
+        if off > gap: p.v[i] = p.v[i] - n * (off - gap) * ease; moved += 1
+        ids = [bodyv[k] for k in nn[i]]; wk = 1 / np.maximum(d[i], 1e-4); wk /= wk.sum()
+        SNUG_W[id(p)][i] = (sn.get('weights', 1.0) * ease, {b: float(sum(wk[q] * a[ids[q]] for q in range(len(ids)))) for b, a in bwt.items()})
+    print('snug', ps.get('name'), 'pulled in', moved, 'verts; reweighted', len(SNUG_W[id(p)]))
+def garment_weights(p):
+    """A garment's bone weights: from its reference vertices, with `snug` panels taking the skin's under them."""
+    sw = p.skin(weights)
+    for i, (a, gw) in SNUG_W.get(id(p), {}).items():
+        for b in set(sw) | set(gw):
+            if b not in sw: sw[b] = np.zeros(len(p.v))
+            sw[b][i] = (1 - a) * sw[b][i] + a * gw.get(b, 0.0)
+    return sw
+
 # The whole body, under clothing too: the proxies' delete lists cover everything a garment hides, and deleting it left
 # the body as head, hands and feet, so a loose collar, cuff or hem opened onto a void. Keep every face at its true
 # shape. Each garment instead gets a shrink mask over the body's vertices (exported as the body attribute
@@ -189,7 +226,7 @@ if spec.get('full_body'):
     FR, FRAMP = spec.get('follow_reach', 0.02), max(1, spec.get('follow_ramp', 2))
     best = np.full(len(BODY_V), np.inf); FOLLOW_W = {}
     for nm, (cov, off, p) in COV.items():
-        depth = rings_in(cov, adj); gw = p.skin(weights); tree_g = cKDTree(p.v)
+        depth = rings_in(cov, adj); gw = garment_weights(p); tree_g = cKDTree(p.v)
         ids = np.array([i for i in depth if not np.isnan(off[i]) and abs(off[i]) < FR and abs(off[i]) < best[i]])
         if not len(ids): continue
         dd, nn = tree_g.query(BODY_V[ids], k=3); wk = 1 / np.maximum(dd, 1e-5); wk /= wk.sum(1, keepdims=True)
@@ -259,7 +296,7 @@ def material(name, mat, alpha=False):
         nt.links.new(tn.outputs['Color'], nm.inputs['Color']); nt.links.new(nm.outputs['Normal'], bsdf.inputs['Normal'])
     return m
 
-def make_mesh(name, V, faces, fuv, uvs, mat, vgroups, alpha=False):
+def make_mesh(name, V, faces, fuv, uvs, mat, vgroups, alpha=False, mh=None):
     used = sorted({i for f in faces for i in f}); remap = {o: n for n, o in enumerate(used)}
     me = bpy.data.meshes.new(name)
     me.from_pydata(tb(V[used]).tolist(), [], [[remap[i] for i in f] for f in faces])
@@ -271,6 +308,9 @@ def make_mesh(name, V, faces, fuv, uvs, mat, vgroups, alpha=False):
     for p in me.polygons: p.use_smooth = True
     ob = bpy.data.objects.new(name, me); bpy.context.scene.collection.objects.link(ob)
     me.materials.append(material(name + '_mat', mat, alpha))
+    if mh is not None:  # _MHREF / _MHW: base-mesh reference vertices and weights per vertex (stripped into <name>.map.bin when packed)
+        for nm, arr in zip(('_MHREF', '_MHW'), mh):
+            at = me.attributes.new(nm, 'FLOAT_COLOR', 'POINT'); at.data.foreach_set('color', np.asarray(arr, np.float32)[used].ravel())
     for b, w in vgroups.items():
         vg = ob.vertex_groups.new(name=b)
         for o, n in remap.items():
@@ -299,7 +339,13 @@ if DEC and HIDDEN:
     bpy.context.view_layer.objects.active = ob; n0 = len(ob.data.vertices)
     bpy.ops.object.modifier_apply(modifier='dec'); ob.vertex_groups.remove(ob.vertex_groups['_hidden'])
     print('hidden skin decimated', n0, '->', len(ob.data.vertices), 'verts')
-if MASKS:  # per-garment shrink masks on the body's (possibly decimated) vertices, from the nearest base vertex
+BODY_IDS = sorted({i for k in H.body_faces for i in H.base.f[k]})
+if True:  # the body's base-mesh vertex for each (possibly decimated) vertex, for morphs and wardrobe fits
+    from scipy.spatial import cKDTree
+    ob = objs[0]; bv = np.array([v.co[:] for v in ob.data.vertices]); _, nb = cKDTree(tb(BODY_V[BODY_IDS])).query(bv); nb = np.array(BODY_IDS)[nb]
+    for nm, arr in (('_MHREF', np.c_[nb, nb, nb, np.zeros(len(nb))]), ('_MHW', np.c_[np.ones(len(nb)), np.zeros((len(nb), 3))])):
+        at = ob.data.attributes.new(nm, 'FLOAT_COLOR', 'POINT'); at.data.foreach_set('color', np.asarray(arr, np.float32).ravel())
+if MASKS and not spec.get('closet'):  # per-garment shrink masks on the body's (possibly decimated) vertices, from the nearest base vertex
     from scipy.spatial import cKDTree
     ob = objs[0]; bv = np.array([v.co[:] for v in ob.data.vertices]); _, near = cKDTree(tb(BODY_V)).query(bv)
     # a collapsed (decimated) vertex can sit outside the true surface at a tip such as the toes: sink it by that bulge too
@@ -335,7 +381,11 @@ for p, ps in zip(proxies, spec['proxies']):
     mf = ps.get('material') or p.material or next((f for f in sorted(os.listdir(p.dir)) if f.endswith('.mhmat')), None)
     m = mhmat(os.path.join(p.dir, mf)) if mf else {'diffuseColor': '0.4 0.35 0.3'}
     m['_rough'] = max(0.85, ps.get('rough', 0.8)) if ps.get('name') in ('suit', 'shirt') else ps.get('rough', 0.8); m['_spec'] = ps.get('spec', 0.15 if ps.get('name') in ('suit', 'shirt') else 0.3)
-    objs.append(make_mesh(ps.get('name', p.name), p.v, p.obj.f, p.obj.ft, p.obj.vt, m, p.skin(weights), ps.get('alpha', False)))
+    sw = garment_weights(p)
+    # the MakeHuman fit of every garment vertex (three base-mesh vertices and weights): the game moves garments with the
+    # body's morphs through it, and fits any garment to any body (tools/street/README.md "Characters")
+    objs.append(make_mesh(ps.get('name', p.name), p.v, p.obj.f, p.obj.ft, p.obj.vt, m, sw, ps.get('alpha', False),
+                          mh=(np.c_[p.refs, np.zeros(len(p.v))], np.c_[p.wts, np.zeros(len(p.v))])))
     if 'layer' in ps: objs[-1]['layer'] = ps['layer']  # glTF node extras: which garment is worn over which at the waist
 
 # armature
@@ -357,6 +407,22 @@ for n in order:
 bpy.ops.object.mode_set(mode='OBJECT')
 for ob in objs:
     ob.parent = rig; md = ob.modifiers.new('arm', 'ARMATURE'); md.object = rig
+
+# ---------------- ghosts: every base-mesh vertex (helpers included) as a vertex-only mesh, posed with the body, plus
+# three copies moved `eps` m along each axis. After the rest-arm repose they give every base vertex's final rest
+# position (<name>.base.bin: wardrobe fits) and how the repose turns a small move there (the morph library's deltas).
+GH_EPS = 0.01
+ghosts = []
+for k in range(4):
+    V = H.v.copy()
+    if k: V[:, [0, 1, 2][k - 1]] += GH_EPS  # Y-up offsets; tb() turns them with everything else
+    me = bpy.data.meshes.new(f'_ghost{k}'); me.from_pydata(tb(V).tolist(), [], []); g = bpy.data.objects.new(f'_ghost{k}', me)
+    bpy.context.scene.collection.objects.link(g)
+    for b, vw in weights.items():
+        vg = g.vertex_groups.new(name=b)
+        for i, w in zip(vw[:, 0].astype(int), vw[:, 1]):
+            if w > 1e-4: vg.add([int(i)], float(w), 'REPLACE')
+    g.parent = rig; md = g.modifiers.new('arm', 'ARMATURE'); md.object = rig; ghosts.append(g); objs.append(g)
 
 # ---------------- relaxed rest pose: MakeHuman binds in an A-pose, and linear-blend skinning then bunches the
 # shoulder into a raised shelf when the arms hang. Re-pose the arms down (and the clavicles a touch) with
@@ -388,6 +454,12 @@ if RA is not None:
     for ob in objs:
         md = ob.modifiers.new('arm', 'ARMATURE'); md.object = rig
 
+for g in ghosts: objs.remove(g)
+GH = [np.array([v.co[:] for v in g.data.vertices]) for g in ghosts]  # Blender space
+for g in ghosts: bpy.data.objects.remove(g, do_unlink=True)
+GL = lambda B: np.c_[B[..., 0], B[..., 2], -B[..., 1]]  # Blender Z-up -> glTF Y-up (the exporter's +Y up)
+BASE_GL = GL(GH[0])
+JR = np.stack([GL(GH[k + 1]) - BASE_GL for k in range(3)], axis=2) / GH_EPS  # d(final glTF) / d(Y-up input), per vertex
 REST = {n: Matrix(arm.bones[n].matrix_local) for n in order}
 
 # ---------------- retarget mocap
@@ -685,8 +757,80 @@ TEXMAX = spec.get('tex_max', 1024)
 for img in bpy.data.images:
     if img.size[0] > TEXMAX or img.size[1] > TEXMAX:
         k = TEXMAX / max(img.size[0], img.size[1]); img.scale(max(1, int(img.size[0] * k)), max(1, int(img.size[1] * k)))
+if spec.get('closet'): bpy.data.objects.remove(objs[0], do_unlink=True)  # the closet ships garments only; the body is in base.bin
 bpy.ops.export_scene.gltf(filepath=OUT, export_format='GLB', export_animation_mode='NLA_TRACKS', export_force_sampling=True,
                           export_image_format='WEBP', export_image_quality=82, export_skins=True, export_yup=True,
                           export_apply=False, export_morph=False, export_attributes=True, export_vertex_color='NONE', export_extras=True)
+# ---------------- <name>.base.bin: every base-mesh vertex's final rest position (int16, metres * q) and, per garment, its
+# shrink mask over the base vertices (uint8, value / 255 * shrink_scale m): what fitting any garment to this body needs
+BQ = 16384; NB = len(BASE_GL); SH_ALL = sorted(MASKS); SC_ALL = spec.get('shrink_scale', 0.02)
+with open(OUT.replace('.glb', '.base.bin'), 'wb') as fh:
+    fh.write(np.clip(np.round(BASE_GL * BQ), -32767, 32767).astype('<i2').tobytes())
+    for nm in SH_ALL: fh.write(np.clip(np.round(MASKS[nm] / SC_ALL * 255), 0, 255).astype(np.uint8).tobytes())
+meta['base'] = {'count': NB, 'q': BQ, 'masks': SH_ALL, 'shrink_scale': SC_ALL, 'body': [int(BODY_IDS[0]), int(BODY_IDS[-1])]}
+
+# ---------------- the morph library (spec `morph_lib`, built once on the canonical body): every target the character
+# controls name, as sparse glTF morph targets over the base mesh's vertices, in the final rest space (the hand curl and
+# the rest-arm repose applied to each delta through JH and JR), plus each target's joint moves (mesh extras).
+ML = spec.get('morph_lib')
+if ML:
+    from mhlib import load_target
+    N = len(H.v); body_ids = np.array(BODY_IDS)
+    def tfile(name):
+        for base in [os.path.join(spec['mpfb_data'], 'targets'), *ML.get('dirs', [])]:
+            for ext in ('.target.gz', '.target'):
+                f = os.path.join(base, name + ext)
+                if os.path.exists(f): return f
+        raise FileNotFoundError(name)
+    def dense(name):
+        if name in ML.get('composite', {}): return sum(w * dense(t) for w, t in ML['composite'][name])
+        if name == 'synth/ear-elf':  # elf tips: each ear's upper rim drawn up and back, more toward the top (MH units)
+            out = np.zeros((N, 3))
+            for sd in 'lr':
+                ids = load_target(tfile(f'ears/{sd}-ear-shape-pointed'))[0]; P = H.v_mh[ids]; c = P.mean(0)
+                h = np.clip((P[:, 1] - c[1]) / max(1e-6, P[:, 1].max() - c[1]), 0, 1) ** 2
+                out[ids] += h[:, None] * np.array(ML.get('elf', [0, 0.35, -0.22]))
+            return out
+        i, d = load_target(tfile(name)); out = np.zeros((N, 3))
+        if len(i): out[i] = d
+        return out
+    rig = json.load(open(os.path.join(spec['mpfb_data'], 'rigs', 'standard', 'rig.cmu_mb.json')))
+    jtree = cKDTree(H.v[body_ids])
+    jsets = {}
+    for n, b in rig.items():
+        hs = b['head']; ids = sorted(H.groups[hs['cube_name']]) if hs['strategy'] == 'CUBE' else hs['vertex_indices']
+        jsets[n] = (np.array(ids), body_ids[jtree.query(H.v[ids].mean(0))[1]])
+    names, blobs, joints, entries = [], [], {}, 0
+    for name in ML['targets']:
+        Dm = dense(name) * 0.1
+        D = np.einsum('nij,nj->ni', JR, np.einsum('nij,nj->ni', JH, Dm))
+        keep = body_ids[np.linalg.norm(D[body_ids], axis=1) > ML.get('min_delta', 2e-4)]
+        MS = ML.get('scale', 2.0)  # KHR_mesh_quantization: normalized int16, dequantized by the node's scale (0.06 mm steps)
+        q = np.clip(np.round(D[keep] / MS * 32767), -32767, 32767).astype('<i2')
+        names.append(name); blobs.append((keep.astype('<u2'), q)); entries += len(keep)
+        jd = {}
+        for n, (ids, near) in jsets.items():
+            v = JR[near] @ (JH[near] @ Dm[ids].mean(0))
+            if np.linalg.norm(v) > 1e-4: jd[n] = [round(float(x), 5) for x in v]
+        if jd: joints[name] = jd
+    buf = bytearray(); views = []; accs = []
+    def view(b):
+        while len(buf) % 4: buf.append(0)
+        views.append({'buffer': 0, 'byteOffset': len(buf), 'byteLength': len(b)}); buf.extend(b); return len(views) - 1
+    MS = ML.get('scale', 2.0); base = np.clip(np.round(BASE_GL / MS * 32767), -32767, 32767).astype('<i2')
+    accs.append({'bufferView': view(base.tobytes()), 'componentType': 5122, 'normalized': True, 'count': N, 'type': 'VEC3', 'min': base.min(0).tolist(), 'max': base.max(0).tolist()})
+    tg = []
+    for idx, val in blobs:
+        a = {'componentType': 5122, 'normalized': True, 'count': N, 'type': 'VEC3', 'min': np.minimum(0, val.min(0) if len(val) else 0).tolist(), 'max': np.maximum(0, val.max(0) if len(val) else 0).tolist()}
+        if len(idx): a['sparse'] = {'count': len(idx), 'indices': {'bufferView': view(idx.tobytes()), 'componentType': 5123}, 'values': {'bufferView': view(val.tobytes())}}
+        accs.append(a); tg.append({'POSITION': len(accs) - 1})
+    od = ML['out']; os.makedirs(od, exist_ok=True); stem = ML.get('name', 'morphs')
+    open(os.path.join(od, stem + '.bin'), 'wb').write(bytes(buf))
+    g = {'asset': {'version': '2.0', 'generator': 'world_builder tools/street/build_human.py morph_lib'}, 'scene': 0, 'scenes': [{'nodes': [0]}],
+         'nodes': [{'name': 'morphs', 'mesh': 0, 'scale': [MS, MS, MS]}], 'extensionsUsed': ['KHR_mesh_quantization'], 'extensionsRequired': ['KHR_mesh_quantization'], 'buffers': [{'uri': stem + '.bin', 'byteLength': len(buf)}], 'bufferViews': views, 'accessors': accs,
+         'meshes': [{'name': 'base', 'primitives': [{'attributes': {'POSITION': 0}, 'mode': 0, 'targets': tg}], 'weights': [0] * len(tg),
+                     'extras': {'targetNames': names, 'joints': joints, 'vertices': N, 'body': [int(body_ids[0]), int(body_ids[-1])]}}]}
+    json.dump(g, open(os.path.join(od, stem + '.gltf'), 'w'), separators=(',', ':'))
+    print('morph library', len(names), 'targets', entries, 'entries', len(buf) // 1024, 'KB')
 json.dump(meta, open(OUT.replace('.glb', '.json'), 'w'), indent=1)
 print('wrote', OUT, os.path.getsize(OUT) // 1024, 'KB')

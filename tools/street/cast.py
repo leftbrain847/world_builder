@@ -33,6 +33,9 @@ UNDER_KEEP = 0.2  # skin deep under clothing is never seen: keep this fraction o
 UNDER_SHRINK_BONE = {**{b: 0.012 for b in ('LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftShoulder', 'RightShoulder')},  # sleeves fit tight
                      **{b: 0.008 for b in ('LeftLeg', 'RightLeg')}, **{b: 0.03 for b in ('LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase')}}  # feet bend in stiff shoes
 SHRINK_SCALE = 0.04  # metres at mask value 1.0 (8-bit: 0.16 mm steps)
+# an open jacket's front over the belly: pulled in to 1.2 cm off the skin and bent with the skin under it (build_human.py
+# `snug`). Without it amos's jacket stood 3.8 cm off the belly at idle and 4-5 cm walking (the inspector, PR #58).
+SNUG = {'band': [0.5, 0.7], 'max_gap': 0.012, 'weights': 1.0, 'reach': 0.12, 'k': 4, 'band_ramp': 0.03}
 CURL = {"LeftHandFinger1": [[0, 0, 1], 12], "RightHandFinger1": [[0, 0, 1], -12]}
 def face(sex):
     return [{"file": f"eyebrows/{'eyebrow001' if sex == 'm' else 'eyebrow010'}/{'eyebrow001' if sex == 'm' else 'eyebrow010'}.mhclo", "name": "brows", "alpha": True},
@@ -64,7 +67,7 @@ CAST = {
                   C('hair/ponytail01/ponytail01.mhclo', 'hair', alpha=True)]),
   'amos': dict(t=[[M + 'universal-male-young-averagemuscle-averageweight.target.gz', 1], [M + 'african-male-young.target.gz', 1]],
                skin='skins/young_african_male/young_african_male.mhmat', sex='m',
-               p=[C('clothes/male_casualsuit05/male_casualsuit05.mhclo', 'suit', rough=0.85), C('clothes/shoes03/shoes03.mhclo', 'shoes', rough=0.6),
+               p=[C('clothes/male_casualsuit05/male_casualsuit05.mhclo', 'suit', rough=0.85, snug=SNUG), C('clothes/shoes03/shoes03.mhclo', 'shoes', rough=0.6),
                   C('clothes/fedora01/fedora01.mhclo', 'hat', hat=True, clip=0.015), C('hair/short01/short01.mhclo', 'hair', alpha=True, under_hat=True)]),
   'silas': dict(style='o', t=[[M + 'universal-male-old-averagemuscle-minweight.target.gz', 1], [M + 'caucasian-male-old.target.gz', 1]],
                 skin='skins/old_caucasian_male/old_caucasian_male.mhmat', sex='m',
@@ -143,11 +146,48 @@ def spec(name, c):
             "relax_hands": {"index": [14, 24, 14], "middle": [16, 26, 16], "ring": [20, 30, 16], "pinky": [24, 32, 16], "thumb": [0, 0, 0]},
             "relax_spread": {"index": 4, "ring": 4, "pinky": 8, "thumb": 18}}
 
+# ---------------- the morph library: every target the character controls name (web/character/controls.js, through
+# tools/street/controls_json.mjs), baked once on the canonical body into public/street/people/morphs.gltf. Composites
+# are MakeHuman macro changes as plain deltas: [[weight, target], ...] (sexes averaged, so a slider reads the same on
+# anyone; the base body keeps its own sex and age).
+MD = 'macrodetails/'
+def U(sex, age='young', mus='averagemuscle', wt='averageweight'): return f'{MD}universal-{sex}-{age}-{mus}-{wt}'
+def both(f): return [[w * 0.5, t] for sx in ('male', 'female') for w, t in f(sx)]
+COMPOSITE = {
+  'macro/height-incr': both(lambda x: [[0.35, f'{MD}height/{x}-young-averagemuscle-averageweight-maxheight']]),
+  'macro/height-decr': both(lambda x: [[0.35, f'{MD}height/{x}-young-averagemuscle-averageweight-minheight']]),
+  'macro/weight-incr': both(lambda x: [[1, U(x, wt='maxweight')], [-1, U(x)]]),
+  'macro/weight-decr': both(lambda x: [[1, U(x, wt='minweight')], [-1, U(x)]]),
+  'macro/muscle-incr': both(lambda x: [[1, U(x, mus='maxmuscle')], [-1, U(x)]]),
+  'macro/muscle-decr': both(lambda x: [[1, U(x, mus='minmuscle')], [-1, U(x)]]),
+  'macro/age-incr': both(lambda x: [[1, U(x, 'old')], [-1, U(x)], [1, f'{MD}caucasian-{x}-old'], [-1, f'{MD}caucasian-{x}-young']]),
+  'macro/age-decr': both(lambda x: [[1, U(x, 'child')], [-1, U(x)], [1, f'{MD}caucasian-{x}-child'], [-1, f'{MD}caucasian-{x}-young']]),
+  'macro/gender-incr': [[1, U('female')], [-1, U('male')], [1, f'{MD}caucasian-female-young'], [-1, f'{MD}caucasian-male-young']],
+  'macro/gender-decr': [[1, U('male')], [-1, U('female')], [1, f'{MD}caucasian-male-young'], [-1, f'{MD}caucasian-female-young']],
+  'macro/proportions-incr': both(lambda x: [[1, f'{MD}proportions/{x}-young-averagemuscle-averageweight-idealproportions']]),
+  'macro/proportions-decr': both(lambda x: [[1, f'{MD}proportions/{x}-young-averagemuscle-averageweight-uncommonproportions']]),
+  'macro/bust-incr': [[1, 'breast/female-young-averagemuscle-averageweight-maxcup-averagefirmness']],
+  'macro/bust-decr': [[1, 'breast/female-young-averagemuscle-averageweight-mincup-averagefirmness']],
+  'macro/bust-firm-incr': [[1, 'breast/female-young-averagemuscle-averageweight-averagecup-maxfirmness']],
+  'macro/bust-firm-decr': [[1, 'breast/female-young-averagemuscle-averageweight-averagecup-minfirmness']],
+}
+PACK_TARGETS = [f'{S}/mh/packs/x/animal01/targets', f'{S}/mh/packs/x/ears01/targets']
+def morph_spec():
+    t = json.loads(subprocess.run(['node', os.path.join(S, 'tools/street/controls_json.mjs')], capture_output=True, text=True, check=True).stdout)['targets']
+    sp = spec('_morphs', CAST['mannequin'])
+    sp.update(out=f"{S}/ps4/build/lib/_morphs.glb", proxies=[], clips={}, morph_lib={'out': f'{S}/ps4/build/lib', 'name': 'morphs', 'targets': t, 'composite': COMPOSITE, 'dirs': PACK_TARGETS, 'min_delta': 2e-4})
+    return sp
+
+def closet_spec(n): raise KeyError(n)  # the wardrobe closets: below
+
+def run(p):
+    r = subprocess.run([f"{S}/blv/bin/python", '-I', os.path.join(os.path.dirname(__file__), 'build_human.py'), '--', p], capture_output=True, text=True)
+    return r, [l for l in (r.stdout + r.stderr).splitlines() if l.startswith(('clip', 'wrote', 'snug', 'morph library', 'Traceback', '  File', 'ValueError', 'KeyError', 'Assertion', 'TypeError', 'IndexError', 'FileNotFound', 'NameError'))]
+
 if __name__ == '__main__':
-    names = sys.argv[1:] or list(CAST)
+    names = sys.argv[1:] or [n for n in CAST if not n.startswith('mannequin')]
     for n in names:
         p = f"{S}/ps4/build/spec_{n}.json"; os.makedirs(os.path.dirname(p), exist_ok=True)
-        json.dump(spec(n, CAST[n]), open(p, 'w'), indent=1)
-        r = subprocess.run([f"{S}/blv/bin/python", '-I', os.path.join(os.path.dirname(__file__), 'build_human.py'), '--', p], capture_output=True, text=True)
-        tail = [l for l in (r.stdout + r.stderr).splitlines() if l.startswith(('clip', 'wrote', 'Traceback', '  File', 'ValueError', 'KeyError', 'Assertion', 'TypeError', 'IndexError'))]
+        json.dump(morph_spec() if n == '_morphs' else closet_spec(n) if n.startswith('closet_') else spec(n, CAST[n]), open(p, 'w'), indent=1)
+        r, tail = run(p)
         print(n, r.returncode, *tail[-6:], sep='\n  ')

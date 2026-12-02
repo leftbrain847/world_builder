@@ -11,6 +11,8 @@ export * from './interiors.js';
 export * from './vehicles.js';
 export * from './ladders.js';
 export * from './specs.js';
+export * from './character_controls.js';
+export * from './characters.js';
 export * from './buildings.js';
 export * from './town_plan.js';
 export * from './towns.js';

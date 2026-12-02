@@ -27,6 +27,7 @@
 // inside functions, so either can be imported first.
 import { checkTown } from './town_plan.js';
 import { CONTENT, onContentChange, registerColorTokens, patchSchema } from './content.js';
+import { CHARACTER, CHARACTER_CONTROLS } from './character_controls.js';
 
 export { registerColorTokens, patchSchema };
 
@@ -65,6 +66,26 @@ const flag = (path, label, def, extra = {}) => ({ path, type: 'bool', label, def
 const color = (path, label, def, extra = {}) => ({ path, type: 'color', label, default: def, ...extra });
 const text = (path, label, def, max_length, extra = {}) => ({ path, type: 'text', label, default: def, max_length, ...extra });
 
+/** The garment slots an outfit has (character_controls.js names its controls after them). */
+export const OUTFIT_SLOTS = ['suit', 'shirt', 'hat', 'shoes'];
+/** Schema groups from character controls: values.<id> numbers, colors.<id> colours, choices.<id> ids or options. */
+function controlFields(controls) {
+  return CHARACTER.groups.map(([id, label]) => ({ id, label, fields: controls.filter((c) => c.group === id).map((c) => {
+    const extra = { control: c.kind, ...(c.help ? { help: c.help } : {}), ...(c.slot ? { slot: c.slot } : {}) };
+    if (c.kind === 'color') return color(`colors.${c.id}`, c.label, c.default, extra);
+    if (c.kind === 'choice') return c.options ? pick(`choices.${c.id}`, c.label, c.options, c.default, extra) : text(`choices.${c.id}`, c.label, c.default, 64, { ...ID, ...extra });
+    return num(`values.${c.id}`, c.label, c.min, c.max, c.step || CHARACTER.step, c.default, c.unit || '', extra);
+  }) })).filter((g) => g.fields.length);
+}
+/** Character 1 -> 2: the stub's body fields become controls where they map, and stay in extra.character_v1. */
+function characterV1toV2(s) {
+  const { body, outfit, ...rest } = s, b = body || {}, values = {}, colors = {};
+  if (typeof b.height === 'number') values.height = Math.max(-3, Math.min(3, Math.round(((b.height - 1.72) / 0.12) * 100) / 100));
+  if (b.build) values.weight = { slight: -0.6, average: 0, sturdy: 0.4, heavy: 1 }[b.build] ?? 0;
+  if (typeof b.skin === 'string') colors.skin = b.skin;
+  if (typeof b.hair_color === 'string') colors.hair_color = b.hair_color;
+  return { ...rest, values: { ...(rest.values || {}), ...values }, colors: { ...(rest.colors || {}), ...colors }, extra: { ...(rest.extra || {}), ...(body || outfit ? { character_v1: { body, outfit } } : {}) } };
+}
 const ID = { pattern: '^[a-z0-9_]+$', pattern_hint: 'can only use lowercase letters, digits and underscores (like corner_shop).' };
 const about = (kindLabel) => ({
   id: 'about', label: 'About',
@@ -195,46 +216,20 @@ export const SCHEMAS = {
     },
   },
 
-  // Phase 3: a character is a body plus an outfit spec (by id). Bodies stay whole; outfits shrink what they cover.
+  // Phase 3: a character is a base model plus every control in character_controls.js (values, colours, choices).
   character: {
-    kind: 'character', label: 'Character', version: 1, phase: 3, status: 'stub',
+    kind: 'character', label: 'Character', version: 2, phase: 3, status: 'ready',
     groups: [
       about('character'),
-      {
-        id: 'body', label: 'Body',
-        fields: [
-          num('body.height', 'Height', 1.4, 2.1, 0.01, 1.72, 'm'),
-          pick('body.build', 'Build', ['slight', 'average', 'sturdy', 'heavy'], 'average'),
-          int('body.age', 'Age', 8, 90, 35),
-          color('body.skin', 'Skin', '#c68e65'),
-          pick('body.hair_style', 'Hair', ['bald', 'short', 'parted', 'bob', 'long', 'bun'], 'short'),
-          color('body.hair_color', 'Hair colour', '#5a3d2b'),
-          text('outfit', 'Outfit id', 'plain_clothes', 48, ID),
-        ],
-      },
+      { id: 'base', label: 'Base', fields: [text('base', 'Built on', 'any', 48, { ...ID, help: 'The model the shapes are applied to (a game\'s own id).' })] },
+      ...controlFields(CHARACTER_CONTROLS),
     ],
   },
 
-  // Phase 4: an outfit is garments in slots; each garment carries a shrink mask for the body parts it covers.
+  // Phase 4: an outfit is the clothing part of a character: a garment per slot, its fit, length, colours and pattern.
   outfit: {
-    kind: 'outfit', label: 'Outfit', version: 1, phase: 4, status: 'stub',
-    groups: [
-      about('outfit'),
-      {
-        id: 'garments', label: 'Garments',
-        fields: [
-          pick('hat.style', 'Hat', ['none', 'cap'], 'none'),
-          color('hat.color', 'Hat colour', '#33312e'),
-          pick('top.style', 'Top', ['shirt', 'vest', 'jacket', 'coat', 'dress', 'overalls'], 'shirt'),
-          color('top.color', 'Top colour', '#f4f1ea'),
-          pick('bottom.style', 'Bottom', ['trousers', 'skirt', 'none'], 'trousers'),
-          color('bottom.color', 'Bottom colour', '#33312e'),
-          pick('shoes.style', 'Shoes', ['boots', 'oxfords', 'heels'], 'oxfords'),
-          color('shoes.color', 'Shoe colour', '#1b1a19'),
-          text('shrink_mask', 'Shrink mask', 'auto', 48, { help: "'auto' derives it from the garments; see world_builder tools/street/README." }),
-        ],
-      },
-    ],
+    kind: 'outfit', label: 'Outfit', version: 2, phase: 4, status: 'ready',
+    groups: [about('outfit'), ...controlFields(CHARACTER_CONTROLS.filter((c) => OUTFIT_SLOTS.some((k) => c.id === k || c.id.startsWith(`${k}_`))))],
   },
 };
 export const KINDS = Object.keys(SCHEMAS);
@@ -256,8 +251,8 @@ export const MIGRATIONS = {
       return { ...rest, grid: { cell: 3, w: span(L.blocks_x), h: span(L.blocks_z) }, extra: { ...(rest.extra || {}), ...(layout ? { layout_v1: layout } : {}) } };
     },
   ],
-  character: [(s) => ({ ...s })],
-  outfit: [(s) => ({ ...s })],
+  character: [(s) => ({ ...s }), characterV1toV2],
+  outfit: [(s) => ({ ...s }), (s) => { const { kind, id, name, seed, notes, version, extra, ...old } = s; return { kind, id, name, seed, notes, version, extra: { ...(extra || {}), ...(Object.keys(old).length ? { outfit_v1: old } : {}) } }; }],
 };
 
 // --- paths ---------------------------------------------------------------------------------------------------------
