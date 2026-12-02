@@ -18,6 +18,10 @@ export const POSE = {
   hands: { lap: 0.62, chest: 0.28, carry: [0.34, 0.12, 0.21], waist: 0.98, give: 0.45, guard: 0.3, point: 0.5 },
   wipe: [0.12, 0.06], stir: 0.05, write: [0.035, 0.012], bench: 0.07, sweep: { reach: 0.75, swing: 0.32 },
   near: 1.2, // m: a rigged body jumping less than this (onto a seat, off it) slides over the blend time instead of popping
+  // walking and running: the mocap sets the feet almost on one line, so a shoe's inner edge crossed the line of travel on
+  // every step. The gait layer swings each leg out at the hip just enough that the foot's middle stays `half` (a shoe's
+  // half width) + `clear` off the centreline, at most `max` rad, and rolls the foot back so its sole stays flat.
+  gait: { half: 0.09, clear: 0.045, max: 0.22 },
 };
 
 // small shared props for the hands
@@ -103,6 +107,21 @@ export function createBodies(parent, C = BODY, P = POSE) {
   }
   const LEGS = ['lu', 'll', 'lf', 'ru', 'rl', 'rf', 'lt', 'rt'], ARMS = ['la', 'lfa', 'lh', 'ra', 'rfa', 'rh'], SPINE = ['low', 'spine', 'chest'], HEAD = ['neck', 'neck1', 'head'];
 
+  // ---------- the gait layer: widen the walking stance (POSE.gait), weighted by how much of the walk/run clip plays
+  const gF = new THREE.Vector3(), gH = new THREE.Vector3(), gA = new THREE.Vector3(), gO = new THREE.Vector3();
+  function gait(n, it, w) {
+    const b = n.bones, G = P.gait, sc = it.sc || 1;
+    gF.set(Math.sin(it.heading), 0, Math.cos(it.heading)); gO.set(gF.z, 0, -gF.x); // gO: the person's left (F x down)
+    n.root.getWorldPosition(gA); wp(b.lu, gH); wp(b.ru, fp);
+    const sL = (gH.x - fp.x) * gO.x + (gH.z - fp.z) * gO.z >= 0 ? 1 : -1; // which way the left hip lies (the rig's left, measured)
+    for (const [u, f, side] of [[b.lu, b.lf, sL], [b.ru, b.rf, -sL]]) {
+      wp(u, gH); wp(f, fp);
+      const off = ((fp.x - gA.x) * gO.x + (fp.z - gA.z) * gO.z) * side / sc; // the foot's middle off the centreline, on its own side (+)
+      const need = G.half + G.clear - off; if (need <= 0) continue;
+      const drop = Math.max(0.3, (gH.y - fp.y) / sc), a = Math.min(G.max, Math.atan2(need, drop)) * w * side;
+      turn(u, gF, a); turn(f, gF, -a);
+    }
+  }
   // ---------- the layers
   const kp = new THREE.Vector3(), fp = new THREE.Vector3(), hp = new THREE.Vector3();
   function sitLegs(n, it, s) {
@@ -398,6 +417,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
       n.root.updateMatrixWorld(true);
       frame(n, it);
       n.carryAt = null; n.broom = null; n.cupTilt = 0; n.potAt = null;
+      if (it.gait > 0.01 && it.sit == null && !it.bed) gait(n, it, Math.min(1, it.gait)); // under every other layer
       const order = ['lie', 'sit', 'kneel', ...Object.keys(L).filter((k) => !['lie', 'sit', 'kneel'].includes(k))];
       for (const l of order) { const w = n.lw.get(l); if (w > 0 && L[l]) L[l](n, it, ease(w), t); }
       const lw = n.lw.get('look'); if (lw > 0) look(n, it, ease(lw), lookMode ?? n.lastLook); if (lookMode) n.lastLook = lookMode;

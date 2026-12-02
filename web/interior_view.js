@@ -39,33 +39,54 @@ function metreUVs(geo, tile) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
 }
 
-/**
- * Build the inside of a place. spec: interior_plan.interiorSpecOf. M: the street's materials (townMaterials).
- * Returns { scene, room (buildInterior's result), grid (walk grid), spec, light(S), dispose() }.
- */
-export function buildRoom(spec, M, C = ROOM_ART) {
-  const look = C.look[spec.variant === 'bank' ? 'bank' : spec.kind] ?? C.look.shop, own = [];
+/** The room's materials for a place's look: the town's PBR materials, tinted. own: every material made here (to free). */
+export function roomMaterials(spec, M, C = ROOM_ART, o = {}) {
+  const look = C.look[spec.variant === 'bank' ? 'bank' : spec.kind] ?? C.look.shop, own = [], env = o.env ?? 0;
   const mine = (m) => { own.push(m); return m; };
-  const tinted = ([name, tint], extra = {}) => { const m = mine((M[name] ?? M.plaster).clone()); m.color.set(tint); m.envMapIntensity = 0; Object.assign(m, extra); return m; };
-  const plain = (color, o = {}) => mine(new THREE.MeshStandardMaterial({ color, roughness: 0.8, ...o }));
-  const wood = mine(M.door.clone()); wood.envMapIntensity = 0; wood.color.set(C.wood);
+  const tinted = ([name, tint], extra = {}) => { const m = mine((M[name] ?? M.plaster).clone()); m.color.set(tint); m.envMapIntensity = env; Object.assign(m, extra); return m; };
+  const plain = (color, q = {}) => mine(new THREE.MeshStandardMaterial({ color, roughness: 0.8, envMapIntensity: env || 1, ...q }));
+  const wood = mine(M.door.clone()); wood.envMapIntensity = env; wood.color.set(C.wood);
   const mats = {
     wall: tinted(look.wall), floor: tinted(look.floor), ceiling: tinted(look.ceil), trim: plain(0x3d2f24, { roughness: 0.6 }), wood,
     metal: plain(look.metal, { roughness: 0.45, metalness: 0.3 }), fabric: plain(look.fabric, { roughness: 0.9 }),
     glass: plain(0xb8c4cc, { transparent: true, opacity: 0.18, roughness: 0.05, depthWrite: false }), goods: plain(0xffffff, { roughness: 0.75 }),
     lamp: plain(0xfff0d0, { emissive: 0xffd49a, emissiveIntensity: 1.6 }),
   };
-  const room = buildInterior(spec.kind, { w: spec.w, d: spec.d, h: spec.h, variant: spec.variant, doorX: spec.doorX, palette: ['#7a4a2a', '#a8452d', '#c9a45b', '#5a6a48', '#d8ccb0', '#3f4a5a'] }, mats, spec.seed);
-  room.group.traverse((o) => { if (o.isMesh) metreUVs(o.geometry, C.uvTile); });
+  return { mats, own };
+}
+
+/**
+ * The room itself, with no scene round it: buildInterior dressed in roomMaterials (or o.mats, shared and not freed
+ * here), metre UVs. o.lights === false takes the room's lamps' lights out (the town's dollhouse lights rooms by the sun).
+ * Returns { group, room, grid, spec, lamps (lights), dispose() }.
+ */
+export function buildRoomModel(spec, M, C = ROOM_ART, o = {}) {
+  const made = o.mats ? { mats: o.mats, own: [] } : roomMaterials(spec, M, C);
+  const room = buildInterior(spec.kind, { w: spec.w, d: spec.d, h: spec.h, variant: spec.variant, doorX: spec.doorX, palette: ['#7a4a2a', '#a8452d', '#c9a45b', '#5a6a48', '#d8ccb0', '#3f4a5a'] }, made.mats, spec.seed);
+  room.group.traverse((q) => { if (q.isMesh) metreUVs(q.geometry, C.uvTile); });
+  let lamps = room.lights.map((l) => l.light).filter(Boolean);
+  if (o.lights === false) { for (const l of lamps) { l.removeFromParent(); l.dispose?.(); } lamps = []; }
+  return {
+    group: room.group, room, spec, grid: roomGrid(room), lamps,
+    dispose() { room.group.removeFromParent(); room.group.traverse((q) => { q.geometry?.dispose(); if (q.isInstancedMesh) q.dispose(); }); for (const m of made.own) m.dispose(); for (const l of lamps) l.dispose?.(); },
+  };
+}
+
+/**
+ * Build the inside of a place. spec: interior_plan.interiorSpecOf. M: the street's materials (townMaterials).
+ * Returns { scene, room (buildInterior's result), grid (walk grid), spec, light(S), dispose() }.
+ */
+export function buildRoom(spec, M, C = ROOM_ART) {
+  const R = buildRoomModel(spec, M, C), room = R.room;
   const scene = new THREE.Scene();
   scene.add(room.group);
   const hemi = new THREE.HemisphereLight(C.fill.sky, C.fill.ground, C.fill.day); scene.add(hemi);
   const sun = new THREE.DirectionalLight(C.window.color, C.window.day); sun.position.set(spec.doorX * 0.3, room.size.h * 1.6, room.size.d * 1.2); sun.target.position.set(0, 0, -room.size.d * 0.2); scene.add(sun, sun.target);
-  const lamps = room.lights.map((l) => l.light).filter(Boolean);
+  const lamps = R.lamps;
   const bg = new THREE.Color(); scene.background = bg;
   const day = new THREE.Color(C.bg.day), night = new THREE.Color(C.bg.night), skyDay = new THREE.Color(C.fill.sky), skyNight = new THREE.Color(C.fill.nightSky);
   return {
-    scene, room, spec, grid: roomGrid(room),
+    scene, room, spec, grid: R.grid,
     /** Light for the hour (S: town.skyAt). */
     light(S) {
       const n = S.night;
@@ -76,9 +97,7 @@ export function buildRoom(spec, M, C = ROOM_ART) {
       bg.copy(day).lerp(night, n);
     },
     dispose() {
-      room.group.traverse((o) => { o.geometry?.dispose(); if (o.isInstancedMesh) o.dispose(); });
-      for (const m of own) m.dispose();
-      for (const l of lamps) l.dispose?.();
+      R.dispose();
       hemi.dispose?.(); sun.dispose?.();
       scene.clear();
     },

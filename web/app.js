@@ -9,6 +9,7 @@ import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { TOWN } from './town_plan.js';
 import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js';
+import { nextWallMode, wallModeOf } from './walls.js';
 
 {
   // ------------------------------------------------------------ config (reconfigure here)
@@ -32,6 +33,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     slowDownWeight: 4, // big events drop fast-forward back to 1x
     paperMinWeight: 1.5,
     storageKey: 'world_builder.v1',
+    holdTapMs: 220, // a press on a hold button (up/down, zoom) shorter than this is a tap
     saveVersion: SAVE_SHAPE.saveVersion, // from web/save_shape.json; a test fails if the world's shape changes without a bump
     fortune: 40,
     away: { minSeconds: 90, ticksPerSecond: 0.5, maxDays: 3, headlines: 6 }, // catch-up when you come back
@@ -250,7 +252,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   }
   function setView(v, who) {
     if (!STREET_OK && v !== 'city') return;
-    viewMode = v; closeMenu(); $('#gait').hidden = !gaitPillShown(stickPrefs, v); $('#lift').hidden = v !== 'explore'; $('#ctrlbtn').hidden = v === 'city'; showPad(street?.state); // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
+    viewMode = v; closeMenu(); $('#gait').hidden = !gaitPillShown(stickPrefs, v); $('#lift').hidden = v !== 'explore'; $('#zbar').hidden = v === 'city'; $('#ctrlbtn').hidden = v === 'city'; showMm(); showPad(street?.state); // the explorer jumps where you tap and rises or sinks: no Walk/Run/Stop
     const el = $('#street'), city2d = v === 'city';
     el.hidden = city2d; $('#map').hidden = !city2d; $('#zoom').hidden = !city2d || !city; if (!city2d) $('#hint').hidden = true;
     if (city2d) {
@@ -272,7 +274,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     // the import sits behind build-time constants so the Play and demo bundles never contain the street code
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
       import('./street_view.js').then(({ mountStreet }) => mountStreet(el, {
-        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, stick: stickPrefs, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
+        base: `${import.meta.env.BASE_URL}street/`, being: b, world: () => world, mode, stick: stickPrefs, walls: wallMode, minimap: mmPrefs, zooms, onZoom: (z) => { zooms = z; try { localStorage.setItem(CFG.storageKey + '.zoom', JSON.stringify(z)); } catch {} }, timeScale: () => Math.min(speed, CFG.streetMaxSpeed),
         streetsX: STREETS.x, streetsY: STREETS.y, short: SHORT, // the real town, as the City view draws it
         hour: () => hourOf(world.tick) + (world.tick % 6) / 6,
         onDoor: (d) => openDoor(d),
@@ -334,6 +336,14 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   /** Walk / Run / Stop for whoever you're moving on the street. */
   function showGait(s) { showPad(s); document.querySelectorAll('#gait button').forEach((b) => { const on = b.dataset.g === (s?.gait ?? 'walk'); b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); }
   document.querySelectorAll('#gait button').forEach((b) => b.addEventListener('click', () => { street?.setGait(b.dataset.g); showGait(street?.state); }));
+  // Walls Up / Cutaway / Down (web/walls.js), like The Sims: one button cycles them; kept on this device like the flip setting
+  let wallMode = 'up';
+  try { wallMode = wallModeOf(localStorage.getItem(CFG.storageKey + '.walls')); } catch {}
+  const WALL_WORDS = { up: 'up', cutaway: 'cutaway', down: 'down' }, WALL_ICONS = { up: 'wallsup', cutaway: 'wallscut', down: 'wallsdown' };
+  function showWalls() { const b = $('#wallsbtn'); if (!b) return; b.dataset.w = wallMode; b.setAttribute('aria-label', `Walls: ${WALL_WORDS[wallMode]}`); b.title = `Walls: ${WALL_WORDS[wallMode]}`; b.innerHTML = ic(WALL_ICONS[wallMode]); b.hidden = !STREET_OK; }
+  function setWalls(m) { wallMode = wallModeOf(m); try { localStorage.setItem(CFG.storageKey + '.walls', wallMode); } catch {} street?.setWalls(wallMode); city?.setWalls?.(wallMode); showWalls(); }
+  $('#wallsbtn')?.addEventListener('click', () => { setWalls(nextWallMode(wallMode)); toast(`Walls ${WALL_WORDS[wallMode]}`, true); });
+  showWalls();
   // Control settings: flip the drag left/right and up/down (kept on this device)
   let flip = { x: false, y: false };
   try { flip = { ...flip, ...JSON.parse(localStorage.getItem(CFG.storageKey + '.flip') || '{}') }; } catch {}
@@ -353,6 +363,9 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       { label: lbl('x', 'Left / right'), run: () => { setFlip({ ...flip, x: !flip.x }); openControls(); } },
       { label: lbl('y', 'Up / down'), run: () => { setFlip({ ...flip, y: !flip.y }); openControls(); } },
       { label: `Driving pad: ${padOn ? 'on' : 'off'}`, run: () => { setPadOn(!padOn); openControls(); } },
+      { label: `Walls: ${WALL_WORDS[wallMode]}`, run: () => { setWalls(nextWallMode(wallMode)); openControls(); } },
+      { label: `Map in Behind / Eyes: ${mmPrefs.street ? 'shown' : 'hidden'}`, run: () => { setMm({ street: !mmPrefs.street }); openControls(); } },
+      { label: `Map turns: ${mmPrefs.north ? 'north up' : 'with you'}`, run: () => { setMm({ north: !mmPrefs.north }); openControls(); } },
     ]);
   }
   // Driving: tap a spot on the road to drive there; the pad (pedals and steering, held down) is optional, kept on this device
@@ -368,7 +381,23 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   $('#ctrlbtn').addEventListener('click', () => ($('#streetmenu').hidden ? openControls() : closeMenu()));
   // Clear display: hide every control and card so nothing sits in the player's line of sight; the same button brings them back
   $('#cleanbtn').addEventListener('click', () => { const on = !$('#game').classList.contains('clean'); $('#game').classList.toggle('clean', on); $('#cleanbtn').setAttribute('aria-pressed', String(on)); $('#cleanbtn').setAttribute('aria-label', on ? 'Show the controls' : 'Clear the display'); });
-  document.querySelectorAll('#lift button').forEach((b) => b.addEventListener('click', () => street?.raise(Number(b.dataset.dir))));
+  // Explore's up/down arrows: hold to glide, tap to nudge (street_view STREET.lift); the zoom bar: hold to zoom (every street view)
+  const holdButton = (b, on, off, tap) => {
+    let t0 = 0;
+    b.addEventListener('pointerdown', (e) => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); t0 = performance.now(); on(); b.classList.add('on'); });
+    const up = () => { if (!t0) return; const quick = performance.now() - t0 < CFG.holdTapMs; t0 = 0; off(); b.classList.remove('on'); if (quick) tap?.(); };
+    b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);
+  };
+  document.querySelectorAll('#lift button').forEach((b) => { const d = Number(b.dataset.dir); holdButton(b, () => street?.liftHold(d), () => street?.liftHold(0)); }); // a quick press nudges (street_view)
+  document.querySelectorAll('#zbar button').forEach((b) => { const d = Number(b.dataset.z); holdButton(b, () => street?.zoomHold(d), () => street?.zoomHold(0)); });
+  // the minimap: on in Explore by default, an option in Behind and Eyes, north-up or turning with you; kept on this device
+  let mmPrefs = { explore: true, street: false, north: false };
+  try { mmPrefs = { ...mmPrefs, ...JSON.parse(localStorage.getItem(CFG.storageKey + '.minimap') || '{}') }; } catch {}
+  let zooms = {}; try { zooms = JSON.parse(localStorage.getItem(CFG.storageKey + '.zoom') || '{}') || {}; } catch {}
+  const mmKey = () => (viewMode === 'explore' ? 'explore' : 'street');
+  function showMm() { const b = $('#mmbtn'); const on = !!mmPrefs[mmKey()]; b.hidden = viewMode === 'city' || !STREET_OK; b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', on ? 'Hide the map' : 'Show the map'); }
+  function setMm(next) { mmPrefs = { ...mmPrefs, ...next }; try { localStorage.setItem(CFG.storageKey + '.minimap', JSON.stringify(mmPrefs)); } catch {} street?.setMinimap(mmPrefs); showMm(); }
+  $('#mmbtn').addEventListener('click', () => setMm({ [mmKey()]: !mmPrefs[mmKey()] }));
 
   /** "Walk with them": go down to the street behind this person (or through their eyes, if that's the view) */
   let pendingAct = null; // an event to act out once the street is up (Watch)
@@ -1119,7 +1148,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     // the city in the street's art (city_art.js) shares the street's asset folder, so like the street it sits behind
     // build-time constants: the Play and demo bundles never contain it and keep the light city (city3d.js)
     if (import.meta.env.VITE_TARGET !== 'play' && import.meta.env.MODE !== 'demo') {
-      made = import('./city_art.js').then(({ createCityArt }) => createCityArt($('#mapwrap'), world, { ...opts3d, base: `${import.meta.env.BASE_URL}street/` }))
+      made = import('./city_art.js').then(({ createCityArt }) => createCityArt($('#mapwrap'), world, { ...opts3d, walls: wallMode, base: `${import.meta.env.BASE_URL}street/` }))
         .catch((err) => { console.warn('art city unavailable, using the light city', err); return light(); });
     } else made = light();
     made.then((c) => {
