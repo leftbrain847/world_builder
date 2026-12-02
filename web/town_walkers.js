@@ -16,6 +16,7 @@ export const aloft = (a) => !!(a.climb || a.seated || (a.level ?? 0) > 0);
 export const WALK = {
   hurry: 1.5, // pace of a walker whose sim self is already at the destination
   popDist: 45, // m: such a walker this far from the camera is simply there
+  stickRest: 30, // s of street time someone you moved with the stick stands where you left them before the sim may send them on
   routesPerStep: 3, // A* routes worked out per step at most, so a busy hour never stalls the page
   // beyond dist (m) from the camera nobody is drawn, so walkers there skip the crowd steering and glide straight along
   // their route, every `every` seconds of street time at once
@@ -89,7 +90,7 @@ export function createWalkers(plan, world, o = {}) {
         if (!w) { add(b); continue; }
         if (w.hold || aloft(w.agent)) continue; // gone indoors with you (the room moves them), or up a ladder, on a roof or in a vehicle (you're moving them)
         if (w.ctl) { // you're moving them; once they stand idle, the sim's next errand takes them back
-          if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise || w.agent.steerV > 0) continue;
+          if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise || w.agent.steerV > 0 || w.rest > 0) continue;
           w.ctl = false;
         }
         if (b.goal !== w.goal) { w.goal = b.goal; w.meeting = false; comeOut(w); need(w, b); continue; }
@@ -116,6 +117,8 @@ export function createWalkers(plan, world, o = {}) {
       }
       for (const a of extra) agents.push(a);
       for (const a of step(agents, dt, plan.bounds)) done.add(a);
+      const t = target; // the stick let go of them and they've eased to a stand: they stand fixed (nobody shoves them), resting
+      if (t && !(t.agent.steerV > 0)) { if (t.stick) { t.stick = false; t.agent.fixed = true; } if (t.rest > 0) t.rest = Math.max(0, t.rest - dt); }
       let mine = false;
       for (const w of near) { const a = w.agent; if (!a.fixed && !aloft(a)) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
       for (const a of extra) if (!a.ghost) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } // a ghost (the explorer) goes through walls
@@ -164,10 +167,12 @@ export function createWalkers(plan, world, o = {}) {
     /** The stick, this step: the followed person heads (dx, dz) at speed01 (the engine's steer), under your control. */
     steer(dx, dz, speed01) {
       const w = target; if (!w || w.hold || w.agent.climb || w.agent.seated) return false;
-      w.ctl = true; w.inside = null; w.route = null; w.wantRoute = false; w.meeting = false;
+      w.ctl = true; w.inside = null; w.route = null; w.wantRoute = false; w.meeting = false; w.stick = true; w.rest = C.stickRest;
       steer(w.agent, dx, dz, speed01);
       return true;
     },
+    /** Stand the followed person still under your control for `seconds` of street time (WALK.stickRest by default). */
+    rest(seconds = C.stickRest) { const w = target; if (w) { w.ctl = true; w.rest = seconds; } },
     /** Walk, Run or Stop for the followed person. Walk/Run with nowhere to go keeps going ahead. */
     gait(g) {
       const w = target; if (!w) return;
