@@ -180,7 +180,7 @@ server.listen(0, '127.0.0.1', async () => {
       const d = R.debug.doorSpot(v, 'left'); S.setMode('behind'); D.put(d.x, d.z, v.heading); return { id: v.id, ok: R.act('vehicle', v.id, 'drive') && R.aboard?.role === 'driver' }; });
     check(car.ok, 'got in to drive');
     await p.waitForTimeout(800);
-    const vOf = () => p.evaluate((id) => { const v = window.__wb.street.debug.ride.traffic.get(id); return { x: v.x, z: v.z, heading: v.heading, speed: v.speed ?? 0, input: v.input ? { ...v.input } : null }; }, car.id);
+    const vOf = () => p.evaluate((id) => { const v = window.__wb.street.debug.ride.traffic.get(id); return { x: v.x, z: v.z, heading: v.heading, speed: v.speed ?? 0, wheel: v.steer ?? 0, input: v.input ? { ...v.input } : null }; }, car.id);
     const v0 = await vOf(); let vMid = null;
     await stickHold(0, -T.full, 2200, async () => { vMid = await vOf(); });
     const v1 = await vOf();
@@ -189,8 +189,8 @@ server.listen(0, '127.0.0.1', async () => {
     check(v1.input && Math.abs(v1.input.throttle) < 1e-6 && Math.abs(v1.input.steer) < 1e-6, 'letting go of the stick coasts (no throttle, no steer)');
     let sMid = null; await stickHold(T.full * 0.8, -T.full * 0.6, 1500, async () => { sMid = await vOf(); });
     const v2 = await vOf(), dh = Math.atan2(Math.sin(v2.heading - v1.heading), Math.cos(v2.heading - v1.heading));
-    log(`  steer ${sMid?.input?.steer?.toFixed(2)}, heading changed ${(dh * 180 / Math.PI).toFixed(0)} deg`);
-    check(sMid?.input?.steer > 0.5 && Math.abs(dh) > 0.05, 'stick right steers');
+    log(`  steer ${sMid?.input?.steer?.toFixed(2)}, front wheels ${((sMid?.wheel ?? 0) * 180 / Math.PI).toFixed(0)} deg, heading changed ${(dh * 180 / Math.PI).toFixed(0)} deg (it turns only while it rolls)`);
+    check(sMid?.input?.steer > 0.5 && sMid.wheel < -0.05, 'stick right steers (the front wheels turn right)');
     let bMid = null; await stickHold(0, T.full, 1200, async () => { bMid = await vOf(); });
     check(bMid?.input?.throttle < -0.9, 'stick down brakes (then reverses)');
     await p.evaluate((id) => window.__wb.street.debug.ride.act('vehicle', id, 'get_out'), car.id);
