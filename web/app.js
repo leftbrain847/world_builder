@@ -9,6 +9,7 @@ import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { TOWN } from './town_plan.js';
 import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js';
+import { setDesignSource } from './character/looks.js';
 
 {
   // ------------------------------------------------------------ config (reconfigure here)
@@ -169,6 +170,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       case 'rumor': return `Started a ${n.claim === 'good' ? 'good' : 'bad'} rumor about ${who}`;
       case 'luck': return n.kind === 'fire' ? `Set the ${where} on fire` : `Sent a boom to the ${where}`;
       case 'ripple': return `Took back touch #${n.undo}; the city felt it`;
+      case 'design': return n.spec ? `Gave ${who} a new look` : `Gave ${who} their own look back`;
       case 'possess': return `Took over ${who}`;
       case 'release': return 'Let go';
       case 'walk': return `Walked to the ${where}`;
@@ -227,6 +229,30 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       });
     }).catch((err) => toast(`The inspector didn't load: ${String(err?.message || err).slice(0, 80)}`));
   }
+  // The character designer (web/character/): a player feature in every build, loaded only when opened. With the
+  // street's assets it shapes the real townsperson (web/character/build.js, which the Play bundle never carries: no
+  // network code there); without them a stand-in figure shows proportions and colours. Apply is a 'design' nudge.
+  let designer = null;
+  function openDesign(id, opts = {}) {
+    if (designer?.open) return;
+    const b = id != null ? B(id) : null;
+    street?.setPaused(true);
+    const assets = STREET_OK ? () => import('./character/build.js') : null;
+    import('./character/designer.js').then(async ({ openDesigner }) => {
+      const base = STREET_OK ? `${import.meta.env.BASE_URL}street/` : null;
+      let cast = [], who = null, options = {};
+      if (assets) { try { const m = await assets(); cast = await m.castList(base); options = m.wardrobeOptions ? await m.wardrobeOptions(base) : {}; if (b) who = { id: b.id, name: b.name, model: m.modelFor(b, cast) }; } catch { cast = []; } }
+      if (b && !who) who = { id: b.id, name: b.name, model: null };
+      designer = openDesigner({
+        stage: STREET_OK ? () => import('./character/stage3d.js') : () => import('./character/stage2d.js'),
+        base, assets, cast, who, options, design: opts.blank ? null : (b && world.designs?.[b.id]) || null,
+        people: () => world.beings.filter((x) => !x.gone).map((x) => ({ id: x.id, name: x.name, model: '' })).sort((p, q) => p.name.localeCompare(q.name)),
+        onApply: (whoId, spec) => { nudge({ type: 'design', being: whoId, spec }); toast(`${B(whoId)?.name ?? 'They'} has a new look`, true); render(); },
+        onClose: () => { designer = null; street?.setPaused(viewMode === 'city'); },
+      });
+    }).catch((err) => toast(`The designer didn't load: ${String(err?.message || err).slice(0, 80)}`));
+  }
+  setDesignSource(() => world?.designs);
   // ------------------------------------------------------------ camera views: the city from above, or down on the street
   // 'city' is the tilt-shift city (city3d.js); 'behind' (raised chase camera) and 'pov' (their eyes) are the live street.
   let street = null, streetSeq = 0, viewMode = 'city', wantMode = null;
@@ -319,6 +345,8 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     if (me && me.id !== id && me.at != null && me.at === b.at) acts.push({ label: 'Chat', run: () => { closeMenu(); nudge({ type: 'act', kind: 'chat', target: id }); toast(`${me.name.split(' ')[0]} chats with ${b.name.split(' ')[0]}`, true); } });
     acts.push({ label: 'Look', run: () => { closeMenu(); select('being', id); street?.select(id); if (sheet === 0) setSheet(1); } });
     if (b.age >= world.tuning.life.adultAge) acts.push({ label: 'Walk with', run: () => { closeMenu(); select('being', id); street?.follow(id); showViewButtons(); } });
+    acts.push({ label: 'Design', run: () => { closeMenu(); openDesign(id); } });
+    acts.push({ label: 'New character', run: () => { closeMenu(); openDesign(id, { blank: true }); } });
     if (INSPECT && b.age >= world.tuning.life.adultAge) acts.push({ label: 'Inspect', run: () => { closeMenu(); openInspect(id); } });
     street?.select(id);
     openMenu(b.name, acts);
@@ -680,7 +708,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     const open = openSecs.has(id);
     return `<button class="sec" data-act="sec" data-sec="${id}" aria-expanded="${open}">${ic(icon)}<span>${label}</span>${count != null && count !== '' ? `<em>${count}</em>` : ''}${ic('down', 'chev')}</button>${open ? `<div class="secbody">${body()}</div>` : ''}`;
   }
-  const NUDGE_ICON = { move: 'hand', fortune: 'give', rumor: 'good', luck: 'boom', ripple: 'undo', possess: 'you', release: 'out', wish: 'hand' };
+  const NUDGE_ICON = { design: 'you', move: 'hand', fortune: 'give', rumor: 'good', luck: 'boom', ripple: 'undo', possess: 'you', release: 'out', wish: 'hand' };
 
   function paper() {
     const evs = world.events.filter((e) => e.weight >= CFG.paperMinWeight || e.nudge || (paperMine && e.who?.some((id) => follows.has(id))))
@@ -782,6 +810,8 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
         <button class="hand" data-act="take">${ic('take')}Take $${-CFG.misfortune}</button>
         <button class="hand" data-act="good">${ic('good')}Good rumor</button>
         <button class="hand" data-act="bad">${ic('bad')}Bad rumor</button>
+        <button data-act="newchar">${ic('you')}New character</button>
+        ${world.designs?.[b.id] ? `<button data-act="undesign">${ic('undo')}Own look back</button>` : ''}
         ${INSPECT && b.age >= world.tuning.life.adultAge ? `<button data-act="inspect">${ic('look')}Inspect</button>` : ''}
         <p class="note">${ic('hand', 'sm')}Hold and drag them on the map to move them</p>
       </div>` : '';
@@ -789,7 +819,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
         <button class="ibtn ${f ? 'on' : ''}" data-act="follow" aria-pressed="${f}" aria-label="${f ? 'Following' : 'Follow'}">${ic(f ? 'starf' : 'star')}</button></div>
       <p class="status"><b>${esc(cap(whereNow(b)))}.</b> ${esc(thought(b))}</p>
       <div class="chips"><span class="chip"><b>$${b.cash}</b></span><span class="chip">Lv <b>${totalLevel(b)}</b></span>${home ? `<span class="chip">${ic('home')}${esc(SHORT[home.key] ?? home.name)}</span>` : ''}${m ? `<span class="chip acc">${esc(m.name)}${m.leader === b.id ? ' · leads' : ''}</span>` : ''}</div>
-      <div class="prim">${you.takeBtn(b)}${STREET_OK ? `<button class="btn" data-act="street">${ic('behind')}Walk with</button>` : ''}<button class="ibtn ${moreOpen ? 'on' : ''}" data-act="more" aria-expanded="${moreOpen}" aria-label="More actions">${ic('more')}</button></div>
+      <div class="prim">${you.takeBtn(b)}${STREET_OK ? `<button class="btn" data-act="street">${ic('behind')}Walk with</button>` : ''}<button class="btn" data-act="design">${ic('you')}Design</button><button class="ibtn ${moreOpen ? 'on' : ''}" data-act="more" aria-expanded="${moreOpen}" aria-label="More actions">${ic('more')}</button></div>
       ${more}
       ${you.actsBlock(b)}
       <div class="secs">
@@ -819,7 +849,8 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     const list = [...nudges].filter((n) => !['act', 'solo', 'walk', 'perk'].includes(n.type)).reverse();
     const acts = nudges.filter((n) => ['act', 'solo', 'walk', 'perk'].includes(n.type)).length;
     const got = Object.keys(world.meta.milestones ?? {}).length;
-    return `<h2>Make a wish</h2>
+    return `<div class="create"><h2>Create</h2><p class="muted" data-css="margin:4px 0 8px">Design a townsperson from head to toe: every feature has a slider, from ordinary to not human at all.</p><button class="btn pri" data-act="create">${ic('you')}Create a character</button></div>
+      <h2>Make a wish</h2>
       <p class="muted" data-css="margin:4px 0 0">The city reads it as touches; people make of them what they will.</p>
       <form id="wishform" class="wish"><input id="wish" maxlength="140" placeholder="Throw a party at the park" aria-label="Your wish" value="${esc(wishDraft)}" enterkeyhint="send"><button class="btn pri sm" type="submit">${ic('hand')}Wish</button></form>
       ${wishNote ? `<p class="wishnote ${wishNote.ok ? 'ok' : 'no'}">${esc(wishNote.text)}</p>` : ''}
@@ -918,6 +949,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     if (a === 'share') { encodeCity({ seed, tick: world.tick, nudges, hv: HISTORY_VERSION }).then((code) => { shareLink = `${location.origin}${location.pathname}${location.search}#${code}`; shareNote = ''; render(); }, () => toast("This browser can't make a link.")); return; }
     if (a === 'copylink') { Promise.resolve().then(() => navigator.clipboard.writeText(shareLink)).then(() => { shareNote = 'Copied'; render(); }, () => { shareNote = 'Select and copy it above'; render(); $('#sharelink')?.select(); }); return; }
     if (a === 'mine') { backToMine(); return; }
+    if (a === 'create') { openDesign(null, { blank: true }); return; }
     if (a === 'newcity') { if (!confirmNew) { confirmNew = true; render(); setTimeout(() => { confirmNew = false; }, 4000); return; } confirmNew = false; fresh(String(Date.now() % 1e9)); save(); layout(); setTab('paper'); return; }
     if (sel?.kind === 'being') {
       const id = sel.id;
@@ -926,6 +958,9 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       if (a === 'ride') { ride = !ride; layout(); }
       if (a === 'street') { walkWith(B(id)); return; }
       if (a === 'inspect') { openInspect(id); return; }
+      if (a === 'design') { openDesign(id); return; }
+      if (a === 'newchar') { openDesign(id, { blank: true }); return; }
+      if (a === 'undesign') nudge({ type: 'design', being: id, spec: null });
       if (a === 'give') nudge({ type: 'fortune', being: id, amount: CFG.fortune });
       if (a === 'take') nudge({ type: 'fortune', being: id, amount: CFG.misfortune });
       if (a === 'good') nudge({ type: 'rumor', being: id, claim: 'good' });
@@ -1181,4 +1216,5 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   requestAnimationFrame(frame);
   window.__wb = { get world() { return world; }, get street() { return street; }, nudge, removeNudge, advance, select, setTab };
   if (INSPECT) Object.defineProperties(window.__wb, { inspector: { get: () => inspector }, inspect: { value: openInspect } });
+  Object.defineProperties(window.__wb, { designer: { get: () => designer }, design: { value: openDesign } });
 }

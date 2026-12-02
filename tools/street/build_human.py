@@ -460,6 +460,13 @@ for g in ghosts: bpy.data.objects.remove(g, do_unlink=True)
 GL = lambda B: np.c_[B[..., 0], B[..., 2], -B[..., 1]]  # Blender Z-up -> glTF Y-up (the exporter's +Y up)
 BASE_GL = GL(GH[0])
 JR = np.stack([GL(GH[k + 1]) - BASE_GL for k in range(3)], axis=2) / GH_EPS  # d(final glTF) / d(Y-up input), per vertex
+# helper geometry (the tights and skirt helpers many garments are fitted to) carries no bone weights: it moves like the
+# nearest skin, for the repose, the hand curl and its final rest position
+from scipy.spatial import cKDTree as _KD
+_body = np.array(sorted({i for k in H.body_faces for i in H.base.f[k]})); _help = np.setdiff1d(np.arange(len(H.v)), _body)
+_nb = _body[_KD(H.v[_body]).query(H.v[_help])[1]]
+JR[_help] = JR[_nb]; JH = np.array(JH); JH[_help] = JH[_nb]
+BASE_GL[_help] = BASE_GL[_nb] + np.einsum('nij,nj->ni', JR[_nb], H.v[_help] - H.v[_nb])
 REST = {n: Matrix(arm.bones[n].matrix_local) for n in order}
 
 # ---------------- retarget mocap
@@ -804,7 +811,7 @@ if ML:
     for name in ML['targets']:
         Dm = dense(name) * 0.1
         D = np.einsum('nij,nj->ni', JR, np.einsum('nij,nj->ni', JH, Dm))
-        keep = body_ids[np.linalg.norm(D[body_ids], axis=1) > ML.get('min_delta', 2e-4)]
+        keep = np.flatnonzero(np.linalg.norm(D, axis=1) > ML.get('min_delta', 2e-4))  # body and helpers (garments are fitted to both)
         MS = ML.get('scale', 2.0)  # KHR_mesh_quantization: normalized int16, dequantized by the node's scale (0.06 mm steps)
         q = np.clip(np.round(D[keep] / MS * 32767), -32767, 32767).astype('<i2')
         names.append(name); blobs.append((keep.astype('<u2'), q)); entries += len(keep)

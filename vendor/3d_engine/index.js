@@ -13,6 +13,7 @@ export * from './ladders.js';
 export * from './specs.js';
 export * from './character_controls.js';
 export * from './characters.js';
+export * from './character_spec.js';
 export * from './buildings.js';
 export * from './town_plan.js';
 export * from './towns.js';

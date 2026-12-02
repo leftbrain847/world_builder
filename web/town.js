@@ -13,6 +13,7 @@ import { lookFor } from './street_cast.js';
 import { createBodies, POSE } from './body_pose.js';
 import { floorsHeight, blockRect } from './town_plan.js';
 import { createRigPool } from './rig_pool.js';
+import { lookKey, designForKey, isLookKey } from './character/looks.js';
 
 export const TOWN_ART = {
   pad: 40, // cells of land drawn past each map edge, so no view shows the void
@@ -521,7 +522,7 @@ function bakePose(root, slots, q) {
     for (let i = 0; i < n; i++) {
       v.fromBufferAttribute(pos, i); o.applyBoneTransform(i, v); v.applyMatrix4(o.matrixWorld); P.set([v.x, v.y, v.z], i * 3);
       const s = smp && uv ? smp(uv.getX(i), uv.getY(i)) : [1, 1, 1, 1];
-      col.setRGB(s[0], s[1], s[2], THREE.SRGBColorSpace).multiply(tint);
+      col.setRGB(s[0], s[1], s[2], THREE.SRGBColorSpace).multiply(tint); m.userData.bakeTint?.(col); // a designed look's colours
       C[i * 3] = Math.min(255, col.r * 255); C[i * 3 + 1] = Math.min(255, col.g * 255); C[i * 3 + 2] = Math.min(255, col.b * 255); K[i] = slot;
     }
     let idx = Array.from(g.index ? g.index.array : [...Array(n).keys()]);
@@ -560,9 +561,26 @@ export function createCrowd(parent, o) {
   let manifest = null;
   const crowdM = crowdMaterial();
   fetch(`${o.base}manifest.json`).then((x) => x.json()).then((m) => { manifest = m; }).catch(() => {});
+  // designed looks ('c:<hash>' keys, web/character/): built on their base person by web/character/build.js, loaded
+  // only when someone wears one; at most LOOKS.max are kept (the oldest nobody wears goes first)
+  const looksMax = C.looks ?? 12;
+  function buildModel(name) {
+    if (!isLookKey(name)) return o.gl.loadAsync(ASSET.person(o.base, name));
+    const d = designForKey(name); if (!d) return Promise.reject(new Error('design gone'));
+    return import('./character/build.js').then((m) => m.buildLook(d, { gl: o.gl, base: o.base, people: manifest.people, fallback: manifest.people[0] }));
+  }
+  function evictLooks() {
+    const worn = new Set([...per.values()].flatMap((pp) => [pp.model, pp.want]));
+    for (const k of [...models.keys()].filter(isLookKey)) {
+      if ([...models.keys()].filter(isLookKey).length < looksMax) break;
+      if (worn.has(k)) continue;
+      const mod = models.get(k); for (const im of mod.inst) { im.removeFromParent(); im.geometry.dispose(); }
+      mod.gltf.shaper?.dispose(); models.delete(k); loading.delete(k);
+    }
+  }
   function loadModel(name) {
     if (loading.has(name)) return; loading.add(name);
-    o.gl.loadAsync(ASSET.person(o.base, name)).then((g) => {
+    buildModel(name).then((g) => {
       if (!o.alive()) return;
       capTextures(g.scene, BUDGET.people); prepPerson(g.scene);
       const slots = new Map(); for (const m of outfit(g.scene, name, 1).keys()) slots.set(m.name, /hat/.test(m.name) ? 2 : 1);
@@ -638,7 +656,11 @@ export function createCrowd(parent, o) {
     person(b) {
       if (!manifest) return null;
       let pp = per.get(b.id);
-      if (!pp) { pp = { id: b.id, model: b.look && manifest.people.includes(b.look) ? b.look : lookFor(b, manifest.people) }; per.set(b.id, pp); loadModel(pp.model); } // b.look: a cast pick of its own (a hired driver, street_cast.driverFor)
+      if (!pp) { pp = { id: b.id, model: b.look && manifest.people.includes(b.look) ? b.look : lookFor(b, manifest.people) }; pp.own = pp.model; per.set(b.id, pp); loadModel(pp.model); } // b.look: a cast pick of its own (a hired driver, street_cast.driverFor)
+      // a designed look (the 'design' nudge): their own model until it is built, then the design's
+      const want = lookKey(b.id);
+      if (want !== pp.want) { pp.want = want; if (want && !models.has(want) && !loading.has(want)) { if ([...models.keys()].filter(isLookKey).length >= looksMax) evictLooks(); loadModel(want); } }
+      pp.model = want && models.has(want) ? want : pp.own;
       return pp;
     },
     /** The townsperson models shipped (the manifest's), or null until it's in. */
