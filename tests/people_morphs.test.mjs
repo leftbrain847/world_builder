@@ -46,7 +46,7 @@ test('the designer data is there for every person: the body map, mesh names and 
     assert.ok(out.body, `${c}: the body has a map`);
     assert.equal(out.body.idx.length, g.accessors[body.primitives[0].attributes.POSITION].count, `${c}: the map covers every body vertex`);
     assert.ok(out.body.idx.every((i) => i < lib.count), `${c}: base indices in range`);
-    for (const m of g.meshes) if (m.name !== 'body') assert.equal(out[m.name]?.refs.length / 3, g.accessors[m.primitives[0].attributes.POSITION].count, `${c}: ${m.name} has MakeHuman's fit for every vertex`);
+    for (const m of g.meshes) if (/^(suit|shirt)$/.test(m.name)) assert.equal(out[m.name]?.refs.length / 3, g.accessors[m.primitives[0].attributes.POSITION].count, `${c}: ${m.name} has MakeHuman's fit for every vertex (shoes, hats, hair, brows, lashes and eyes are fitted at load)`);
     assert.deepEqual(meta.meshes, g.meshes.map((m) => m.name), `${c}: <name>.json lists its meshes (the wardrobe reads them)`);
   }
 });

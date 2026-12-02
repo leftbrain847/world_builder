@@ -87,52 +87,10 @@
    "offset": 0
   },
   {
-   "mesh": "brows",
-   "count": 124,
-   "kind": 3,
-   "offset": 16888,
-   "q": 127
-  },
-  {
-   "mesh": "eyes",
-   "count": 96,
-   "kind": 3,
-   "offset": 17880,
-   "q": 127
-  },
-  {
-   "mesh": "hair",
-   "count": 1007,
-   "kind": 3,
-   "offset": 18648,
-   "q": 127
-  },
-  {
-   "mesh": "hat",
-   "count": 545,
-   "kind": 3,
-   "offset": 26704,
-   "q": 127
-  },
-  {
-   "mesh": "lashes",
-   "count": 249,
-   "kind": 3,
-   "offset": 31064,
-   "q": 127
-  },
-  {
-   "mesh": "shoes",
-   "count": 498,
-   "kind": 3,
-   "offset": 33056,
-   "q": 127
-  },
-  {
    "mesh": "suit",
    "count": 6628,
    "kind": 3,
-   "offset": 37040,
+   "offset": 16888,
    "q": 127
   }
  ],

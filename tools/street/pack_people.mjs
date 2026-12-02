@@ -16,7 +16,9 @@ import { join, dirname } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 const ROOT = new URL('../../', import.meta.url).pathname, BUILD = join(ROOT, 'ps4/build'), OUT = join(ROOT, 'public/street/people');
-export const PACK = { textureSize: 512, shrinkBits: 8, weightQ: 16384 };
+// mapMeshes: meshes whose MakeHuman fit ships in <name>.map.bin (the body, and the clothes that cover it, where the
+// .mhclo fit matters); shoes, hats, hair, brows, lashes and eyes are fitted to the body at load (the asset budget)
+export const PACK = { textureSize: 512, shrinkBits: 8, weightQ: 16384, mapMeshes: /^(body|suit|shirt)$/ };
 const GT = process.env.GLTF_TRANSFORM || 'gltf-transform';
 const gt = (...a) => execFileSync(GT, a, { stdio: ['ignore', 'pipe', 'inherit'] });
 
@@ -117,6 +119,7 @@ function mapFromBuild(name) {
     const A = m.primitives[0].attributes; if (A._MHREF == null) continue;
     const pm = packed.meshes.find((x) => x.name === m.name), count = g.accessors[A._MHREF].count;
     if (!pm || packed.accessors[pm.primitives[0].attributes.POSITION].count !== count) throw new Error(`${name}: ${m.name} vertex order differs from the packed one`);
+    if (!PACK.mapMeshes.test(m.name)) continue; // fitted to the body at load instead (web/character/fit.js)
     const R = readAcc(g, bin, A._MHREF), W = readAcc(g, bin, A._MHW);
     if (m.name === 'body') { const b = Buffer.alloc(count * 2); for (let v = 0; v < count; v++) b.writeUInt16LE(Math.round(R[v * 4]), v * 2); table.push({ mesh: m.name, count, kind: 1, offset: push(b) }); continue; }
     const b = Buffer.alloc(count * 8);

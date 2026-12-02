@@ -821,7 +821,7 @@ if ML:
         jd = {}
         for n, (ids, near) in jsets.items():
             v = JR[near] @ (JH[near] @ Dm[ids].mean(0))
-            if np.linalg.norm(v) > 1e-4: jd[n] = [round(float(x), 5) for x in v]
+            if np.linalg.norm(v) > 5e-4: jd[n] = [round(float(x), 4) for x in v]  # 0.1 mm
         if jd: joints[name] = jd
     # the body's vertices only (garments follow through the body: web/character/build.js), moves under min_delta dropped,
     # values normalized int8 with a scale per target (mesh extras `targetScales`: metres at 1.0). An incr/decr pair
