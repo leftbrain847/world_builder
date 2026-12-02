@@ -323,7 +323,7 @@ import { TOWN } from './town_plan.js';
   function setPadOn(v) { padOn = !!v; try { localStorage.setItem(CFG.storageKey + '.pad', padOn ? '1' : '0'); } catch {} showPad(street?.state); }
   function showPad(s) { $('#pad').hidden = !(padOn && s?.aboard === 'driver' && viewMode !== 'city'); }
   document.querySelectorAll('#pad button').forEach((b) => {
-    const k = b.dataset.t != null ? 't' : 's', val = Number(b.dataset.t ?? b.dataset.s);
+    const k = b.dataset.t != null ? 't' : 's', val = Number(b.dataset.t ?? b.dataset.steer);
     const down = (e) => { e.preventDefault(); b.setPointerCapture?.(e.pointerId); padIn[k] = val; b.classList.add('on'); street?.pad(padIn.t, padIn.s); };
     const up = () => { if (padIn[k] === val) padIn[k] = 0; b.classList.remove('on'); street?.pad(padIn.t, padIn.s); };
     b.addEventListener('pointerdown', down); b.addEventListener('pointerup', up); b.addEventListener('pointercancel', up); b.addEventListener('lostpointercapture', up);

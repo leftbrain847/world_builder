@@ -14,7 +14,7 @@ export const CARS = {
   hidden: 0x0, // nothing: a placeholder so tuning stays here
 };
 
-const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...o });
+const std = (color, o = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.6, side: THREE.FrontSide, ...o });
 
 /** Merge every mesh under root (except under the keep groups) into one mesh per material; keep groups merge on their own. */
 export function bake(root, keep = []) {
@@ -56,6 +56,7 @@ function spokedWheel(r, width, mats, spokes = 10) {
 export function makeCar(M, color = 0x1c1f22) {
   const C = CARS.car, g = new THREE.Group();
   const paint = new THREE.MeshPhysicalMaterial({ color, roughness: 0.38, metalness: 0.15, clearcoat: 0.6, clearcoatRoughness: 0.3 });
+  const fender = std(0x0e0e0e, { roughness: 0.5, side: THREE.DoubleSide });
   const black = std(0x0e0e0e, { roughness: 0.5 }), brass = std(0xb08a4a, { roughness: 0.32, metalness: 1 }), nickel = std(0xc9c6bd, { roughness: 0.25, metalness: 1 });
   const leather = std(0x3a2418, { roughness: 0.75 }), canvas = std(0x2b2925, { roughness: 0.9 }), glass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.05, transparent: true, opacity: 0.2 });
   const wheelM = { rubber: std(0x161412, { roughness: 0.92 }), rim: black, spoke: M.door ?? std(0x6b4a2a), hub: nickel };
@@ -65,8 +66,8 @@ export function makeCar(M, color = 0x1c1f22) {
   for (const s of [-1, 1]) { add(new THREE.BoxGeometry(0.06, 0.1, 3.2), black, s * 0.36, 0.46, 0); add(new THREE.BoxGeometry(0.24, 0.03, 1.2), black, s * 0.78, 0.42, -0.05); }
   // fenders: a curved strip over each wheel
   for (const s of [-1, 1]) for (const z of [wb, -wb]) {
-    const arc = new THREE.CylinderGeometry(C.r + 0.08, C.r + 0.08, 0.2, 14, 1, true, -Math.PI / 2 - 0.2, Math.PI + 0.4);
-    add(arc, black, s * C.track, C.r, z, 0, 0, Math.PI / 2).rotation.set(Math.PI / 2, 0, Math.PI / 2);
+    const arc = new THREE.CylinderGeometry(C.r + 0.08, C.r + 0.08, 0.2, 14, 1, true, -0.1, Math.PI + 0.2).rotateZ(Math.PI / 2); // axis across the car, over the top half
+    add(arc, fender, s * C.track, C.r, z);
   }
   // hood, radiator, cowl
   add(new THREE.BoxGeometry(0.62, 0.42, 0.95), paint, 0, 0.86, wb - 0.05);
@@ -75,8 +76,9 @@ export function makeCar(M, color = 0x1c1f22) {
   add(new THREE.BoxGeometry(0.48, 0.5, 0.02), black, 0, 0.92, wb + 0.53);
   for (const s of [-1, 1]) { add(new THREE.SphereGeometry(0.1, 10, 8), black, s * 0.45, 1.02, wb + 0.45); add(new THREE.CircleGeometry(0.085, 12), glass, s * 0.45, 1.02, wb + 0.551); }
   // the tub: an open body with a curved back
-  const tub = new THREE.Shape(); tub.moveTo(-1.35, 0); tub.lineTo(0.12, 0); tub.lineTo(0.12, 0.5); tub.quadraticCurveTo(-0.2, 0.62, -0.5, 0.62); tub.lineTo(-1.15, 0.66); tub.quadraticCurveTo(-1.4, 0.6, -1.35, 0);
-  const tg = new THREE.ExtrudeGeometry(tub, { depth: 1.22, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 }); tg.rotateY(-Math.PI / 2); tg.translate(-0.61, 0.5, wb - 0.5);
+  // the shape's x runs along the car (0 = the cowl, negative = back), y up; extruded across the car's width
+  const tub = new THREE.Shape(); tub.moveTo(-2.25, 0); tub.lineTo(0, 0); tub.lineTo(0, 0.5); tub.quadraticCurveTo(-0.3, 0.62, -0.6, 0.62); tub.lineTo(-2.0, 0.66); tub.quadraticCurveTo(-2.3, 0.6, -2.25, 0);
+  const tg = new THREE.ExtrudeGeometry(tub, { depth: 1.22, bevelEnabled: true, bevelSize: 0.03, bevelThickness: 0.03, bevelSegments: 1 }); tg.rotateY(-Math.PI / 2); tg.translate(0.61, 0.5, wb - 0.6); // across: -1.22..0 -> centred
   add(tg, paint, 0, 0, 0);
   add(new THREE.BoxGeometry(1.1, 0.06, 1.3), black, 0, 1.13, -0.55); // the tub's open top, dark inside
   for (const z of [-0.15, -1.0]) { add(new THREE.BoxGeometry(1.05, 0.14, 0.42), leather, 0, 0.98, z); add(new THREE.BoxGeometry(1.05, 0.42, 0.1), leather, 0, 1.2, z - 0.24); }
