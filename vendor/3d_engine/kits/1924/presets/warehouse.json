@@ -1,0 +1,15 @@
+{
+  "$comment": "A three-storey brick warehouse: industrial windows, a low hip roof, the loading door on the left side.",
+  "kind": "building", "version": 1, "id": "acme_warehouse", "name": "Acme Storage", "seed": 1918,
+  "footprint": { "w": 16, "d": 22 },
+  "floors": 3, "ground_height": 4.5, "floor_height": 4.0,
+  "wall": "brick", "trim": "charcoal",
+  "roof": { "shape": "hip", "pitch": 18, "ridge": "along", "parapet": 0, "overhang": 0.35, "color": "tar" },
+  "facade": {
+    "bays": 6, "side_bays": 7, "back_windows": true, "window_style": "industrial", "storefront": false, "cornice": "none",
+    "door_side": "left", "door_bay": 4, "door_width": 2.4,
+    "awning": { "on": false, "color": "slate", "stripe": "slate", "depth": 1.0 },
+    "sign": { "text": "ACME STORAGE", "color": "white", "board": "oxblood" }
+  },
+  "interior": { "kind": "workshop", "variant": "none" }
+}

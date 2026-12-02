@@ -42,6 +42,12 @@ export function createRig(cfg = CAMERA) {
       st.pitch = Math.max(lim[0], Math.min(lim[1], st.drag.pitch + sy * (chase(st.mode) ? 1 : -1) * (py - st.drag.py) / cfg.dragPitch));
     },
     dragEnd() { st.drag = null; },
+    /**
+     * The target turned by dh radians but the camera should keep looking the same way in the world (a stick turns
+     * the body, not the view): yaw is relative to the target's heading, so take dh back off it (and off a drag in
+     * progress, so the drag doesn't jump).
+     */
+    hold(dh) { if (!Number.isFinite(dh) || !dh) return; st.yaw -= dh; if (st.drag) st.drag.yaw -= dh; },
     /** Flip the drag directions (left/right, up/down): a player setting the game stores. */
     setInvert(x, y) { st.invertX = !!x; st.invertY = !!y; },
     get invert() { return { x: st.invertX, y: st.invertY }; },

@@ -1,5 +1,5 @@
 /**
- * Buildings: a 1920s building from a spec (specs.js, kind 'building'). The game and the studio call the same function.
+ * Buildings: a building from a spec (specs.js, kind 'building'). The game and the studio call the same function.
  *
  *   const b = buildBuilding(spec, materials, seed);
  *   scene.add(b.group);                     // placed by the game: b.group.position / rotation

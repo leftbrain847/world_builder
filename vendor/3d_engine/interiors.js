@@ -2,7 +2,7 @@
  * Interiors: procedural room kits. A game asks for a room of a kind and size, passes its own materials, and gets back
  * a three.js group plus the data its people need: where they can walk, where the door is, and named spots to use.
  *
- *   const room = buildInterior('diner', { w: 8, d: 10, h: 3.4 }, materials, 1924);
+ *   const room = buildInterior('shop', { w: 8, d: 10, h: 3.4 }, materials, 7);   // a kind a kit registered
  *   scene.add(room.group);
  *   step(agents, dt, room.bounds[0]);                   // nav: stay on the floor
  *   for (const s of room.spots) if (s.verb === 'sit') ...  // place townsfolk
@@ -14,16 +14,19 @@
  * and spec give the same room every visit. No DOM, no textures: the game supplies materials by slot name (see
  * INTERIOR.slots); a missing slot falls back to materials.default, then to a plain grey.
  *
- * Repeated furniture (chairs, stools, pews, goods, crates, lamps) is instanced; one-off pieces are merged per material.
+ * Repeated furniture (chairs, stools, goods, crates, lamps) is instanced; one-off pieces are merged per material.
  * Walls stay one mesh per side and the ceiling its own mesh, named wall_front / wall_back / wall_left / wall_right /
  * ceiling, so a game can hide the side facing the camera for a cutaway view.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { PHONE } from './budget.js';
+import { CONTENT, registerInteriorKinds } from './content.js';
+
+export { registerInteriorKinds };
 
 export const INTERIOR = {
-  kinds: ['shop', 'diner', 'bar', 'office', 'home', 'church', 'workshop'],
+  kinds: CONTENT.interiorKinds, // registered kind names (registerInteriorKinds / useKit; content.js), live
   // material slots a game can fill; anything missing uses materials.default
   slots: ['wall', 'floor', 'ceiling', 'trim', 'wood', 'metal', 'fabric', 'glass', 'goods', 'lamp'],
   min: { w: 4, d: 4, h: 2.6 }, // smaller specs are clamped up to this
@@ -41,9 +44,10 @@ export const INTERIOR = {
     phone: { tris: 30000, lights: 2 },
     desktop: { tris: 60000, lights: 4 },
   },
-  // per-kind triangle budgets (phone figure; desktop doubles it); defaults to budget.phone.tris
-  tris: { shop: 30000, diner: 30000, bar: 30000, office: 30000, home: 20000, church: 30000, workshop: 30000 },
-  verbs: ['serve', 'sit', 'stand', 'work', 'pray', 'sleep', 'drink', 'shop'],
+  // per-kind triangle budgets (phone figure; desktop doubles it), from each kind's `tris`; defaults to budget.phone.tris
+  tris: CONTENT.interiorTris,
+  verbs: CONTENT.spotVerbs, // what people do at spots, from the kits
+  windowSides: ['front'], // walls with windows when neither the spec nor the kind says
 };
 
 /** A small seeded generator (mulberry32). Same seed, same sequence. */
@@ -56,22 +60,16 @@ export function seededRng(seed = 1) {
   };
 }
 
-/** Map a place's tags (props, tags, kind or name words) to an interior kind: { kind, variant }. */
-export function interiorFor(place = {}) {
+/**
+ * Map a place's tags (props, tags, kind, type or name words) to an interior kind: { kind, variant? }. The rules come
+ * from the kits (interiors.rules: the first rule with one of its words wins); no match gives interiors.fallback, or
+ * the first registered kind. opts.rules / opts.fallback use your own instead.
+ */
+export function interiorFor(place = {}, opts = {}) {
   const words = [].concat(place.props || [], place.tags || [], place.kind || [], place.type || [], String(place.name || '').toLowerCase().split(/\W+/))
     .map((s) => String(s).toLowerCase());
-  const has = (...k) => k.some((x) => words.includes(x));
-  if (has('bank')) return { kind: 'office', variant: 'bank' };
-  if (has('precinct', 'police')) return { kind: 'office', variant: 'precinct' };
-  if (has('city_hall', 'hall', 'civic', 'courthouse')) return { kind: 'office', variant: 'city_hall' };
-  if (has('newspaper', 'press', 'paper')) return { kind: 'office', variant: 'newspaper' };
-  if (has('faith', 'church', 'chapel', 'temple')) return { kind: 'church' };
-  if (has('food', 'diner', 'cafe', 'restaurant', 'eat')) return { kind: 'diner' };
-  if (has('leisure', 'bar', 'club', 'saloon', 'speakeasy', 'drink')) return { kind: 'bar' };
-  if (has('home', 'house', 'flat', 'tenement', 'room', 'apartment')) return { kind: 'home' };
-  if (has('office', 'clerk', 'admin')) return { kind: 'office' };
-  if (has('work', 'industry', 'factory', 'ironworks', 'warehouse', 'workshop', 'mill', 'garage')) return { kind: 'workshop' };
-  return { kind: 'shop' };
+  for (const r of opts.rules || CONTENT.interiorRules) if (r.words.some((x) => words.includes(x))) return r.variant ? { kind: r.kind, variant: r.variant } : { kind: r.kind };
+  return { kind: opts.fallback ?? CONTENT.interiorFallback.kind ?? CONTENT.interiorKinds[0] ?? null };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -201,212 +199,19 @@ function lights(kit, room, device) {
 // Layouts. region: where furniture may go {x0,x1,z0,z1} (door zone and stairwell already cut out).
 
 const PI = Math.PI;
-const LAYOUTS = {
-  shop(kit, r, room, spec) {
-    const pal = spec.palette;
-    const backLen = r.x1 - r.x0;
-    shelf(kit, (r.x0 + r.x1) / 2, r.z0 + 0.2, 0, backLen, 0.4, Math.min(2.2, room.h - 0.4), 4, pal);
-    // counter parallel to the back wall, an aisle behind it for the clerk, a gap at one end to get through
-    const len = Math.min(3.4, backLen - 2.2), cz = r.z0 + 0.4 + 1.0 + 0.3;
-    const gapLeft = kit.rng() < 0.5, cx = gapLeft ? r.x1 - 0.5 - len / 2 : r.x0 + 0.5 + len / 2;
-    if (len > 0.8) {
-      counter(kit, cx, cz, 0, len);
-      kit.spot('clerk', 'serve', { x: cx, y: 0, z: cz - 0.75 }, 0);
-      if (len > 2.6) kit.spot('clerk_2', 'serve', { x: cx + (gapLeft ? -1 : 1) * len * 0.3, y: 0, z: cz - 0.75 }, 0);
-      kit.spot('customer', 'shop', { x: cx, y: 0, z: cz + 0.8 }, PI);
-    }
-    // side shelves from in front of the counter to the door zone
-    const z0 = cz + 0.6, sl = r.z1 - z0;
-    if (sl > 1.2) for (const s of [-1, 1]) {
-      const x = s < 0 ? r.x0 + 0.2 : r.x1 - 0.2, zc = z0 + sl / 2;
-      shelf(kit, x, zc, -s * PI / 2, sl, 0.4, Math.min(2.0, room.h - 0.5), 4, pal);
-      kit.spot(`browse_${s < 0 ? 'l' : 'r'}`, 'shop', { x: x - s * 0.75, y: 0, z: zc }, s * PI / 2);
-    }
-    // a display table in the middle when there's room
-    const tz = z0 + sl / 2, tb = footprint(0, tz, 0, 1.2, 0.7);
-    if (r.x1 - r.x0 > 5 && sl > 2 && fits(kit, r, tb, 0.9)) {
-      table(kit, 0, tz, 1.2, 0.7);
-      for (let i = 0; i < 6; i++) kit.put('goods', -0.45 + i * 0.18, 0.76, tz + (kit.rng() - 0.5) * 0.3, kit.rng() * PI, [0.14, 0.1 + kit.rng() * 0.12, 0.14], tint(kit, pal));
-      kit.spot('browse_table', 'shop', { x: 0, y: 0, z: tz + 0.8 }, PI);
-    }
-  },
 
-  diner(kit, r, room, spec) {
-    const W = r.x1 - r.x0;
-    // back bar (kitchen pass) along the back wall, counter in front of it with stools
-    kit.add('metal', box(W, 0.95, 0.55, (r.x0 + r.x1) / 2, 0.475, r.z0 + 0.275)); kit.solid('backbar', (r.x0 + r.x1) / 2, r.z0 + 0.275, 0, W, 0.55, 0.95);
-    kit.add('metal', cyl(0.18, 0.55, r.x0 + 0.6, 0.95, r.z0 + 0.28, 10));
-    const len = Math.min(6, W - 1.6), cz = r.z0 + 0.55 + 0.9 + 0.3, cx = r.x1 - len / 2 - 0.2;
-    counter(kit, cx, cz, 0, len);
-    kit.spot('cook', 'work', { x: r.x0 + 0.6, y: 0, z: r.z0 + 0.95 }, PI);
-    kit.spot('waiter', 'serve', { x: cx, y: 0, z: cz - 0.65 }, 0);
-    const n = Math.floor((len - 0.2) / 0.75);
-    for (let i = 0; i < n; i++) stool(kit, `stool_${i}`, cx - len / 2 + 0.45 + i * 0.75, cz + 0.6, PI);
-    // booths along the side walls: bench, table, bench (along z)
-    const z0 = cz + 0.6 + 1.4, unit = 0.55 + 0.75 + 0.55 + 0.25; let k = 0;
-    for (const s of W > 5.2 ? [-1, 1] : [1]) {
-      for (let z = z0; z + unit - 0.25 <= r.z1; z += unit) {
-        const tx = s < 0 ? r.x0 + 0.6 : r.x1 - 0.6, tz = z + 0.55 + 0.375;
-        if (!fits(kit, r, footprint(tx, tz, 0, 1.2, unit - 0.25))) continue;
-        table(kit, tx, tz, 1.1, 0.75);
-        const a = bench(kit, tx, z + 0.275, 0, 1.2, 'fabric'), b = bench(kit, tx, z + unit - 0.25 - 0.275, PI, 1.2, 'fabric');
-        kit.spot(`booth_${k}_a`, 'sit', a.seat, 0, { furniture: a, from: s < 0 ? PI / 2 : -PI / 2 });
-        kit.spot(`booth_${k}_b`, 'sit', b.seat, PI, { furniture: b, from: s < 0 ? PI / 2 : -PI / 2 });
-        k++;
-      }
-    }
-  },
-
-  bar(kit, r, room, spec) {
-    const pal = spec.palette;
-    // bar along the left wall, back shelf of bottles behind it
-    const len = Math.min(r.z1 - r.z0 - 1.0, 7), bz = r.z0 + 1.0 + len / 2, bx = r.x0 + 0.4 + 0.8 + 0.3;
-    shelf(kit, r.x0 + 0.2, bz, PI / 2, len, 0.35, Math.min(2.1, room.h - 0.4), 4, pal);
-    counter(kit, bx, bz, PI / 2, len, 0.6, 1.08);
-    kit.spot('bartender', 'serve', { x: bx - 0.7, y: 0, z: bz }, PI / 2);
-    const n = Math.floor((len - 0.3) / 0.8);
-    for (let i = 0; i < n; i++) stool(kit, `bar_${i}`, bx + 0.62, bz - len / 2 + 0.5 + i * 0.8, -PI / 2, 'drink');
-    // stage in the back-right corner
-    const sw = Math.min(4, (r.x1 - r.x0) * 0.45), sd = Math.min(2.4, (r.z1 - r.z0) * 0.3), sh = 0.45;
-    const sx = r.x1 - sw / 2, sz = r.z0 + sd / 2;
-    kit.add('wood', box(sw, sh, sd, sx, sh / 2, sz)); kit.solid('stage', sx, sz, 0, sw, sd, sh);
-    kit.spot('stage', 'stand', { x: sx, y: sh, z: sz }, 0, { raised: true });
-    if (sw > 2.4) kit.spot('stage_2', 'stand', { x: sx - sw * 0.25, y: sh, z: sz - sd * 0.15 }, 0, { raised: true });
-    // round tables with chairs in the open floor
-    const x0 = bx + 0.62 + 0.9 + 0.9, z0 = sz + sd / 2 + 1.0; let k = 0;
-    for (let z = z0 + 0.45; z + 0.9 <= r.z1; z += 2.1) for (let x = x0; x + 0.9 <= r.x1; x += 2.1) {
-      if (!fits(kit, r, footprint(x, z, 0, 1.8, 1.8))) continue;
-      table(kit, x, z, 0.8, 0.8, true);
-      const seats = 2 + Math.floor(kit.rng() * 3); // 2-4
-      const order = [0, PI, PI / 2, -PI / 2];
-      for (let i = 0; i < seats; i++) { const h = order[i], f = fwd(h); chair(kit, `table_${k}_${i}`, x - f.x * 0.62, z - f.z * 0.62, h); }
-      k++;
-    }
-  },
-
-  office(kit, r, room, spec) {
-    const v = spec.variant || null;
-    // filing cabinets along the left wall from the back
-    const nc = Math.min(6, Math.floor((r.z1 - r.z0) * 0.5 / 0.55));
-    for (let i = 0; i < nc; i++) {
-      const z = r.z0 + 0.3 + i * 0.55;
-      kit.add('metal', box(0.6, 1.32, 0.5, r.x0 + 0.3, 0.66, z));
-      kit.add('trim', mergeGeometries([0.35, 0.75, 1.1].map((y) => box(0.02, 0.03, 0.18, r.x0 + 0.61, y, z))));
-      kit.solid('cabinet', r.x0 + 0.3, z, PI / 2, 0.5, 0.6, 1.32);
-    }
-    let z0 = r.z0 + 0.4, x0 = r.x0 + 0.6 + 1.0;
-    if (v === 'bank' || v === 'city_hall' || v === 'precinct') {
-      // a counter across the room, a gap at the left end; banks get a teller cage of bars on it
-      const cz = r.z0 + 2.6, len = r.x1 - x0, cx = x0 + len / 2;
-      counter(kit, cx, cz, 0, len, 0.6, 1.05);
-      const tellers = Math.max(1, Math.min(4, Math.floor(len / 1.6)));
-      const at = Array.from({ length: tellers }, (_, i) => x0 + (i + 0.5) * (len / tellers));
-      if (v === 'bank') {
-        const bars = []; const top = Math.min(2.3, room.h - 0.2);
-        for (let x = x0 + 0.05; x < x0 + len - 0.02; x += 0.12) if (!at.some((t) => Math.abs(t - x) < 0.3)) bars.push(cyl(0.012, top - 1.05, x, 1.05, cz, 4));
-        bars.push(box(len, 0.05, 0.05, cx, top, cz));
-        kit.add('metal', mergeGeometries(bars));
-        kit.add('metal', box(1.4, 2.0, 0.2, r.x1 - 1.0, 1.0, r.z0 + 0.1)); kit.solid('vault', r.x1 - 1.0, r.z0 + 0.1, 0, 1.4, 0.2, 2.0);
-      }
-      at.forEach((x, i) => {
-        kit.spot(`${v === 'bank' ? 'teller' : 'clerk'}_${i}`, 'serve', { x, y: 0, z: cz - 0.75 }, 0);
-        kit.spot(`window_${i}`, 'stand', { x, y: 0, z: cz + 0.8 }, PI);
-      });
-      z0 = cz + 0.3 + 1.6; x0 = r.x0 + 0.6 + 1.0;
-    }
-    // desks in rows, everyone facing the door; a chair behind each
-    let k = 0;
-    for (let z = z0 + 0.35; z + 0.35 + 0.95 <= r.z1 + 0.6; z += 2.3) for (let x = x0 + 0.7; x + 0.7 <= r.x1; x += 2.2) {
-      if (!fits(kit, r, footprint(x, z + 0.2, 0, 1.4, 1.4))) continue;
-      kit.add('wood', mergeGeometries([box(1.4, 0.04, 0.7, x, 0.74, z + 0.35), box(0.04, 0.72, 0.68, x - 0.68, 0.36, z + 0.35), box(0.04, 0.72, 0.68, x + 0.68, 0.36, z + 0.35), box(1.36, 0.5, 0.03, x, 0.45, z + 0.68)]));
-      kit.solid('desk', x, z + 0.35, 0, 1.4, 0.7, 0.76);
-      chair(kit, `desk_${k}`, x, z - 0.25, 0, 'work');
-      k++;
-    }
-    if (v === 'newspaper' && fits(kit, r, footprint(r.x1 - 1.0, r.z0 + 0.8, 0, 1.6, 1.2))) {
-      kit.add('metal', mergeGeometries([box(1.6, 1.3, 1.2, r.x1 - 1.0, 0.65, r.z0 + 0.8), cyl(0.35, 1.3, r.x1 - 1.0, 0.3, r.z0 + 0.8, 10)]));
-      kit.solid('press', r.x1 - 1.0, r.z0 + 0.8, 0, 1.6, 1.2, 1.6);
-      kit.spot('pressman', 'work', { x: r.x1 - 1.0, y: 0, z: r.z0 + 1.9 }, PI);
-    }
-  },
-
-  home(kit, r, room) {
-    const s = kit.rng() < 0.5 ? -1 : 1; // bed side
-    const bx = s < 0 ? r.x0 + 0.5 : r.x1 - 0.5, bz = r.z0 + 1.0;
-    kit.add('wood', mergeGeometries([box(1.0, 0.3, 2.0, bx, 0.15, bz), box(1.0, 0.9, 0.06, bx, 0.45, r.z0 + 0.03)]));
-    kit.add('fabric', mergeGeometries([box(0.94, 0.18, 1.9, bx, 0.39, bz + 0.03), box(0.6, 0.1, 0.3, bx, 0.53, r.z0 + 0.25)]));
-    const bed = kit.solid('bed', bx, bz, 0, 1.0, 2.0, 0.55, { seat: { x: bx, y: 0.5, z: bz } });
-    kit.spot('bed', 'sleep', bed.seat, 0, { furniture: bed });
-    // stove against the back wall on the other side, its pipe up to the ceiling
-    const sx = s < 0 ? r.x1 - 0.45 : r.x0 + 0.45, sz = r.z0 + 0.32;
-    kit.add('metal', mergeGeometries([box(0.75, 0.85, 0.6, sx, 0.425, sz), cyl(0.07, room.h - 0.85, sx, 0.85, sz - 0.15)]));
-    kit.solid('stove', sx, sz, 0, 0.75, 0.6, 0.85);
-    kit.spot('stove', 'work', { x: sx, y: 0, z: sz + 0.75 }, PI);
-    // table with two chairs, on the stove side toward the front
-    const tx = s < 0 ? r.x1 - 1.1 : r.x0 + 1.1, tz = Math.max(sz + 0.3 + 1.0 + 0.4, (r.z0 + r.z1) / 2 + 0.2);
-    if (fits(kit, r, footprint(tx, tz, 0, 2.2, 0.8), 0.15)) {
-      table(kit, tx, tz, 0.8, 0.8);
-      chair(kit, 'table_a', tx - 0.62, tz, PI / 2); chair(kit, 'table_b', tx + 0.62, tz, -PI / 2);
-    }
-    // a chest at the foot of the bed if it fits
-    const cz = bz + 1.0 + 0.3;
-    if (fits(kit, r, footprint(bx, cz, 0, 0.9, 0.45))) { kit.add('wood', box(0.9, 0.5, 0.45, bx, 0.25, cz)); kit.solid('chest', bx, cz, 0, 0.9, 0.45, 0.5); }
-    if (room.windowX != null) kit.spot('window', 'stand', { x: room.windowX, y: 0, z: room.iz - 0.55 }, 0);
-  },
-
-  church(kit, r, room) {
-    // altar and lectern at the back, an aisle runner, pews either side
-    const az = r.z0 + 1.3;
-    kit.add('trim', box(Math.min(3.4, r.x1 - r.x0 - 1), 0.04, 2.4, 0, 0.02, r.z0 + 1.2)); // chancel carpet (flat, walkable)
-    kit.add('wood', box(1.6, 1.0, 0.7, 0, 0.5, az)); kit.add('fabric', box(1.66, 0.02, 0.76, 0, 1.01, az));
-    kit.solid('altar', 0, az, 0, 1.6, 0.7, 1.0);
-    kit.spot('priest', 'stand', { x: 0, y: 0, z: az - 0.85 }, 0);
-    const lx = Math.min(1.9, r.x1 - 0.5);
-    kit.add('wood', box(0.5, 1.15, 0.4, lx, 0.575, az + 0.6)); kit.solid('lectern', lx, az + 0.6, 0, 0.5, 0.4, 1.15);
-    kit.add('fabric', box(1.1, 0.01, r.z1 - az - 0.4, 0, 0.005, (az + 0.4 + room.iz) / 2));
-    const aisle = 0.7, side = 0.65, pl = Math.min(4.5, room.ix - aisle - side);
-    if (pl < 1.2) return;
-    let row = 0;
-    for (let z = az + 0.35 + 1.4; z + 0.3 <= r.z1; z += 1.05, row++) for (const s of [-1, 1]) {
-      const x = s * (aisle + pl / 2);
-      const p = bench(kit, x, z, PI, pl, 'wood', 0.95); p.kind = 'pew';
-      const n = Math.max(1, Math.floor(pl / 0.65));
-      for (let i = 0; i < n; i++) kit.spot(`pew_${row}_${s < 0 ? 'l' : 'r'}_${i}`, 'pray', { x: x - pl / 2 + (i + 0.5) * (pl / n), y: 0.47, z }, PI, { furniture: p, from: PI });
-    }
-  },
-
-  workshop(kit, r, room, spec) {
-    const pal = spec.palette;
-    // work benches along both side walls
-    let k = 0;
-    for (const s of [-1, 1]) for (let z = r.z0 + 1.8; z + 1.0 <= r.z1; z += 2.6) {
-      const x = s < 0 ? r.x0 + 0.4 : r.x1 - 0.4, h = -s * PI / 2;
-      if (!fits(kit, r, footprint(x, z, h, 2.0, 0.8))) continue;
-      const g = mergeGeometries([box(2.0, 0.08, 0.8, 0, 0.86, 0), ...[[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => box(0.07, 0.82, 0.07, a * 0.92, 0.41, b * 0.35)), box(1.9, 0.04, 0.7, 0, 0.2, 0)]).rotateY(h).translate(x, 0, z);
-      kit.add('wood', g); kit.solid('bench', x, z, h, 2.0, 0.8, 0.9);
-      kit.add('metal', box(0.25, 0.2, 0.2, x - s * 0.1, 0.99, z + 0.5));
-      kit.spot(`bench_${k++}`, 'work', { x: x - s * 1.05, y: 0, z }, s * PI / 2);
-    }
-    // machinery blocks down the middle
-    const mx0 = r.x0 + 0.4 + 0.8 + 1.3, mx1 = r.x1 - 0.4 - 0.8 - 1.3; k = 0;
-    if (mx1 - mx0 > 1.0) for (let z = r.z0 + 2.0; z + 1.0 <= r.z1 - 0.6; z += 3.0) {
-      const sx = Math.min(mx1 - mx0, 1.2 + kit.rng() * 1.2), sz = 1.0 + kit.rng() * 0.8, hh = 1.0 + kit.rng() * 1.2, x = (mx0 + mx1) / 2;
-      if (!fits(kit, r, footprint(x, z + sz / 2, 0, sx, sz))) continue;
-      kit.add('metal', mergeGeometries([box(sx, hh, sz, x, hh / 2, z + sz / 2), cyl(0.5, 0.15, x + sx / 2 + 0.08, hh * 0.6 - 0.5, z + sz / 2, 12)]));
-      kit.solid('machine', x, z + sz / 2, 0, sx + 0.3, sz, hh);
-      kit.spot(`machine_${k++}`, 'work', { x, y: 0, z: z + sz + 0.55 }, PI);
-    }
-    // crate stacks in the back corners
-    for (const s of [-1, 1]) {
-      const cx = s < 0 ? r.x0 + 0.55 : r.x1 - 0.55, cz = r.z0 + 0.55;
-      const n = 1 + Math.floor(kit.rng() * 3);
-      for (let i = 0; i < n; i++) { const e = 0.85 - i * 0.08; kit.put('crate', cx + (kit.rng() - 0.5) * 0.06, i * 0.85 - i * 0.04 * (i ? 1 : 0), cz, (kit.rng() - 0.5) * 0.2, [e, 0.8, e], tint(kit, pal)); }
-      if (fits(kit, r, footprint(cx + s * -1.0, cz, 0, 0.8, 0.8))) { kit.put('crate', cx - s * 1.0, 0, cz, 0.1, [0.7, 0.7, 0.7], tint(kit, pal)); kit.solid('crate', cx - s * 1.0, cz, 0, 0.8, 0.8, 0.7); }
-      kit.solid('crates', cx, cz, 0, 1.0, 1.0, n * 0.8);
-    }
-    kit.spot('foreman', 'stand', { x: 0, y: 0, z: r.z1 - 0.2 }, PI);
-  },
-};
+/**
+ * The toolkit a kind's layout gets as T: layout(kit, region, room, spec, T).
+ * - kit: add(slot, geometry) merges a static piece; put(template, x, y, z, heading, scale?, color?) places an instance
+ *   of a template (chair, stool, lamp, goods, crate); solid(kind, x, z, heading, sx, sz, top, extra?) records a
+ *   furniture footprint (kind is what defaultVerbs() offers verbs for); spot(name, verb, at, heading, opts?) asks for
+ *   a named spot; rng() is the room's seeded random.
+ * - region {x0, x1, z0, z1}: where furniture may go (door zone and stairwell cut out). room: {w, d, h, ix, iz, door,
+ *   windowX}. spec: the buildInterior spec (variant, palette, ...).
+ * - T: geometry (box, cyl, merge), pieces (counter, shelf, table, chair, stool, bench: each records its furniture and
+ *   chair/stool ask for a sit spot), placement checks (fits, footprint), fwd(heading), tint(kit, palette), PI.
+ */
+export const TOOLKIT = Object.freeze({ box, cyl, merge: mergeGeometries, counter, shelf, table, chair, stool, bench, fits, footprint, fwd, tint, PI });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Shell: walls with openings, floor, ceiling, windows, stairs.
@@ -479,13 +284,15 @@ function resolveSpots(kit, room, bounds) {
 // ---------------------------------------------------------------------------------------------------------------
 
 /**
- * Build a room. kind: one of INTERIOR.kinds. spec: { w, d, h, floors?, variant?, doorX?, windows?, windowSides?,
+ * Build a room. kind: one of INTERIOR.kinds (or of opts.kinds: { name: { layout, ... } } to use kinds that aren't
+ * registered). spec: { w, d, h, floors?, variant?, doorX?, windows?, windowSides?,
  * palette?: [hex] instance tints for goods and crates, style?: tokens kept on group.userData, device?: 'phone'|'desktop' }.
  * materials: { [slot]: THREE.Material, default? }. rng: () => [0,1) or a seed.
  * Returns { group, bounds: [rect], door, spots, lights, furniture, stats }.
  */
-export function buildInterior(kind, spec = {}, materials = {}, rng = 1) {
-  if (!LAYOUTS[kind]) throw new Error(`unknown interior kind: ${kind} (one of ${INTERIOR.kinds.join(', ')})`);
+export function buildInterior(kind, spec = {}, materials = {}, rng = 1, opts = {}) {
+  const kinds = opts.kinds || CONTENT.interiors, K = kinds[kind];
+  if (!K) throw new Error(`unknown interior kind: ${kind} (one of ${Object.keys(kinds).join(', ')})`);
   const R = typeof rng === 'function' ? rng : seededRng(rng);
   const C = INTERIOR, t = C.wall;
   const w = Math.max(C.min.w, spec.w ?? 8), d = Math.max(C.min.d, spec.d ?? 10), h = Math.max(C.min.h, spec.h ?? 3.2);
@@ -516,9 +323,8 @@ export function buildInterior(kind, spec = {}, materials = {}, rng = 1) {
   const floor = new THREE.Mesh(box(w, 0.1, d, 0, -0.05, 0), mat('floor')); floor.name = 'floor'; floor.receiveShadow = true; group.add(floor);
   const ceil = stair ? mergeGeometries([box(w - S.w - t, 0.1, d, -(S.w + t) / 2, h + 0.05, 0), box(S.w + t, 0.1, d / 2 - stair.z1, ix - S.w / 2 + t / 2, h + 0.05, (stair.z1 + d / 2) / 2)]) : box(w, 0.1, d, 0, h + 0.05, 0);
   const ceiling = new THREE.Mesh(ceil, mat('ceiling')); ceiling.name = 'ceiling'; group.add(ceiling);
-  const sides = spec.windowSides || (kind === 'church' ? ['left', 'right'] : kind === 'workshop' ? ['front', 'left', 'right'] : ['front']);
-  const win = { ...C.window, top: Math.min(C.window.top, h - 0.3) }, winBlocks = [];
-  if (kind === 'church') { win.sill = 1.2; win.top = Math.min(h - 0.3, 3.6); win.w = 0.8; }
+  const sides = spec.windowSides || K.windowSides || C.windowSides;
+  const win = { ...C.window, ...(K.window || {}), top: Math.min(K.window?.top ?? C.window.top, h - 0.3) }, winBlocks = [];
   const wallDefs = {
     front: { len: w, at: [0, d / 2 - t / 2], rot: 0, door: { u: doorX, w: doorW } },
     back: { len: w, at: [0, -d / 2 + t / 2], rot: PI },
@@ -547,7 +353,7 @@ export function buildInterior(kind, spec = {}, materials = {}, rng = 1) {
 
   // furniture region: inside the walls, minus the door zone at the front and the stairwell
   const region = { x0: -ix, x1: stair ? stair.x0 - 0.1 : ix, z0: -iz, z1: iz - C.doorClear };
-  LAYOUTS[kind](kit, region, room, spec);
+  K.layout(kit, region, room, spec, TOOLKIT);
   const lightList = lights(kit, room, device);
 
   // emit merged statics, then instanced templates

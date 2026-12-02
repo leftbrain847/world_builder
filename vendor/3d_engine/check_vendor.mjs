@@ -1,4 +1,4 @@
-// Verify a vendored copy of the engine against the manifest in its VERSION.json:
+// Verify a vendored copy of the engine (its src files and kits/) against the manifest in its VERSION.json:
 //   node scripts/check_vendor.mjs <game repo path | vendored folder> [folder=vendor/3d_engine]
 // Exit 0 when every file matches its sha256 and nothing was added or removed; 1 with the list of problems otherwise.
 // vendor.mjs copies this file into the vendored folder too, so a game's own tests can run it without this repo:

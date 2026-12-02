@@ -1,0 +1,15 @@
+{
+  "$comment": "A clapboard church: one tall floor, the gable to the street, tall windows down both sides.",
+  "kind": "building", "version": 1, "id": "first_church", "name": "First Church", "seed": 1909,
+  "footprint": { "w": 10, "d": 18 },
+  "floors": 1, "ground_height": 6.5, "floor_height": 3.2,
+  "wall": "clapboard", "trim": "white",
+  "roof": { "shape": "gable", "pitch": 45, "ridge": "along", "parapet": 0, "overhang": 0.4, "color": "charcoal" },
+  "facade": {
+    "bays": 3, "side_bays": 5, "back_windows": false, "window_style": "tall", "storefront": false, "cornice": "simple",
+    "door_side": "front", "door_bay": 2, "door_width": 1.6,
+    "awning": { "on": false, "color": "white", "stripe": "white", "depth": 1.0 },
+    "sign": { "text": "", "color": "black", "board": "white" }
+  },
+  "interior": { "kind": "church", "variant": "none" }
+}

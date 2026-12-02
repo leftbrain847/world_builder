@@ -1,0 +1,15 @@
+{
+  "$comment": "A five-storey brick tenement with a shop on the ground floor, blank party walls on the sides.",
+  "kind": "building", "version": 1, "id": "elm_street_tenement", "name": "Elm Street Tenement", "seed": 1924,
+  "footprint": { "w": 8, "d": 18 },
+  "floors": 5, "ground_height": 4.0, "floor_height": 3.0,
+  "wall": "brick", "trim": "cream",
+  "roof": { "shape": "flat", "pitch": 30, "ridge": "across", "parapet": 0.6, "overhang": 0, "color": "tar" },
+  "facade": {
+    "bays": 4, "side_bays": 0, "back_windows": true, "window_style": "sash", "storefront": true, "cornice": "bracketed",
+    "door_side": "front", "door_bay": 1, "door_width": 1.0,
+    "awning": { "on": true, "color": "forest", "stripe": "cream", "depth": 1.4 },
+    "sign": { "text": "GROCERY", "color": "gold", "board": "forest" }
+  },
+  "interior": { "kind": "shop", "variant": "none" }
+}

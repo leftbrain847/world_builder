@@ -1,0 +1,14 @@
+{
+  "$comment": "The 1924 kit's presets: file names in this folder per spec kind, in menu order. The studio lists them.",
+  "building": [
+    "bank",
+    "diner",
+    "tenement",
+    "church",
+    "warehouse"
+  ],
+  "town": [
+    "main_street",
+    "crossroads"
+  ]
+}
