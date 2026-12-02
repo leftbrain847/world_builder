@@ -12,6 +12,7 @@ import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.j
 import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
 import { buildRoom } from './interior_view.js';
 import { createTalks, talkSpot, BODY } from './body_map.js';
+import { createRide } from './street_ride.js'; // vehicles, traffic and ladders
 import { interiorSpecOf, assignSpots, activityOf, exitPoint, doorWalkedInto, walkingOut, roomPath, nearestFree, roomCamera, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from './interior_plan.js';
 
 /** Day and night on the street (the town's own lights come from town.js; this is the sky and the frame). */
@@ -48,7 +49,7 @@ const angleTo = (h, want) => { let d = want - h; d = Math.atan2(Math.sin(d), Mat
 /**
  * Mount the live street into host. o: { base, world: () => the world, being (who to follow first), mode, streetsX,
  * streetsY, short (place key -> sign name), timeScale, hour, onReady, onPick(id, {inside}), onDoor({place, x, z, inside}),
- * onInside(place or null), onMoved(state), onLost }. Returns the controller (setMode, follow, select, setGait, walkTo,
+ * onInside(place or null), onMoved(state), onLost, onThing({kind, id, title, verbs}) (a vehicle or ladder tapped) }. Returns the controller (setMode, follow, select, setGait, walkTo,
  * goIn, enter, leave, ...).
  */
 export async function mountStreet(host, o) {
@@ -73,7 +74,7 @@ export async function mountStreet(host, o) {
     const fog = new THREE.FogExp2(STREET.fog.color, STREET.fog.density); scene.fog = fog;
     const M = townMaterials(streetMaterials(aniso), aniso, { glass: STREET.glass });
     const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
-    const T = await buildTown(W0, plan, M, { base, gl, short: o.short, propGrid: 0 });
+    const T = await buildTown(W0, plan, M, { base, gl, short: o.short, propGrid: 0, parked: false });
     scene.add(T.group);
     const mid = { x: plan.W * plan.U / 2, z: plan.H * plan.U / 2 };
     { // far hills and the plain under them
@@ -113,6 +114,7 @@ export async function mountStreet(host, o) {
     const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
     const rig = createRig(); rig.setMode(o.mode === 'pov' ? 'pov' : o.mode === 'explore' ? 'explore' : 'behind');
+    const ride = createRide({ plan, walkers, parent: scene, M, rig, target: () => target, onThing: o.onThing, onChange: () => onMoved?.(state()), walkTo: (x, z) => walkTo(x, z), pin: (x, y, z) => { pin.position.set(x, y, z); pin.visible = x != null; } });
     let picked = null;
     let inside = null, goingIn = null, fading = false, cur = scene; // the room you're in (see enterNow), a door you're walking to go in by
     const controlled = () => (inside ? inside.me : rig.mode === 'explore' ? explorer : target.agent);
@@ -172,6 +174,7 @@ export async function mountStreet(host, o) {
       if (inside) { tapInside(ndc); return; }
       const who = pickColumn(cam, shown.filter((s) => !(rig.mode === 'pov' && s.w === target)), ndc);
       if (who) { onPick?.(who.w.id); return; }
+      if (rig.mode !== 'explore' && ride.tap(cam, ndc)) return;
       const door = pickColumn(cam, doorItems, ndc);
       if (door) { const p = o.world().places.find((q) => q.id === door.d.placeId); if (p) { onDoor?.({ place: { id: p.id, name: p.name }, x: door.d.sx, z: door.d.sz }); return; } }
       const g = pickGround(cam, ndc, plan.C.road.curb * 0.5);
@@ -180,6 +183,7 @@ export async function mountStreet(host, o) {
     /** Send whoever you're moving to (x, z): round the buildings, along the streets. The explorer jumps there. */
     function walkTo(x, z, gait) {
       if (inside) { walkInside(x, z, gait); return; }
+      if (rig.mode !== 'explore' && ride.walkTo(x, z, gait)) return;
       if (rig.mode === 'explore') {
         const q = clampOut(plan, x, z), s = nearestWalkable(plan, q.x, q.z);
         explorer.heading = Math.atan2(s.x - explorer.x, s.z - explorer.z) - rig.yaw; explorer.x = s.x; explorer.z = s.z; explorer.dest = null; rig.snap(); return;
@@ -367,7 +371,7 @@ export async function mountStreet(host, o) {
       walkTo(pp.door.sx, pp.door.sz, 'walk'); goingIn = id; return true;
     }
 
-    const state = () => { const a = controlled(); return { gait: a.gait, going: !!a.dest || a.cruise, mode: rig.mode, inside: inside ? inside.id : null, seated: !!inside?.seat }; };
+    const state = () => { const a = controlled(); return { gait: a.gait, going: !!a.dest || a.cruise, mode: rig.mode, inside: inside ? inside.id : null, seated: !!inside?.seat, ...ride.state }; };
     const ro = new ResizeObserver(() => { if (!W() || !H()) return; renderer.setSize(W(), H()); comp.setSize(W(), H()); cam.aspect = W() / H(); cam.updateProjectionMatrix(); }); ro.observe(host);
     // keep the camera out of buildings: from the person it looks at toward where it wants to be, stop before any wall
     let tp = { x: 0, y: 0, z: 0, heading: 0 };
@@ -387,17 +391,19 @@ export async function mountStreet(host, o) {
     function frame(now) {
       if (!alive) return;
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      if (!inside) ride.warm(); // the traffic's lanes are built a slice a frame until done
       if (!paused) {
         const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it
         if (sdt > 0) {
           sclock += sdt;
           if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); talks.sync(o.world(), sclock); if (inside) syncInside(); else talkOut(); }
           const { done, mine } = walkers.step(sdt, inside ? [] : [explorer]);
+          if (!inside) ride.step(sdt, cam.position);
           if (inside) { if (stepInside(sdt)) { pin.visible = false; onMoved?.(state()); } }
           else {
             if (mine || (done.has(explorer) && rig.mode === 'explore')) { pin.visible = false; onMoved?.(state()); }
             if (mine && goingIn != null) enter(goingIn);
-            else if (!fading && (rig.mode === 'explore' || target.ctl)) { const into = doorWalkedInto(plan.doors, controlled()); if (into != null) enter(into); } // only someone you're moving
+            else if (!fading && (rig.mode === 'explore' || (target.ctl && !ride.aloft))) { const into = doorWalkedInto(plan.doors, controlled()); if (into != null) enter(into); } // only someone you're moving
           }
         }
         if (inside) {
@@ -416,7 +422,7 @@ export async function mountStreet(host, o) {
           raf = requestAnimationFrame(frame); return;
         }
         const ta = rig.mode === 'explore' ? explorer : target.agent;
-        tp = { x: ta.x, y: T.onTop(ta.x, ta.z), z: ta.z, heading: ta.heading };
+        tp = (rig.mode !== 'explore' && ride.camTarget()) || { x: ta.x, y: T.onTop(ta.x, ta.z), z: ta.z, heading: ta.heading };
         const f = rig.update(tp, dt, clamp);
         cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
         const fov = rig.fov(STREET.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
@@ -446,8 +452,8 @@ export async function mountStreet(host, o) {
           const settled = b.at != null && b.at === b.goal && still(w), pl = settled ? placeAt(b.at) : null;
           const ctx = { activity: pl ? activityOf(b, pl, hour) : null, place: pl ? placeOf(plan, pl.id)?.key : null, talk: tk && (with_ || tk.with == null) ? tk : null };
           const lookAt = with_ ? headOf(with_) : (w.id !== youId && youHead && Math.hypot(youHead.x - a.x, youHead.z - a.z) < BODY.look.player ? youHead : null);
-          items.push({ b, x: a.x, y, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), ctx, lookAt, d });
-          shown.push({ w, x: a.x, y, z: a.z });
+          const it = ride.dress({ b, x: a.x, y, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), ctx, lookAt, d }, w); // a driver or climber is placed by the ride
+          items.push(it); shown.push({ w, x: it.x, y: it.y, z: it.z });
         }
         items.sort((p, q) => p.d - q.d);
         crowd.draw(items, small ? STREET.near.small : STREET.near.big, sdt, now);
@@ -466,6 +472,7 @@ export async function mountStreet(host, o) {
       get following() { return target.id; },
       /** 'behind' | 'pov' | 'explore' (Explore starts a step behind the person the camera is with) */
       setMode(m) {
+        if (!inside) m = ride.mode(m); // aboard a vehicle, Behind is the vehicle chase
         if (m === rig.mode) return;
         if (inside) { // in a room: the same spot, another camera; your person comes in with you when you stop exploring
           if (m !== 'explore' && !inside.body) { walkers.hold(true); inside.body = true; inside.folk.delete(target.id); }
@@ -494,6 +501,7 @@ export async function mountStreet(host, o) {
       has(id) { const b = B(id); return !!b && !b.gone; },
       /** Walk, Run or Stop for whoever you're moving (the followed person, or the explorer). Walk/Run with nowhere to go keeps going ahead. */
       setGait(g) {
+        if (!inside && rig.mode !== 'explore' && ride.aboard) { if (g === 'stop') ride.stop(); onMoved?.(state()); return; } // in a vehicle: Stop brakes
         if (inside) { const me = inside.me; if (g !== 'stop') standUp(); setGait(me, g); if (g !== 'stop' && !me.dest) me.cruise = true; if (g === 'stop') { me.cruise = false; inside.mx.route = null; } }
         else if (rig.mode === 'explore') { setGait(explorer, g); if (g !== 'stop' && !explorer.dest) explorer.cruise = true; if (g === 'stop') explorer.cruise = false; }
         else walkers.gait(g);
@@ -502,6 +510,10 @@ export async function mountStreet(host, o) {
       },
       walkTo,
       goIn,
+      /** A verb from a vehicle's or a ladder's menu (onThing): drive, ride, get_out, climb. */
+      act: (kind, id, verb) => ride.act(kind, id, verb),
+      /** The pedal and steering pad while driving: throttle, steer -1..1. */
+      pad: (throttle, steer) => ride.pad(throttle, steer),
       /** Go into a place now (behind a fade); leave by its door. */
       enter(id) { if (!inside) enter(id); },
       leave() { if (inside) leave(); },
@@ -513,7 +525,7 @@ export async function mountStreet(host, o) {
       get state() { return state(); },
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
-      debug: { plan, walkers, talks, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+      debug: { plan, walkers, talks, ride, scene, cam, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
         body: (id) => crowd.bodyOf(id),
         joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
@@ -527,7 +539,7 @@ export async function mountStreet(host, o) {
         /** the free seats you could take now (names) */
         freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
         put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
-      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
+      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
 }

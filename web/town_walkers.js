@@ -9,6 +9,9 @@
 import { makeAgent, goTo, setGait, step } from '../vendor/3d_engine/nav.js';
 import { placeOf, findPath, nearestWalkable, clampOut, streetSpot, destOf } from './town_plan.js';
 
+/** Off the street's ground: climbing a ladder, up on a roof (level > 0) or seated in a vehicle. Not pushed out of walls, not re-routed by the sim. */
+export const aloft = (a) => !!(a.climb || a.seated || (a.level ?? 0) > 0);
+
 export const WALK = {
   hurry: 1.5, // pace of a walker whose sim self is already at the destination
   popDist: 45, // m: such a walker this far from the camera is simply there
@@ -62,7 +65,7 @@ export function createWalkers(plan, world, o = {}) {
         const w = all.get(b.id);
         if (b.gone) { if (w && w !== target) all.delete(b.id); continue; }
         if (!w) { add(b); continue; }
-        if (w.hold) continue; // gone indoors with you: the room moves them until you come out
+        if (w.hold || aloft(w.agent)) continue; // gone indoors with you (the room moves them), or up a ladder, on a roof or in a vehicle (you're moving them)
         if (w.ctl) { // you're moving them; once they stand idle, the sim's next errand takes them back
           if (b.goal === w.goal || w.route || w.agent.dest || w.agent.cruise) continue;
           w.ctl = false;
@@ -84,7 +87,7 @@ export function createWalkers(plan, world, o = {}) {
       const out = [...all.values()].filter((w) => w.inside == null && !w.hold);
       const done = new Set(step([...out.map((w) => w.agent), ...extra], dt, plan.bounds));
       let mine = false;
-      for (const w of out) { const a = w.agent; if (!a.fixed) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
+      for (const w of out) { const a = w.agent; if (!a.fixed && !aloft(a)) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
       for (const a of extra) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; }
       return { done, mine };
     },

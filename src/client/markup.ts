@@ -28,6 +28,7 @@ export const MARKUP = `
       <div id="gait" class="glass seg" role="group" aria-label="Movement" hidden><button data-g="walk" class="on" aria-pressed="true">Walk</button><button data-g="run" aria-pressed="false">Run</button><button data-g="stop" aria-pressed="false">Stop</button></div>
       <div id="lift" class="glass seg" role="group" aria-label="Height" hidden><button data-dir="1" aria-label="Rise">▲</button><button data-dir="-1" aria-label="Sink">▼</button></div>
       <div id="streetmenu" class="glass" role="dialog" aria-label="Choices" hidden></div>
+      <div id="pad" role="group" aria-label="Driving" hidden><div class="glass seg"><button data-steer="-1" aria-label="Steer left">◀</button><button data-steer="1" aria-label="Steer right">▶</button></div><div class="glass seg pedals"><button data-t="1" aria-label="Go">▲</button><button data-t="-1" aria-label="Brake, then reverse">▼</button></div></div>
       <div id="zoom" class="glass" hidden><button id="zin" aria-label="Zoom in">${ic('plus')}</button><button id="zout" aria-label="Zoom out">${ic('minus')}</button></div>
       <canvas id="map" aria-label="City map"></canvas>
       <div id="hint" class="glass">Tap anyone · hold and drag to move them</div>

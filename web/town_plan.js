@@ -33,7 +33,8 @@ export const TOWN = {
   margin: 2, // cells of walkable land kept round the map's edges
   grid: 1, // m: the walk grid's cell
   clearance: 0.4, // m that walkers keep from walls
-  cost: { walk: 1, road: 1.35, open: 1, land: 2.4 }, // route cost per metre: people keep to the sidewalks
+  cost: { walk: 1, road: 4, open: 1, land: 2.4 }, // route cost per metre: people keep to the sidewalks and cross the roads at the crossings
+  crosswalk: 2.4, // m: a zebra crossing's width, on each road just outside every crossroads
   camGap: 0.3, // m the camera keeps from walls
   door: { out: 0.25, stand: 1.6, halfWidth: 0.8, height: 2.6 }, // m: the door's tap target in front of the facade (half width, height), and the spot on the pavement where people stand to go in
   roomHeight: 10, // m: a footprint's height until the town builder sets it
@@ -93,7 +94,7 @@ export function doorAlong(kind, fw) {
 
 /**
  * The plan of the town. opts: { streetsX, streetsY } (map cells, as the 2D map draws them) and any TOWN overrides.
- * Returns roads, sidewalks, places (with facing, footprint and door), doors, and the walk grid.
+ * Returns roads, sidewalks, crosswalks, places (with facing, footprint and door), doors, and the walk grid.
  */
 export function makePlan(world, opts = {}) {
   const C = { ...TOWN, ...opts, road: { ...TOWN.road, ...(opts.road ?? {}) }, cost: { ...TOWN.cost, ...(opts.cost ?? {}) }, door: { ...TOWN.door, ...(opts.door ?? {}) } };
@@ -112,6 +113,15 @@ export function makePlan(world, opts = {}) {
   for (const cz of hz) for (const s of [-1, 1]) {
     const a = s < 0 ? cz - half - sw : cz + half, b = a + sw;
     for (const [x0, x1] of cutInterval(hx0, hx1, vx.map((cx) => [cx - half, cx + half]))) sidewalks.push([x0, a, x1, b]);
+  }
+  // zebra crossings: a strip across each road just outside every crossroads (people walk there at sidewalk cost)
+  const crosswalks = [];
+  for (const cx of vx) for (const cz of hz) {
+    if (cx < hx0) continue;
+    for (const s of [-1, 1]) {
+      const z0 = s < 0 ? cz - half - C.crosswalk : cz + half; crosswalks.push([cx - half, z0, cx + half, z0 + C.crosswalk]);
+      const x0 = s < 0 ? cx - half - C.crosswalk : cx + half; if (x0 >= hx0) crosswalks.push([x0, cz - half, x0 + C.crosswalk, cz + half]);
+    }
   }
   const open = new Set(C.open);
   const places = world.places.map((p) => {
@@ -139,7 +149,7 @@ export function makePlan(world, opts = {}) {
   });
   const footprints = places.filter((p) => p.footprint).map((p) => p.footprint);
   const doors = places.filter((p) => p.door).map((p) => p.door);
-  const plan = { C, U, W, H, roads, sidewalks, places, footprints, doors, bounds: { minX: -mg, minZ: -mg, maxX: (W + C.margin) * U, maxZ: (H + C.margin) * U } };
+  const plan = { C, U, W, H, roads, sidewalks, crosswalks, places, footprints, doors, bounds: { minX: -mg, minZ: -mg, maxX: (W + C.margin) * U, maxZ: (H + C.margin) * U } };
   plan.grid = makeGrid(plan, world);
   return plan;
 }
@@ -167,7 +177,7 @@ function makeGrid(plan, world) {
     let c = C.cost.land;
     if (plan.roads.some((r) => inRect(r, x, z))) c = C.cost.road;
     if (openRects.some((r) => inRect(r, x, z))) c = C.cost.open;
-    if (plan.sidewalks.some((r) => inRect(r, x, z)) || aprons.some((r) => inRect(r, x, z))) c = C.cost.walk;
+    if (plan.sidewalks.some((r) => inRect(r, x, z)) || aprons.some((r) => inRect(r, x, z)) || plan.crosswalks.some((r) => inRect(r, x, z))) c = C.cost.walk;
     if (water(x, z) && !openRects.some((r) => inRect(r, x, z))) c = 0;
     if (plan.footprints.some((f) => inRect(f.rect, x, z, C.clearance + g / 2))) c = 0; // the whole cell keeps its distance
     cost[j * nx + i] = c;
