@@ -35,13 +35,30 @@ test('every file the street loads exists', () => {
   }
 });
 
+// the animals (the cart's horse, web/street_horse.js): CC0, no textures, the clips the gaits play, small
+const HORSE_KB = 450; // the trimmed, quantized horse (.gltf + .bin + its phone .s.gltf) is about 380 KB
+test('the animals are there, play their gaits, need no WebAssembly and stay small', () => {
+  assert.deepEqual(manifest.animals, ['horse']);
+  for (const a of manifest.animals) {
+    const dir = join(DIR, 'animals', a), g = join(dir, `${a}.gltf`); assert.ok(existsSync(g), a);
+    const gltf = JSON.parse(readFileSync(g, 'utf8'));
+    for (const ext of ['EXT_meshopt_compression', 'KHR_draco_mesh_compression']) assert.ok(!(gltf.extensionsUsed ?? []).includes(ext), `${a} uses ${ext}`);
+    assert.ok(!(gltf.images ?? []).length, `${a} has images`);
+    for (const b of gltf.buffers) assert.ok(b.uri && !b.uri.startsWith('data:') && existsSync(join(dir, b.uri)), `${a}: ${b.uri}`);
+    for (const clip of ['walk', 'gallop', 'idle']) assert.ok(gltf.animations.some((x) => x.name === clip), `${a} has ${clip}`);
+    assert.equal(gltf.skins?.length, 1, `${a} is rigged`);
+    const kb = walk(dir).reduce((s, f) => s + statSync(f).size, 0) / 1e3; assert.ok(kb < HORSE_KB, `${a} is ${kb.toFixed(0)} KB, over ${HORSE_KB}`);
+  }
+});
+
 test(`the asset folder stays under ${BUDGET_MB} MB`, () => {
   const bytes = walk(DIR).reduce((s, f) => s + statSync(f).size, 0);
   assert.ok(bytes < BUDGET_MB * 1e6, `${(bytes / 1e6).toFixed(1)} MB`);
 });
 
 test('every asset is credited', () => {
-  for (const name of [...manifest.tex, ...manifest.props]) assert.ok(credits.includes(name), `${name} missing from CREDITS.md`);
+  for (const name of [...manifest.tex, ...manifest.props, ...manifest.animals]) assert.ok(credits.includes(name), `${name} missing from CREDITS.md`);
+  assert.match(credits, /Quaternius \(CC0\)/);
   const cast = readFileSync(new URL('../tools/street/cast.py', import.meta.url), 'utf8');
   for (const m of cast.matchAll(/(?:W|HAIR)\('([a-z0-9_]+\/)[a-z]+\/([A-Za-z0-9_-]+)\//g)) assert.ok(credits.includes(m[1] + m[2]), `${m[1]}${m[2]} missing from CREDITS.md`);
   assert.match(credits, /mocap\.cs\.cmu\.edu/);
@@ -67,7 +84,7 @@ test('the phone set is complete and small', () => {
     return [0, 0]; };
   const small = (f, max) => { assert.ok(existsSync(f), f); const [w, h] = dims(f); assert.ok(w > 0 && Math.max(w, h) <= max, `${f} is ${w}x${h}, over ${max}`); };
   for (const t of manifest.tex) for (const m of ['diff', 'nor', 'arm']) small(join(DIR, 'tex', t, 's', `${m}.jpg`), 512);
-  const gltfs = [...manifest.props.map((p) => join(DIR, 'models', p, `${p}_1k.s.gltf`)), ...manifest.people.map((p) => join(DIR, 'people', p, `${p}.s.gltf`))];
+  const gltfs = [...manifest.props.map((p) => join(DIR, 'models', p, `${p}_1k.s.gltf`)), ...manifest.people.map((p) => join(DIR, 'people', p, `${p}.s.gltf`)), ...manifest.animals.map((p) => join(DIR, 'animals', p, `${p}.s.gltf`))];
   for (const g of gltfs) {
     assert.ok(existsSync(g), g); const j = JSON.parse(readFileSync(g, 'utf8')); const base = join(g, '..');
     for (const b of j.buffers || []) assert.ok(existsSync(join(base, b.uri)), `${g}: ${b.uri}`);

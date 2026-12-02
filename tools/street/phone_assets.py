@@ -3,12 +3,13 @@ python3 tools/street/phone_assets.py public/street
   tex/<n>/s/{diff,nor,arm}.jpg          long side 512
   models/<n>/<n>_1k.s.gltf + textures/s/ long side 256 (same .bin)
   people/<n>/<n>.s.gltf + s/             long side 256 (same .bin)
+  animals/<n>/<n>.s.gltf + s/            long side 256 (same .bin)
 Re-run after the full-size assets change; tests/street_assets.test.mjs checks the set is complete.
 """
 import os, sys, json, glob
 import cv2
 
-SIZE = {'tex': 512, 'models': 256, 'people': 256}
+SIZE = {'tex': 512, 'models': 256, 'people': 256, 'animals': 256}
 root = sys.argv[1]
 
 def shrink(src, dst, size):
@@ -35,4 +36,7 @@ for p in sorted(glob.glob(f'{root}/models/*/*_1k.gltf')):
 for p in sorted(glob.glob(f'{root}/people/*/*.gltf')):
     if p.endswith('.s.gltf'): continue
     gltf_copy(p, p[:-5] + '.s.gltf', 's', SIZE['people'])
+for p in sorted(glob.glob(f'{root}/animals/*/*.gltf')):
+    if p.endswith('.s.gltf'): continue
+    gltf_copy(p, p[:-5] + '.s.gltf', 's', SIZE['animals'])
 print('phone set written')
