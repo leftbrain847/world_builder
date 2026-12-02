@@ -15,5 +15,6 @@ console.log(`seed=${seed} days=${days} beings=${st.beings.length} events=${st.ev
 console.log(counts);
 for (const e of big.slice(0, 40)) console.log(`d${Math.floor(e.t / TICKS_PER_DAY)} ${String(Math.floor((e.t % TICKS_PER_DAY) / 6)).padStart(2, '0')}h w${e.weight}  ${e.text}`);
 console.log('awareness', st.beings.reduce((m, b) => ((m[b.awareness] = (m[b.awareness] ?? 0) + 1), m), {}));
+console.log('forks', st.beings.reduce((m, b) => (b.fork ? ((m[b.fork] = (m[b.fork] ?? 0) + 1), m) : m), {}), '(no hand here: for partners and wary townsfolk, run tools/arc_probe.mjs)');
 console.log('movements', st.movements.map((m) => `${m.name} (${m.members.length})`));
 console.log('mayor', st.beings.find((b) => b.id === st.roles.mayor)?.name);
