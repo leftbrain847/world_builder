@@ -7,8 +7,8 @@ import { boomtown as lens } from '../lens/boomtown.js';
 import { temperOf } from '../lens/boomtown_rapport.js';
 import { arcProbe } from '../tools/arc_probe.mjs';
 
-const TRUSTING = { warmth: 0.85, curiosity: 0.85, nerve: 0.35, ambition: 0.3, piety: 0.3, honesty: 0.6 };
-const GUARDED = { warmth: 0.15, curiosity: 0.3, nerve: 0.85, ambition: 0.8, piety: 0.3, honesty: 0.6 };
+const TRUSTING = { warmth: 0.85, curiosity: 0.85, nerve: 0.35, ambition: 0.3, piety: 0.3, honesty: 0.6, intuition: 0.5 }; // intuition 0.5: a neutral x1 on rapport
+const GUARDED = { warmth: 0.15, curiosity: 0.3, nerve: 0.85, ambition: 0.8, piety: 0.3, honesty: 0.6, intuition: 0.5 };
 
 function world(seed = 'rapport') {
   const st = createWorld(lens, seed);
@@ -192,4 +192,52 @@ test('a long run with a scripted hand makes both partners and wary townsfolk', (
   for (let i = 0; i < 20 * TICKS_PER_DAY; i++) step(st, lens);
   assert.ok(st.beings.every((x) => !x.fork));
   assert.ok(beingById(st, st.beings[0].id));
+});
+
+// ---------------------------------------------------------------- intuition (J, PR #56): how keenly someone senses the hand
+test('intuition is a trait of everyone, from the seed', () => {
+  const a = createWorld(lens, 'intu'), c = createWorld(lens, 'intu'), d = createWorld(lens, 'intu-2');
+  assert.ok(a.beings.every((b) => b.traits.intuition >= 0 && b.traits.intuition <= 1));
+  assert.deepEqual(a.beings.map((b) => b.traits.intuition), c.beings.map((b) => b.traits.intuition));
+  assert.notDeepEqual(a.beings.map((b) => b.traits.intuition), d.beings.map((b) => b.traits.intuition));
+  assert.ok(new Set(a.beings.map((b) => b.traits.intuition)).size > 10, 'intuition varies across the city');
+});
+
+test('higher intuition reaches either fork sooner under the same touches', () => {
+  const dayOfFork = (intuition, good) => {
+    const { st, b } = world('keen');
+    Object.assign(b.traits, TRUSTING, { intuition });
+    if (!good) lived(b);
+    let day = null;
+    drive(st, b, good, 60, (s, x) => { if (x.fork && day == null) day = s.tick / TICKS_PER_DAY; });
+    return day ?? Infinity;
+  };
+  for (const good of [true, false]) {
+    const keen = dayOfFork(0.95, good), dull = dayOfFork(0.1, good);
+    assert.ok(keen < dull, `${good ? 'kind' : 'harsh'}: keen day ${keen}, oblivious day ${dull}`);
+  }
+});
+
+test('intuition scales how far a touch moves rapport, both ways', () => {
+  const touch = (intuition, amount) => {
+    const { st, b } = world();
+    Object.assign(b.traits, TRUSTING, { intuition });
+    applyNudge(st, lens, { id: 1, t: st.tick, type: 'fortune', being: b.id, amount });
+    return b.rapport;
+  };
+  assert.ok(touch(0.9, 40) > touch(0.1, 40) * 2);
+  assert.ok(-touch(0.9, -25) > -touch(0.1, -25) * 2);
+});
+
+test('stoic softens hurt for mood but not for rapport', () => {
+  const hurt = (stoic) => {
+    const { st, b } = world();
+    Object.assign(b.traits, TRUSTING);
+    b.mods.stoic = stoic;
+    applyNudge(st, lens, { id: 1, t: st.tick, type: 'fortune', being: b.id, amount: -25 });
+    return { rapport: b.rapport, mood: b.memories.find((m) => m.kind === 'loss').valence };
+  };
+  const plain = hurt(0), steady = hurt(0.6);
+  assert.equal(steady.rapport, plain.rapport);
+  assert.ok(steady.mood > plain.mood, 'stoic still softens the memory');
 });

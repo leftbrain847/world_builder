@@ -30,6 +30,8 @@ export const RAPPORT = {
     bad: { base: 0.6, nerve: 0.5, ambition: 0.3, warmth: -0.4, curiosity: -0.2 },
     floor: 0.15,
   },
+  // intuition: how keenly they sense the hand at all, so how hard any touch lands, both ways
+  sense: { trait: 'intuition', base: 0.5, weight: 1 },
   ask: { hour: 19, chance: 0.35, days: 2, weight: 2.5 }, // partners ask a favour now and then, in the evening
 };
 
@@ -39,6 +41,8 @@ export function temperOf(b, good, R = RAPPORT) {
   for (const k in T) if (k !== 'base') m += T[k] * (b.traits[k] ?? 0.5);
   return Math.max(R.temper.floor, m);
 }
+
+export const senseOf = (b, R = RAPPORT) => R.sense.base + R.sense.weight * (b.traits[R.sense.trait] ?? 0.5);
 
 function movedScore(st, api, b, p, R) {
   const N = R.needs, props = p.props ?? [];
@@ -63,7 +67,7 @@ export function onNudgeOutcome(st, api, b, signal, ctx, R = RAPPORT) {
   else if (signal === 'rumor') raw = ctx.claim === 'crook' ? R.touch.rumorBad : R.touch.rumorGood;
   else raw = R.touch[signal] ?? 0;
   raw += keepAsk(st, api, b, signal, ctx, R);
-  return raw ? raw * temperOf(b, raw > 0, R) : 0;
+  return raw ? raw * temperOf(b, raw > 0, R) * senseOf(b, R) : 0;
 }
 
 // ---------------------------------------------------------------- asks: partners seek the hand out

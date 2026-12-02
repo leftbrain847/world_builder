@@ -97,7 +97,7 @@ export const boomtown = {
     const trait = () => Math.round((r() * 0.6 + r() * 0.4) * 100) / 100;
     for (const [job, wk, count, , , homes] of JOBS) {
       for (let i = 0; i < count; i++) {
-        const traits = { ambition: trait(), warmth: trait(), nerve: trait(), honesty: trait(), piety: trait(), curiosity: trait() };
+        const traits = { ambition: trait(), warmth: trait(), nerve: trait(), honesty: trait(), piety: trait(), curiosity: trait(), intuition: trait() }; // intuition: how keenly they sense the hand
         if (job === 'preacher') traits.piety = 0.85 + r() * 0.15;
         if (job === 'reporter') traits.curiosity = Math.max(traits.curiosity, 0.6);
         const home = byKey[api.pick(st, homes)].id;
@@ -254,7 +254,7 @@ export const boomtown = {
       const ex = () => (r() < 0.5 ? r() * 0.25 : 0.75 + r() * 0.25);
       const b = api.addBeing(st, {
         name: `${api.pick(st, FIRST)} ${api.pick(st, LAST)}`, age: 22 + Math.floor(r() * 35), job: 'drifter', work: null,
-        home: api.pick(st, homes).id, traits: { ambition: ex(), warmth: ex(), nerve: ex(), honesty: ex(), piety: ex(), curiosity: ex() },
+        home: api.pick(st, homes).id, traits: { ambition: ex(), warmth: ex(), nerve: ex(), honesty: ex(), piety: ex(), curiosity: ex(), intuition: ex() },
         cash: 30 + Math.floor(r() * 120), tags: ['stranger'],
       });
       b.x = yard.x + 2; b.y = yard.y + 2; b.at = yard.id; b.goal = yard.id; b.lockUntil = st.tick + 4;

@@ -40,7 +40,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   const RUNGS = ['Looping', 'Remembering', 'Reflecting', 'Noticing']; // the top rung is a fork, decided by rapport with the hand
   const FORKS = { partner: 'Partnering', wary: 'Wary' };
   const rungName = (b) => (b.awareness >= 4 ? FORKS[b.fork] ?? RUNGS[3] : RUNGS[b.awareness]);
-  const TRAITS = ['ambition', 'warmth', 'nerve', 'honesty', 'piety', 'curiosity'];
+  const TRAITS = ['ambition', 'warmth', 'nerve', 'honesty', 'piety', 'curiosity', 'intuition'];
   const GROUP = {
     dockworker: '#e4573d', hand: '#e4573d', railman: '#e4573d', ironworker: '#e4573d',
     clerk: '#3d7be0', banker: '#3d7be0', reporter: '#3d7be0', patrolman: '#1f3f8f',
