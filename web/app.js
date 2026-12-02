@@ -219,7 +219,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       inspector = openInspector({
         base: `${import.meta.env.BASE_URL}street/`, world: () => world, id, street: () => street,
         people: () => world.beings.filter((x) => !x.gone && x.age >= world.tuning.life.adultAge).map((x) => ({ id: x.id, name: x.name })).sort((a, b) => a.name.localeCompare(b.name)),
-        inPlace: (who) => { const b = B(who); if (!b) return false; select('being', who); setView('behind', b); street?.follow(who); street?.select(who); return true; },
+        inPlace: (who) => { const b = B(who); if (!b) return false; if (!$('#intro').hidden) { $('#intro').hidden = true; setSpeed(1); } select('being', who); setView('behind', b); street?.follow(who); street?.select(who); return true; },
         stage: () => street?.setPaused(true),
         onClose: () => { inspector = null; street?.setPaused(viewMode === 'city'); },
       });
