@@ -116,7 +116,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
         else { const room = lg.ahead - hipAhead - S.knee; if (h > room) { h = Math.max(S.minReach * L, room); drop = Math.sqrt(Math.max(0, L * L - h * h)); } }
       }
       aim(u, l, dir.copy(F).multiplyScalar(h).addScaledVector(DOWN, drop).normalize().clone());
-      const kneeY = v3.y - drop - it.y;
+      const kneeY = v3.y - drop - (it.floor ?? it.y); // above the floor the feet rest on (a vehicle's is above the street)
       let shin;
       if (kneeY >= Sh) shin = F.clone().multiplyScalar(lg && !lg.open && Number.isFinite(lg.ahead) ? 0 : S.shin[0]).add(DOWN).normalize();
       else { const v = Math.max(0, kneeY - S.floor), back = Math.sqrt(Math.max(0, Sh * Sh - v * v)); shin = F.clone().multiplyScalar(-back).addScaledVector(DOWN, v).normalize(); }
@@ -131,6 +131,14 @@ export function createBodies(parent, C = BODY, P = POSE) {
       const b = n.bones; wp(b.hips, v1);
       n.root.position.y += (it.y + it.sit + P.sit.hip * it.sc - v1.y) * w; n.root.updateMatrixWorld(true);
       weighted(n, LEGS, w, () => sitLegs(n, it));
+    },
+    // both hands to it.grip ({ l, r }, world points: a steering wheel's rim, the reins), elbows down and out
+    grip(n, it, w) {
+      const b = n.bones, g = it.grip; if (!g) return;
+      weighted(n, ARMS, w, () => {
+        ik(b.la, b.lfa, b.lh, v3.set(g.l.x, g.l.y, g.l.z).clone(), dir.copy(R).multiplyScalar(-0.6).addScaledVector(DOWN, 1).normalize().clone());
+        ik(b.ra, b.rfa, b.rh, v3.set(g.r.x, g.r.y, g.r.z).clone(), dir.copy(R).multiplyScalar(0.6).addScaledVector(DOWN, 1).normalize().clone());
+      });
     },
     // kneeling just ahead of the seat: thighs down, shins back along the floor, a small bow
     kneel(n, it, w) {
@@ -383,7 +391,7 @@ export function createBodies(parent, C = BODY, P = POSE) {
       n.last = { x: it.x, z: it.z };
       n.lw ??= new Map();
       const want = body.layers.filter((l) => (l !== 'sit' || it.sit != null) && (l !== 'lie' || it.bed));
-      const lookMode = body.look === 'player' ? (it.lookAt ? 'at' : null) : body.look === 'partner' ? (it.lookAt ? 'at' : null) : body.look ?? null;
+      const lookMode = ['player', 'partner', 'ahead'].includes(body.look) ? (it.lookAt ? 'at' : null) : body.look ?? null;
       if (lookMode) want.push('look');
       blend(n.lw, want, dt, C);
       n.root.quaternion.setFromEuler(new THREE.Euler(0, it.heading, 0));

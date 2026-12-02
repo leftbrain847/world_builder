@@ -115,7 +115,7 @@ export async function mountStreet(host, o) {
     const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
     const rig = createRig(); rig.setMode(o.mode === 'pov' ? 'pov' : o.mode === 'explore' ? 'explore' : 'behind');
-    const ride = createRide({ plan, walkers, parent: scene, M, rig, target: () => target, onThing: o.onThing, onChange: () => onMoved?.(state()), walkTo: (x, z) => walkTo(x, z), pin: (x, y, z) => { pin.position.set(x, y, z); pin.visible = x != null; } });
+    const ride = createRide({ plan, walkers, parent: scene, M, rig, horse: { gl, base }, target: () => target, onThing: o.onThing, onChange: () => onMoved?.(state()), walkTo: (x, z) => walkTo(x, z), pin: (x, y, z) => { pin.position.set(x, y, z); pin.visible = x != null; } });
     let picked = null;
     let inside = null, goingIn = null, fading = false, cur = scene; // the room you're in (see enterNow), a door you're walking to go in by
     const controlled = () => (inside ? inside.me : rig.mode === 'explore' ? explorer : target.agent);
@@ -388,6 +388,7 @@ export async function mountStreet(host, o) {
       return { x: best.c.x, y: Math.max(STREET.groundEye, best.c.y), z: best.c.z };
     };
     let paused = false, last = performance.now(), raf = 0, lastFree = 0, lastSync = -1e9;
+    let shot = null; // debug.view: () => { pos, look } each frame, for screenshots
     const sunDir = new THREE.Vector3(), fogBase = new THREE.Color(STREET.fog.color);
     function frame(now) {
       if (!alive) return;
@@ -425,8 +426,9 @@ export async function mountStreet(host, o) {
         }
         const ta = rig.mode === 'explore' ? explorer : target.agent;
         tp = (rig.mode !== 'explore' && ride.camTarget()) || { x: ta.x, y: T.onTop(ta.x, ta.z), z: ta.z, heading: ta.heading };
-        const f = rig.update(tp, dt, clamp);
-        cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z);
+        const f = rig.update(tp, dt, clamp), sv = shot?.();
+        if (sv) { cam.position.set(sv.pos.x, sv.pos.y, sv.pos.z); cam.lookAt(sv.look.x, sv.look.y, sv.look.z); tp = { x: sv.look.x, y: 0, z: sv.look.z, heading: 0 }; } // a screenshot's camera (debug.view); the sun's shadow box follows it
+        else { cam.position.set(f.pos.x, f.pos.y, f.pos.z); cam.lookAt(f.look.x, f.look.y, f.look.z); }
         const fov = rig.fov(STREET.fov); if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
         // light from the hour, as in the City view
         const S = skyAt(o.hour ? o.hour() : 12);
@@ -457,6 +459,7 @@ export async function mountStreet(host, o) {
           const it = ride.dress({ b, x: a.x, y, z: a.z, heading: a.heading, speed: a.moving ? a.speed : 0, sc: STREET.personScale * (b.age < 16 ? STREET.kidScale : 1), ctx, lookAt, d }, w); // a driver or climber is placed by the ride
           items.push(it); shown.push({ w, x: it.x, y: it.y, z: it.z });
         }
+        for (const it of ride.drivers(cam.position, STREET.drawDist, crowd.models(), (b) => crowd.person(b), STREET.personScale)) items.push(it); // traffic's hired drivers, seated
         items.sort((p, q) => p.d - q.d);
         crowd.draw(items, small ? STREET.near.small : STREET.near.big, sdt, now);
         const pw = picked != null ? walkers.get(picked) : null;
@@ -542,6 +545,8 @@ export async function mountStreet(host, o) {
         sit(name) { const s = inside?.R.room.spots.find((q) => q.name === name); if (s) sitMe(s); return !!inside?.seat && inside.seat === s; },
         /** the free seats you could take now (names) */
         freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
+        /** hold the camera where fn says each frame (() => { pos: {x, y, z}, look: {x, y, z} }), or null to give it back (screenshots) */
+        view(fn) { shot = typeof fn === 'function' ? fn : null; },
         put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
       dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };

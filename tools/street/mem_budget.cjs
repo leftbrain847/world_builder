@@ -84,10 +84,11 @@ server.listen(0, '127.0.0.1', async () => {
       const spots = await p.evaluate(({ n, off }) => { const out = [...window.__wb.street.debug.walkers.all.values()].filter((w) => w.inside == null).map((w) => ({ x: w.agent.x, z: w.agent.z }));
         const got = out.length ? [out[0]] : []; while (got.length < n && got.length < out.length) { let best = null, bd = -1; for (const q of out) { const d = Math.min(...got.map((g) => Math.hypot(g.x - q.x, g.z - q.z))); if (d > bd) { bd = d; best = q; } } got.push(best); }
         return got.map((q) => ({ x: q.x + off, z: q.z })); }, { n: WALK.spots, off: WALK.off });
-      // the crowd's own counter, and a count that needs none (rigged models in the scene, shown or hidden), so a build
+      // the crowd's own counter, and a count that needs none (rigged people in the scene, shown or hidden; the cart's
+      // horse, userData.animal, is no rig of the crowd's), so a build
       // without the pool can be measured too
       const rigs = () => p.evaluate(() => { const D = window.__wb.street.debug, roots = new Set();
-        D.scene.traverse((m) => { if (!m.isSkinnedMesh) return; let r = m; while (r.parent && r.parent.parent !== D.scene) r = r.parent; roots.add(r); });
+        D.scene.traverse((m) => { if (!m.isSkinnedMesh) return; for (let q = m; q; q = q.parent) if (q.userData?.animal) return; let r = m; while (r.parent && r.parent.parent !== D.scene) r = r.parent; roots.add(r); });
         return { ...(D.crowd?.() ?? {}), inScene: roots.size }; });
       // the first pass warms up (every model loaded, every texture on its way up); the second, backwards, is measured: the
       // pool hands every rig over again, so anything a dropped rig fails to free shows as growth
