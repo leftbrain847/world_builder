@@ -65,7 +65,10 @@ server.listen(0, '127.0.0.1', async () => {
       await p.evaluate(() => document.querySelector('.dz-sheet .pri').click()); await settle(500);
       await p.evaluate((id) => { window.__wb.select('being', id); document.querySelector('[data-act="street"]')?.click(); }, who.id);
       await p.waitForFunction(() => document.getElementById('streetwait')?.hidden === true && !document.getElementById('street').hidden, null, { timeout: 240000 });
-      await p.waitForTimeout(12000); await shot('street_custom_walking.png');
+      // the designed look is built (web/character/build.js) and worn: the crowd reports it
+      await p.waitForFunction(() => (window.__wb.street?.debug?.crowd?.().wearing ?? 0) > 0, null, { timeout: 180000 }).catch(() => bad.push('the designed look never reached the street'));
+      console.log('crowd', JSON.stringify(await p.evaluate(() => window.__wb.street.debug.crowd())));
+      await p.waitForTimeout(6000); await shot('street_custom_walking.png');
     }
   } catch (err) { bad.push('script ' + err.message); }
   console.log(bad.length ? `FAIL\n${[...new Set(bad)].join('\n')}` : 'designer shots: no CSP violations or errors');

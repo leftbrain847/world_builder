@@ -677,7 +677,7 @@ export function createCrowd(parent, o) {
      * Rigged people alive now and the clothing materials cloned for them, and how much is still on its way (models
      * loading, poses waiting to bake): { live, made, dropped, reused, materials, limit, models, pending } (memory checks).
      */
-    stats() { return { ...pool.stats(), materials: liveMats, limit, models: models.size, pending: [...loading].filter((n) => !models.has(n) && !failed.has(n)).length + jobs.length }; },
+    stats() { return { ...pool.stats(), materials: liveMats, limit, models: models.size, looks: [...models.keys()].filter(isLookKey).length, wearing: [...per.values()].filter((pp) => isLookKey(pp.model)).length, pending: [...loading].filter((n) => !models.has(n) && !failed.has(n)).length + jobs.length }; },
     /** The loaded townsperson models' scenes: textures and geometry every rig of a model shares (memory checks). */
     modelRoots: () => [...models.values()].map((m) => m.gltf.scene),
     /** Free every rig (the view is going). */

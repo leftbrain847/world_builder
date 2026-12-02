@@ -47,10 +47,11 @@ export function createStage(host, o) {
   // the camera frames the head where the shapes put it (a giant, a goblin): the head bone's height, each frame
   const _hv = new THREE.Vector3(); let headBone = null;
   const headY = () => { if (!headBone && fig) fig.traverse((b) => { if (!headBone && b.isBone && b.name === 'Head') headBone = b; }); return headBone ? headBone.getWorldPosition(_hv).y : null; };
+  const faceOn = () => face || (CHARACTER.faceGroups.includes(tab) && tab !== 'hair');
   const wantCam = () => {
-    const faceOn = face || (CHARACTER.faceGroups.includes(tab) && tab !== 'hair'), hy = headY();
-    if (hy == null) return faceOn ? C.camera.face : C.camera.body;
-    return faceOn ? { y: hy + C.camera.faceUp, dist: C.camera.face.dist * Math.max(0.6, Math.min(2.5, (hy + 0.25) / 1.7)) } : { y: (hy + 0.25) * 0.52, dist: C.camera.body.dist * Math.max(0.6, (hy + 0.25) / 1.7) };
+    const hy = headY();
+    if (hy == null) return faceOn() ? C.camera.face : C.camera.body;
+    return faceOn() ? { y: hy + C.camera.faceUp, dist: C.camera.face.dist * Math.max(0.6, Math.min(2.5, (hy + 0.25) / 1.7)) } : { y: (hy + 0.25) * 0.52, dist: C.camera.body.dist * Math.max(0.6, (hy + 0.25) / 1.7) };
   };
 
   async function load(s) {
@@ -98,7 +99,7 @@ export function createStage(host, o) {
     if (!alive) return; raf = requestAnimationFrame(frame);
     const dt = last ? Math.min(0.1, (t - last) / 1000) : 0; last = t; idleT += dt;
     if (dirty) { dirty = false; reshape(); }
-    if (idleT > C.spin.after && !ptrs.size) yaw += C.spin.idle * dt;
+    if (idleT > C.spin.after && !ptrs.size && !faceOn()) yaw += C.spin.idle * dt; // the face tabs hold the face to the camera
     turn.rotation.y = yaw; mixer?.update(dt);
     const w = wantCam(), e = C.camera.ease; camY += (w.y - camY) * e; camD += (w.dist * zoom - camD) * e;
     cam.position.set(0, camY + camD * 0.08, camD); cam.lookAt(0, camY, 0);
@@ -111,7 +112,7 @@ export function createStage(host, o) {
     get shaper() { return shaper; },
     get loaded() { return loaded; },
     apply(s) { spec = s; dirty = true; },
-    set(x) { if ('tab' in x) tab = x.tab; if ('walking' in x) { walking = x.walking; lastClipKey = ''; dirty = true; } if ('face' in x) face = x.face; },
+    set(x) { if ('tab' in x) { tab = x.tab; if (faceOn()) { yaw = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2; idleT = 0; } } if ('walking' in x) { walking = x.walking; lastClipKey = ''; dirty = true; } if ('face' in x) { face = x.face; if (face) yaw = Math.round(yaw / (Math.PI * 2)) * Math.PI * 2; } },
     note: () => (o.assets && o.base ? '' : 'Stand-in figure: faces and clothes show in the 3D town'),
     dispose() {
       alive = false; cancelAnimationFrame(raf); ro.disconnect(); drop();
