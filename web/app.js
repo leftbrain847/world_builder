@@ -7,6 +7,7 @@ import { ic } from './icons.js';
 import { encodeCity, decodeCity } from './share.js';
 import SAVE_SHAPE from './save_shape.json';
 import { boomtown as lens } from '../lens/boomtown.js';
+import { TOWN } from './town_plan.js';
 
 {
   // ------------------------------------------------------------ config (reconfigure here)
@@ -48,7 +49,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
     cityhall: '#245766', bank: '#245766', clarion: '#245766', precinct: '#1f3f5f', diner: '#8f5a2e',
     jazz: '#2d2a4a', backroom: '#3c2b2b', church: '#5e3b55', park: '#3f7a4c', market: '#8f5a2e',
   };
-  const STREETS = { x: [11.3, 22.2], y: [9.6, 17.4, 25.3, 33.8, 42.3] }; // street lines in map cells: the 2D map, the City view and the street views all use these
+  const STREETS = { x: [11.55, 24.55], y: [11.55, 19.55, 27.55, 36.55, 43.55] }; // street lines in map cells: the 2D map, the City view and the street views all use these
   const SHORT = { docks: 'Docks', warehouse: 'Warehouse', railyard: 'Rail Yard', ironworks: 'Ironworks', cityhall: 'City Hall', bank: 'Bank', clarion: 'Clarion', precinct: 'Precinct', diner: 'Diner', jazz: 'Blue Note', backroom: 'Back Room', church: "St. Brigid's", park: 'Park', market: 'Market', board1: 'Canal St.', board2: 'Water St.', tenA: 'Tenements E', tenB: 'Tenements W', elm1: 'Elm Flats', elm2: 'Elm Houses', hill: 'Hilltop' };
 
   // ------------------------------------------------------------ state
@@ -291,7 +292,7 @@ import { boomtown as lens } from '../lens/boomtown.js';
   function openMenu(title, acts) {
     const m = $('#streetmenu'); m.replaceChildren();
     const h = document.createElement('b'); h.textContent = title; m.append(h);
-    for (const a of acts) { const bt = document.createElement('button'); bt.className = 'pill'; bt.textContent = a.label; bt.addEventListener('click', a.run); m.append(bt); }
+    for (const [i, a] of acts.entries()) { const bt = document.createElement('button'); bt.className = i ? 'pill alt' : 'pill'; bt.textContent = a.label; bt.addEventListener('click', a.run); m.append(bt); }
     const x = document.createElement('button'); x.className = 'x'; x.setAttribute('aria-label', 'Close'); x.textContent = '×'; x.addEventListener('click', closeMenu); m.append(x);
     m.hidden = false;
   }
@@ -377,8 +378,9 @@ import { boomtown as lens } from '../lens/boomtown.js';
     }
     // streets
     ctx.fillStyle = '#efe8d4';
-    for (const x of STREETS.x) ctx.fillRect(sx(x), sy(0), s * 0.9, L.h * s);
-    for (const y of STREETS.y) ctx.fillRect(sx(4), sy(y), (L.w - 4) * s, s * 0.9);
+    const rw = TOWN.road.width, rx = TOWN.road.startX; // as wide as the street views' roads, centred on each street line
+    for (const x of STREETS.x) ctx.fillRect(sx(x + 0.45 - rw / 2), sy(0), s * rw, L.h * s);
+    for (const y of STREETS.y) ctx.fillRect(sx(rx), sy(y + 0.45 - rw / 2), (L.w - rx) * s, s * rw);
     ctx.strokeStyle = '#d9b45b55'; ctx.lineWidth = 1;
     for (const x of STREETS.x) { ctx.beginPath(); ctx.moveTo(sx(x + 0.45), sy(0)); ctx.lineTo(sx(x + 0.45), sy(L.h)); ctx.stroke(); }
   }

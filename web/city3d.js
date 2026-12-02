@@ -6,6 +6,7 @@ import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { TOWN } from './town_plan.js';
 
 export const CITY3D = {
   pitchDeg: 38, // camera tilt: 90 is straight down; low enough that facades, not roofs, fill the view
@@ -114,8 +115,9 @@ export function createCity3D(host, world, opts) {
   // ---- streets: cobbled strips where the 2D map drew them
   const cob = texture(cobbles(), 1, 1);
   const streetM = (len, wid, horiz) => { const t = cob.clone(); t.needsUpdate = true; t.repeat.set(horiz ? len / 1.2 : wid / 1.2, horiz ? wid / 1.2 : len / 1.2); return new THREE.MeshStandardMaterial({ map: t, roughness: 0.9 }); };
-  for (const x of opts.streetsX ?? []) { const m = new THREE.Mesh(new THREE.PlaneGeometry(1.1, H), streetM(H, 1.1, false)); m.rotation.x = -Math.PI / 2; m.position.set(x + 0.45, 0.015, H / 2); m.receiveShadow = true; scene.add(m); }
-  for (const y of opts.streetsY ?? []) { const m = new THREE.Mesh(new THREE.PlaneGeometry(W - 4, 1.1), streetM(W - 4, 1.1, true)); m.rotation.x = -Math.PI / 2; m.position.set(4 + (W - 4) / 2, 0.016, y + 0.45); m.receiveShadow = true; scene.add(m); }
+  const RW = TOWN.road.width, RX = TOWN.road.startX; // the street views' road width and start, in map cells
+  for (const x of opts.streetsX ?? []) { const m = new THREE.Mesh(new THREE.PlaneGeometry(RW, H), streetM(H, RW, false)); m.rotation.x = -Math.PI / 2; m.position.set(x + 0.45, 0.015, H / 2); m.receiveShadow = true; scene.add(m); }
+  for (const y of opts.streetsY ?? []) { const m = new THREE.Mesh(new THREE.PlaneGeometry(W - RX, RW), streetM(W - RX, RW, true)); m.rotation.x = -Math.PI / 2; m.position.set(RX + (W - RX) / 2, 0.016, y + 0.45); m.receiveShadow = true; scene.add(m); }
 
   // ---- buildings
   const fill = opts.placeFill ?? {}, short = opts.short ?? {};

@@ -9,7 +9,7 @@ import { buildInterior } from '../vendor/3d_engine/interiors.js';
 import { NAV, makeAgent, goTo, step as navStep } from '../vendor/3d_engine/nav.js';
 import { interiorSpecOf, activityOf, assignSpots, exitPoint, doorWalkedInto, walkingOut, roomGrid, roomPath, nearestFree, roomCamera, standingPoints, settleCrowd, clearPoint, legRoom, bodyAt, INSIDE } from '../web/interior_plan.js';
 
-const STREETS = { streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
+const STREETS = { streetsX: [11.55, 24.55], streetsY: [11.55, 19.55, 27.55, 36.55, 43.55] };
 const world = createWorld(lens, 'inside');
 for (let i = 0; i < 8; i++) step(world, lens);
 const plan = makePlan(world, STREETS);
