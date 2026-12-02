@@ -3,7 +3,10 @@
 // memory on its own and getContext('2d') starts returning null), if the GPU memory peak (textures + buffers, counted by gpumem.js, mipmaps
 // and depth buffers not included) goes over the budget or the JS heap keeps growing (a leak).
 // iOS Safari kills a page that holds too much memory ("A problem repeatedly occurred"); this is the guard against that.
-// Run after `npm run build`: node tools/street/mem_budget.cjs [budgetMB=350]   (env CYCLES=2, LEAK_MB=40)
+// Then a walk round the town: the game paused, the Explore camera jumps to WALK.spots spots far apart (the first
+// WALK.warm only warm up), and fails if more rigged people are alive than the crowd's pool holds, or the heap grows by
+// more than WALK.leakMb over the measured spots (every spot brings different people near).
+// Run after `npm run build`: node tools/street/mem_budget.cjs [budgetMB=350]   (env CYCLES=2, LEAK_MB=40, WALK_SPOTS=12, WALK_LEAK_MB=6)
 const http = require('http'), fs = require('fs'), path = require('path');
 const { chromium, devices } = require('playwright');
 const ROOT = process.env.ROOT || path.join(__dirname, '..', '..'), DIST = path.join(ROOT, 'dist', process.env.DISTDIR || 'friends');
@@ -12,6 +15,9 @@ const BUDGET = Number(process.argv[2] || 350);
 const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing stores
 // leak check: GC passes before each reading, warm-up room visits not counted, allowed growth after warm-up
 const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8) };
+// the walk: how many spots, how many of them warm up, how long to stay at each (ms), allowed heap growth (MB), how far
+// from the person picked at a spot the camera stands (m)
+const WALK = { spots: Number(process.env.WALK_SPOTS ?? 12), warm: 4, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), off: 3 };
 const T = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.png': 'image/png' };
 const server = http.createServer((req, res) => { let p = decodeURIComponent(req.url.split('?')[0]); if (!p.startsWith(`/${ID}/`)) { res.writeHead(404); return res.end(); }
   p = path.join(DIST, p.slice(ID.length + 2) || 'index.html'); if (fs.existsSync(p) && fs.statSync(p).isDirectory()) p = path.join(p, 'index.html');
@@ -61,6 +67,30 @@ server.listen(0, '127.0.0.1', async () => {
     if (process.env.SNAP) { const cdp = await ctx.newCDPSession(p); const chunks = []; cdp.on('HeapProfiler.addHeapSnapshotChunk', (m) => chunks.push(m.chunk)); await cdp.send('HeapProfiler.takeHeapSnapshot', { reportProgress: false }); fs.writeFileSync(process.env.SNAP, chunks.join('')); }
     const growth = (e.heap - heap0) / 1048576; console.log(`heap growth over ${process.env.CYCLES ?? 2} round trips: ${growth.toFixed(0)} MB`);
     if (growth > Number(process.env.LEAK_MB || 40)) errs.push(`heap grew ${growth.toFixed(0)} MB over ${process.env.CYCLES ?? 2} street round trips (leak)`);
+    // ---- walk the town: many different people come near; the rigged ones must stay within the pool
+    if (WALK.spots > WALK.warm) {
+      await pick(1); await p.waitForTimeout(500);
+      await p.evaluate(() => document.querySelector('[data-act="street"]').click()); await p.waitForTimeout(500); await waitStreet(); await p.waitForTimeout(3000);
+      await p.evaluate(() => { document.querySelector('.speeds button[data-s="0"]').click(); window.__wb.street.setMode('explore'); }); // the sim stands still: only the walk changes memory
+      // spots far apart (farthest-point over everyone out of doors), each a few metres from someone
+      const spots = await p.evaluate(({ n, off }) => { const out = [...window.__wb.street.debug.walkers.all.values()].filter((w) => w.inside == null).map((w) => ({ x: w.agent.x, z: w.agent.z }));
+        const got = out.length ? [out[0]] : []; while (got.length < n && got.length < out.length) { let best = null, bd = -1; for (const q of out) { const d = Math.min(...got.map((g) => Math.hypot(g.x - q.x, g.z - q.z))); if (d > bd) { bd = d; best = q; } } got.push(best); }
+        return got.map((q) => ({ x: q.x + off, z: q.z })); }, { n: WALK.spots, off: WALK.off });
+      const rigs = () => p.evaluate(() => window.__wb.street.debug.crowd?.() ?? null);
+      let maxLive = 0, limit = 0, w0 = null;
+      for (let i = 0; i < spots.length; i++) {
+        if (i === WALK.warm) w0 = await snap('walk start (paused)');
+        await p.evaluate(({ x, z, i }) => window.__wb.street.debug.put(x, z, i * 1.3), { ...spots[i], i }); await p.waitForTimeout(WALK.stayMs);
+        const r = await rigs(); if (r) { maxLive = Math.max(maxLive, r.live); limit = r.limit; }
+        console.log(`  spot ${String(i + 1).padStart(2)} (${spots[i].x.toFixed(0)}, ${spots[i].z.toFixed(0)})${i < WALK.warm ? ' warm-up' : ''}  rigs ${r ? `${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}` : 'n/a (no crowd counter)'}`);
+      }
+      const w1 = await snap('walk end (paused)');
+      const g = (w1.heap - w0.heap) / 1048576; console.log(`heap growth over ${spots.length - WALK.warm} walk spots: ${g.toFixed(1)} MB; most rigs live ${maxLive} (pool ${limit})`);
+      if (g > WALK.leakMb) errs.push(`heap grew ${g.toFixed(1)} MB walking the town (limit ${WALK.leakMb} MB)`);
+      if (limit && maxLive > limit) errs.push(`${maxLive} rigged people alive, pool holds ${limit}`);
+      if (spots.length <= WALK.warm + 5) errs.push(`only ${spots.length} walk spots (need ${WALK.warm + 6})`);
+      e = w1;
+    }
     peak = e.peak;
   } catch (err) { errs.push('test: ' + err.message.slice(0, 200)); }
   await b.close(); server.close();

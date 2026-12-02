@@ -583,7 +583,7 @@ export function createCrowd(parent, o) {
     outfits.set(b.id, of); return of;
   }
   // the nearest few are rigged: a bounded pool of skinned clones (rig_pool.js); a dropped rig frees what it alone holds
-  let liveMats = 0;
+  let liveMats = 0, limit = 0; // limit: the pool's size on the last frame (near + spare)
   const clipOf = (mod, n) => mod.gltf.animations.find((a) => a.name === n) ?? mod.gltf.animations[0];
   const pool = createRigPool({
     make(key) {
@@ -638,8 +638,8 @@ export function createCrowd(parent, o) {
     bodyOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
     rootOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? n.root : null; },
-    /** Rigged people alive now and the clothing materials cloned for them: { live, made, dropped, reused, materials } (memory checks). */
-    stats() { return { ...pool.stats(), materials: liveMats }; },
+    /** Rigged people alive now and the clothing materials cloned for them: { live, made, dropped, reused, materials, limit } (memory checks). */
+    stats() { return { ...pool.stats(), materials: liveMats, limit }; },
     /** Free every rig (the view is going). */
     dispose() { pool.clear(); },
     /**
@@ -653,7 +653,7 @@ export function createCrowd(parent, o) {
       for (const mod of models.values()) for (const im of mod.inst) im.count = 0;
       pool.begin();
       for (const n of pool.all()) { n.root.visible = false; bodies.hide(n); }
-      const limit = near + C.spare;
+      limit = near + C.spare;
       let nn = 0;
       for (const it of items) {
         const pp = per.get(it.b.id), mod = pp && models.get(pp.model); if (!mod) continue;
