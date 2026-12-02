@@ -46,6 +46,13 @@ server.listen(0, '127.0.0.1', async () => {
     await p.evaluate(() => document.querySelector('[data-act="street"]').click());
     await p.waitForFunction(() => document.getElementById('streetwait')?.hidden === true, null, { timeout: 300000 });
     out.push(await sample('street'));
+    // walls Down (web/walls.js): the same spot with rooms open round it, then a raised Explore eye over them
+    if (await p.evaluate(() => typeof window.__wb.street.setWalls === 'function')) {
+      await p.evaluate(() => window.__wb.street.setWalls('down')); out.push(await sample('street_down'));
+      await p.evaluate(() => { window.__wb.street.setWalls('up'); window.__wb.street.setMode('explore'); for (let i = 0; i < 12; i++) window.__wb.street.debug.rig.raise(1); }); out.push(await sample('explore_up'));
+      await p.evaluate(() => window.__wb.street.setWalls('down')); out.push(await sample('explore_down'));
+      console.log('rooms open', await p.evaluate(() => JSON.stringify(window.__wb.street.debug.doll.debug().map((r) => [r.kind, r.folk]))));
+    }
   } catch (e) { errs.push('test ' + e.message.slice(0, 200)); }
   await b.close(); server.close();
   fs.writeFileSync(path.join(OUT, 'frame_cost.json'), JSON.stringify(out, null, 1));

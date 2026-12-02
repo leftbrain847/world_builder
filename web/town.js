@@ -589,6 +589,7 @@ export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, s
   sit: POSE.sit, // the seated pose lives with the other body layers (body_pose.js POSE)
   spare: 6, // rigged people pooled beyond the number drawn near (rig_pool.js): someone who steps out of the near set and back keeps theirs
   bakeSit: 0.5, // m: the seat height the far people's seated pose is baked at (shifted to each real seat when drawn)
+  blend: { in: 5, out: 2.2 }, // 1/s: how fast the walk and run clips fade in and out (out slower: a stop eases into the standing stance)
   cullGrow: 1.6, // a rigged body's bounding sphere is its rest pose's this many times over, so a reach, a seat or a bed stays inside it
 };
 
@@ -723,16 +724,17 @@ export function createCrowd(parent, o) {
           nn++;
           const n = pool.take(pp, pp.model, limit); n.root.visible = true;
           n.root.position.set(it.x, it.y, it.z); n.root.rotation.y = it.heading; n.root.scale.setScalar(it.sc);
-          const k = Math.min(1, settle * 5); // clip weights settle on the frame's real time, like the layers
-          n.w += ((moving && !running ? 1 : 0) - n.w) * k; n.r += ((running ? 1 : 0) - n.r) * k;
+          const kin = Math.min(1, settle * C.blend.in), kout = Math.min(1, settle * C.blend.out); // clip weights settle on the frame's real time, like the layers; a walk fades out slower than it fades in (no snap to the standing stance)
+          const ww = moving && !running ? 1 : 0, rw = running ? 1 : 0;
+          n.w += (ww - n.w) * (ww > n.w ? kin : kout); n.r += (rw - n.r) * (rw > n.r ? kin : kout);
           const body = bodies.behaviour({ ...it, ctx: { ...(it.ctx ?? {}), moving, running, seated: it.sit != null } });
-          n.tk += ((body.clip === 'talk' && !moving ? 1 : 0) - n.tk) * k;
+          n.tk += ((body.clip === 'talk' && !moving ? 1 : 0) - n.tk) * kin;
           const stand = Math.max(0, 1 - n.w - n.r);
           n.walk.weight = n.w; n.run.weight = n.r; n.talk.weight = stand * n.tk; n.idle.weight = stand * (1 - n.tk);
           n.walk.timeScale = Math.max(0.6, Math.min(2.2, it.speed / C.walkSpeed)); n.run.timeScale = Math.max(0.7, Math.min(1.6, it.speed / 3.4));
           n.talk.timeScale = body.gesture ?? 1;
           bodies.restore(n); n.mixer.update(dt);
-          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null }, body, settle, clock); // after the clip: the layers
+          bodies.apply(n, { ...it, seed: it.b.id, moving, seated: it.sit != null, gait: n.w + n.r }, body, settle, clock); // after the clip: the layers
           n.body = body.name;
           it.pose?.(n.root, it); // a pose drawn over the clip and layers (climbing a ladder)
           continue;

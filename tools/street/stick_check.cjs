@@ -172,6 +172,49 @@ server.listen(0, '127.0.0.1', async () => {
     await shot('stick_3_door_menu.png');
     await p.evaluate(() => document.querySelector('#streetmenu .x')?.click());
     if (await p.evaluate(() => !!window.__wb.street.inside)) { await p.evaluate(() => window.__wb.street.leave()); await p.waitForTimeout(1500); }
+
+    // 6. driving with the stick: up is throttle, left/right steers, down brakes; letting go coasts
+    await p.evaluate(() => document.querySelector('.speeds button[data-s="1"]').click());
+    await p.waitForFunction(() => !!window.__wb.street.debug.ride.traffic, null, { timeout: 120000, polling: 500 });
+    const car = await p.evaluate(() => { const S = window.__wb.street, D = S.debug, R = D.ride, v = R.traffic.list.find((q) => q.type === 'car' && !q.driver) ?? R.traffic.list.find((q) => q.type === 'car') ?? R.traffic.list[0];
+      const d = R.debug.doorSpot(v, 'left'); S.setMode('behind'); D.put(d.x, d.z, v.heading); return { id: v.id, ok: R.act('vehicle', v.id, 'drive') && R.aboard?.role === 'driver' }; });
+    check(car.ok, 'got in to drive');
+    await p.waitForTimeout(800);
+    const vOf = () => p.evaluate((id) => { const v = window.__wb.street.debug.ride.traffic.get(id); return { x: v.x, z: v.z, heading: v.heading, speed: v.speed ?? 0, input: v.input ? { ...v.input } : null }; }, car.id);
+    const c0 = await vOf(); let cMid = null;
+    await stickHold(0, -T.full, 2200, async () => { cMid = await vOf(); });
+    const c1 = await vOf();
+    log(`  drove ${Math.hypot(c1.x - c0.x, c1.z - c0.z).toFixed(1)} m, throttle mid-drag ${cMid?.input?.throttle?.toFixed(2)}`);
+    check(cMid?.input?.throttle > 0.9 && Math.hypot(c1.x - c0.x, c1.z - c0.z) > 1, 'stick up drives the car forward');
+    check(c1.input && Math.abs(c1.input.throttle) < 1e-6 && Math.abs(c1.input.steer) < 1e-6, 'letting go of the stick coasts (no throttle, no steer)');
+    let sMid = null; await stickHold(T.full * 0.8, -T.full * 0.6, 1500, async () => { sMid = await vOf(); });
+    const c2 = await vOf(), dh = Math.atan2(Math.sin(c2.heading - c1.heading), Math.cos(c2.heading - c1.heading));
+    log(`  steer ${sMid?.input?.steer?.toFixed(2)}, heading changed ${(dh * 180 / Math.PI).toFixed(0)} deg`);
+    check(sMid?.input?.steer > 0.5 && Math.abs(dh) > 0.05, 'stick right steers');
+    let bMid = null; await stickHold(0, T.full, 1200, async () => { bMid = await vOf(); });
+    check(bMid?.input?.throttle < -0.9, 'stick down brakes (then reverses)');
+    await p.evaluate((id) => window.__wb.street.debug.ride.act('vehicle', id, 'get_out'), car.id);
+    await p.waitForFunction(() => !window.__wb.street.debug.ride.aboard, null, { timeout: 30000 }).catch(() => {});
+    await p.waitForTimeout(800);
+
+    // 7. climbing with the stick: up climbs, letting go stops on the rungs, down climbs back
+    const lad = await p.evaluate(() => { const S = window.__wb.street, D = S.debug, R = D.ride, l = R.ladders.ladders[0]; D.put(l.x, l.z, l.facing);
+      return { id: l.id, ok: R.act('ladder', l.id, 'climb') && !!D.controlled() }; });
+    await p.waitForTimeout(400);
+    const y = () => p.evaluate(() => { const w = window.__wb.street.debug.walkers.get(window.__wb.street.following); return { y: w.agent.y ?? 0, climb: !!w.agent.climb, stage: w.agent.climb?.stage ?? null }; });
+    await p.waitForFunction(() => { const w = window.__wb.street.debug.walkers.get(window.__wb.street.following); return w.agent.climb?.stage === 'climb'; }, null, { timeout: 20000, polling: 'raf' }).catch(() => {});
+    const y0 = await y(); await frames(30); const y1 = await y();
+    log(`  on the ladder: ${JSON.stringify(y0)} -> ${JSON.stringify(y1)} after 30 frames, no stick`);
+    check(lad.ok && y0.climb && Math.abs(y1.y - y0.y) < 1e-3, 'on the rungs with no stick: you hold still');
+    await stickHold(0, -T.full, 1500); const y2 = await y(); await frames(30); const y3 = await y();
+    log(`  stick up 1.5 s: ${y1.y.toFixed(2)} -> ${y2.y.toFixed(2)} m, then ${y3.y.toFixed(2)} 30 frames after letting go`);
+    check(y2.y > y1.y + 0.3, 'stick up climbs');
+    check(Math.abs(y3.y - y2.y) < 1e-3 && y3.climb, 'letting go stops mid-climb');
+    await stickHold(0, T.full, 900); const y4 = await y();
+    check(y4.y < y3.y - 0.2, 'stick down climbs back down');
+    await shot('stick_4_ladder.png');
+    await stickHold(0, T.full, 6000); await p.waitForTimeout(800); const y5 = await y();
+    log(`  back down: ${JSON.stringify(y5)}`); check(!y5.climb, 'all the way down, off the ladder');
   } catch (err) { fails.push('test: ' + String(err?.message || err).slice(0, 300)); }
   check(!bad.length, `no console errors${bad.length ? ': ' + bad.slice(0, 4).join(' | ') : ''}`);
   await b.close(); server.close();
