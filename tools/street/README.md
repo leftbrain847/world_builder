@@ -31,9 +31,10 @@ iOS Safari kills a page that holds too much memory. `node tools/street/mem_budge
 plays the phone flow: city, select, Walk with, back to the city, someone else, Eyes, city, then two more round trips.
 It fails if the GPU memory peak goes over the budget (default 350 MB; textures + buffers, counted by `gpumem.js`) or the
 JS heap grows more than 40 MB over the round trips. Before the fix in this folder's history it measured 1066 MB.
-Last it walks the town with the game paused: the Explore camera jumps to 12 spots far apart (4 warm up) and it fails if
-more rigged people are alive than the crowd's pool holds (`debug.crowd()`, and a count of rigged models in the scene),
-or the heap grows more than 6 MB or GPU memory more than 8 MB over the walk (env `WALK_SPOTS`, `WALK_LEAK_MB`, `WALK_GPU_MB`).
+Last it lets the town run until the streets are busy, pauses it, and walks: the Explore camera jumps to 10 spots far
+apart, twice (the first pass warms up). It fails if more rigged people are alive than the crowd's pool holds
+(`debug.crowd()`, and a count of rigged models in the scene), or the heap grows more than 6 MB or GPU memory more than
+8 MB over the second pass (env `WALK_SPOTS`, `WALK_LEAK_MB`, `WALK_GPU_MB`). The town's seed is pinned (`SEED_TIME`).
 
 `node tools/street/frame_cost.cjs [outDir]` (after `npm run build`) measures draw calls and frame time at iPhone 13 size
 in the City view and on the street, the game paused, and screenshots both. `ROOT=<folder with dist/ and app.config.json>`
