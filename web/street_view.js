@@ -5,9 +5,10 @@
 // Movement, cameras, picking: the shared 3D engine (vendor/3d_engine). Loaded lazily; never in the Play or demo builds.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng } from './street3d.js';
+import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng, shadowClock } from './street3d.js';
 import { makePlan, nearestWalkable, clampOut, cameraClamp, placeOf } from './town_plan.js';
 import { createWalkers } from './town_walkers.js';
+import { beingById } from '../engine/mold.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
 import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
 import { buildRoom } from './interior_view.js';
@@ -22,8 +23,7 @@ export const STREET = {
   exposure: 0.95,
   fov: 52,
   glass: { opacity: 0.14, env: 0.7 }, // shop windows down here: clear enough to see the room behind
-  smallWidth: 700, // narrower than this (CSS px) counts as a phone
-  dpr: { small: 1.25, big: 1.5 },
+  dpr: { small: 1.25, big: 1.5 }, // small: a phone (the engine's PHONE, one test for textures, AO and everything else here)
   fog: { color: 0xb6c0c8, density: 0.0042 },
   shadow: { size: 4096, box: 30 }, // the sun's shadow box (m) follows whoever the camera is with
   hills: { r: 240, h: 16 }, // a ring of low hills far beyond the town, so the horizon isn't the land's edge
@@ -58,12 +58,12 @@ export async function mountStreet(host, o) {
   setBase(base);
   const W0 = o.world();
   const plan = makePlan(W0, { streetsX: o.streetsX, streetsY: o.streetsY });
-  const small = host.clientWidth < STREET.smallWidth;
+  const small = PHONE; // the engine's test (vendor/3d_engine/budget.js), so a screen never gets phone textures with desktop AO
   const W = () => host.clientWidth, H = () => host.clientHeight;
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, small ? STREET.dpr.small : STREET.dpr.big)); renderer.setSize(W(), H());
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = STREET.exposure;
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; const shadows = shadowClock(renderer); // phones: PCF, redrawn every few frames
   renderer.domElement.className = 'street3d'; host.appendChild(renderer.domElement);
   let alive = true;
   try {
@@ -97,12 +97,12 @@ export async function mountStreet(host, o) {
     const crowd = createCrowd(folk, { gl, base, alive: () => alive });
 
     const cam = new THREE.PerspectiveCamera(STREET.fov, W() / H(), 0.08, 900);
-    const comp = makeComposer(renderer, scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: !small });
+    const comp = makeComposer(renderer, scene, cam, W() * renderer.getPixelRatio(), H() * renderer.getPixelRatio(), { ao: BUDGET.ao });
     const grade = comp.passes.find((q) => q.uniforms?.vig);
 
     // ---- the townsfolk on foot: one walker per being, driven by the sim (town_walkers.js)
     const walkers = createWalkers(plan, o.world);
-    const B = (id) => o.world().beings.find((x) => x.id === id);
+    const B = (id) => beingById(o.world(), id); // the engine's id -> being Map (beings are only appended), not a scan per walker per frame
     // who is talking to whom (body_map.js): the sim's encounters, and events acted out for Watch
     const talks = createTalks(); let sclock = 0; // s: the street clock (stops when the game is paused)
     const hourNow = () => (o.hour ? o.hour() : 12);
@@ -110,6 +110,7 @@ export async function mountStreet(host, o) {
     let target = walkers.setTarget(o.being?.id ?? o.world().beings.find((x) => !x.gone)?.id);
     // the explorer: a bodiless agent for the Explore camera
     const explorer = makeAgent({ x: target.agent.x, z: target.agent.z, heading: 0, gait: 'stop' });
+    const withExplorer = [explorer], NOBODY = []; // the extra agents in the street's crowd step (made once)
     // ---- markers: a brass ring under whoever is selected, a small pale ring where you tapped to go
     const ringOf = (r, color) => { const m = new THREE.Mesh(new THREE.RingGeometry(r - 0.05, r, 48), new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false })); m.rotation.x = -Math.PI / 2; m.visible = false; folk.add(m); return m; };
     const ring = ringOf(STREET.ring.r, STREET.ring.color), pin = ringOf(STREET.pin.r, STREET.pin.color);
@@ -397,7 +398,8 @@ export async function mountStreet(host, o) {
         if (sdt > 0) {
           sclock += sdt;
           if (now - lastSync > STREET.syncEvery) { lastSync = now; walkers.sync(inside ? null : cam.position); talks.sync(o.world(), sclock); if (inside) syncInside(); else talkOut(); }
-          const { done, mine } = walkers.step(sdt, inside ? [] : [explorer]);
+          const door = inside?.pp.door; // indoors the street is out of sight: only those near the door step with the crowd
+          const { done, mine } = walkers.step(sdt, inside ? NOBODY : withExplorer, inside ? (door ? { x: door.sx, z: door.sz } : null) : cam.position);
           if (!inside) ride.step(sdt, cam.position);
           if (inside) { if (stepInside(sdt)) { pin.visible = false; onMoved?.(state()); } }
           else {
@@ -429,7 +431,7 @@ export async function mountStreet(host, o) {
         // light from the hour, as in the City view
         const S = skyAt(o.hour ? o.hour() : 12);
         sunDir.set(...S.sunDir).normalize(); sun.intensity = TOWN_ART.sun * S.sunK; sun.color.set(S.sunColor);
-        sun.target.position.set(tp.x, 0, tp.z); sun.position.copy(sun.target.position).addScaledVector(sunDir, 80); sun.target.updateMatrixWorld();
+        sun.target.position.set(tp.x, 0, tp.z); sun.position.copy(sun.target.position).addScaledVector(sunDir, 80); sun.target.updateMatrixWorld(); shadows.frame(tp, sunDir, cur);
         renderer.toneMappingExposure = STREET.exposure * (1 - DAYLIGHT.dim * S.night); moon.intensity = S.night * 0.8;
         scene.backgroundIntensity = 1 - DAYLIGHT.skyDim * S.night; fog.color.copy(fogBase).multiplyScalar(1 - DAYLIGHT.fogDim * S.night);
         if (grade) { grade.uniforms.warm.value = 0.03 - 0.07 * S.night; grade.uniforms.sat.value = 1.08 - 0.3 * S.night; }
@@ -526,6 +528,8 @@ export async function mountStreet(host, o) {
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
       debug: { plan, walkers, talks, ride, scene, cam, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+        /** rigged people alive and their cloned materials (tools/street/mem_budget.cjs) */
+        crowd: () => crowd.stats(),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
         body: (id) => crowd.bodyOf(id),
         joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
@@ -539,7 +543,7 @@ export async function mountStreet(host, o) {
         /** the free seats you could take now (names) */
         freeSeats() { return inside ? inside.R.room.spots.filter((q) => q.seat && STREET.sittable.includes(q.verb) && seatFree(q)).map((q) => q.name) : []; },
         put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
-      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
+      dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
 }

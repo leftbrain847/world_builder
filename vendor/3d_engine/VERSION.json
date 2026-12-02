@@ -1,6 +1,25 @@
 {
   "engine": "3d_engine",
-  "version": "0.1.0",
-  "commit": "5deb65befe24fed60b65fad4847e69610ee58c91",
-  "dirty": false
+  "version": "0.2.0",
+  "commit": "4531e76437f3ef5088c6463847ed1f26231036ca",
+  "branch": "main",
+  "dirty": false,
+  "files": {
+    "README.md": "416e6183653219d5a63bfd15ccee54d085fb9311ed498830a107c630dec5a833",
+    "budget.js": "b9ceda8b6c0760e7419ead10961be9d0adb73f95b82e24ed77d63387fee124f4",
+    "buildings.js": "d592732d30ad710a1d706be4f95867bf2670c32996296e4d05bdcbe7002e4284",
+    "camera.js": "d0272fcb8f1bea2833e4c9f32c7f1c17e9ba4915b86d1c830c85ccb51b7a24c2",
+    "check_vendor.mjs": "e43fdb37471f7fe8f11e093de9b858dc05670361ed7fc4a139349b112b26cce4",
+    "index.js": "ead6cc3e7756b9ea07d12bf2f65b7af2d41f2d6793756b19a877d9ad61aa7ea0",
+    "interiors.js": "dd2977ca39a3ae1998eb372a245c88f22f07aaa36394dfc8d8677ef0ab5deb54",
+    "ladders.js": "e20865ba09e83211ee9ac408be4e493fd6ff97f0cadab9c4485837288763f771",
+    "look.js": "70bf9a10db08170dcce018ee317db25f7785ed875cafb273a0cefdd58c83f083",
+    "nav.js": "e49e555155ca84d8bafa0b411b6f245ddbe4714c0aaee66241a77fab54bf1dbd",
+    "pick.js": "1c5337946bbfe90197b6465ab2378d13c07447ca41f6b757099f3cabe16b1d6b",
+    "specs.js": "4f3dc80932f4157ce02ec0708f082ea725cf8b3ec369ee5ab015277d641bb075",
+    "town_plan.js": "f11fb7032f6d3d077bb1ece3d46272531d80fd2fb6158ee2b226d5157b23446a",
+    "towns.js": "b56cc4a1d080820280eae4979a155ebf51609104a951d2f89a28603f7f343125",
+    "vehicles.js": "cd219f0e1e0bf5bb66ea5c80c90295564467f9f79577d2f30468ba468c14c804",
+    "verbs.js": "ef6db68fdd34b87c729f136dea001e82f0582bb8eddd123a55b7f753e8e68bc0"
+  }
 }

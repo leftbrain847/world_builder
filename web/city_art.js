@@ -6,7 +6,7 @@
 // those keep the light city in city3d.js. This module only draws; it never changes the world.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
-import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, BUDGET, PHONE, releaseScene, uploadAndFree } from './street3d.js';
+import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, BUDGET, PHONE, releaseScene, uploadAndFree, shadowClock } from './street3d.js';
 import { makePlan, TOWN } from './town_plan.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
 import { parkedFleet } from './town_traffic.js';
@@ -17,9 +17,8 @@ export const CITY_ART = {
   pitchDeg: 45, // camera tilt: 90 is straight down
   personScale: 1.3, // townsfolk a touch larger than life, so they read from above on a phone
   kidScale: 0.7,
-  smallWidth: 700, // narrower than this (CSS px) counts as a phone
-  dpr: { small: 1.5, big: 1.5 },
-  shadowMap: { small: 2048, big: 4096 },
+  dpr: { small: 1.5, big: 1.5 }, // small: a phone (the engine's PHONE)
+  shadowMap: 4096, // px, desktop; phones take BUDGET.shadow
   exposure: 0.95,
   // people: rigged and animated when they are at least nearPx tall on screen, otherwise baked poses drawn instanced
   lod: { nearPx: 34, farPx: 28, maxNear: { small: 24, big: 48 } },
@@ -36,11 +35,11 @@ export async function createCityArt(host, world, opts) {
   const base = opts.base; setBase(base);
   const plan = makePlan(world, { streetsX: opts.streetsX, streetsY: opts.streetsY });
   const U = plan.U, theta = (C.pitchDeg * Math.PI) / 180, k = Math.sin(theta), kc = Math.cos(theta);
-  const small = (host.clientWidth || innerWidth) < C.smallWidth;
+  const small = PHONE; // the engine's test (vendor/3d_engine/budget.js), the same one the textures and shadows use
   const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
   const dpr = Math.min(small ? C.dpr.small : C.dpr.big, window.devicePixelRatio || 1);
   renderer.setPixelRatio(dpr);
-  renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.enabled = true; const shadows = shadowClock(renderer); // phones: PCF, redrawn every few frames
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = C.exposure;
   const el = renderer.domElement; el.className = 'city3d';
   let alive = true, lastFree = -1e9;
@@ -58,7 +57,7 @@ export async function createCityArt(host, world, opts) {
 
     // ---- light: the sky's light all day, a sun that crosses it, moonlight and lit windows at night
     const sun = new THREE.DirectionalLight(0xfff0dc, TOWN_ART.sun); sun.castShadow = true;
-    const sm = PHONE ? BUDGET.shadow : small ? C.shadowMap.small : C.shadowMap.big; sun.shadow.mapSize.set(sm, sm);
+    const sm = PHONE ? BUDGET.shadow : C.shadowMap; sun.shadow.mapSize.set(sm, sm);
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.02; sun.shadow.radius = 2;
     scene.add(sun, sun.target);
     const moon = new THREE.HemisphereLight(0x8aa0d8, 0x2a2a30, 0); scene.add(moon);
@@ -145,11 +144,13 @@ export async function createCityArt(host, world, opts) {
         }
         if (nearMode) vis.sort((a, b) => a.d - b.d);
         crowd.draw(vis, nearMode ? cap : 0, dt, t);
-        fitShadow();
+        fitShadow(); shadows.frame(sun.target.position, sunDir, scene);
         comp.render();
         if (PHONE && t - lastFree > 2000) { lastFree = t; uploadAndFree(renderer, scene); } // phones: drop decoded pictures once they're on the GPU
       },
-      dispose() { alive = false; comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
+      /** rigged people alive and their cloned materials (memory checks) */
+      crowdStats: () => crowd.stats(),
+      dispose() { alive = false; crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); el.remove(); throw err; }
 }

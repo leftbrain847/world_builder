@@ -6,7 +6,8 @@
 //   door (or their spot in an open place like the park), then go in.
 // - Walkers whose sim self already arrived hurry; far from the camera they are simply there.
 // - The person you move (tap to go, Walk/Run/Stop) follows you until they stand idle and the sim sends them on.
-import { makeAgent, goTo, setGait, step } from '../vendor/3d_engine/nav.js';
+import { makeAgent, goTo, setGait, step, NAV } from '../vendor/3d_engine/nav.js';
+import { beingById } from '../engine/mold.js';
 import { placeOf, findPath, nearestWalkable, clampOut, streetSpot, destOf } from './town_plan.js';
 
 /** Off the street's ground: climbing a ladder, up on a roof (level > 0) or seated in a vehicle. Not pushed out of walls, not re-routed by the sim. */
@@ -16,6 +17,9 @@ export const WALK = {
   hurry: 1.5, // pace of a walker whose sim self is already at the destination
   popDist: 45, // m: such a walker this far from the camera is simply there
   routesPerStep: 3, // A* routes worked out per step at most, so a busy hour never stalls the page
+  // beyond dist (m) from the camera nobody is drawn, so walkers there skip the crowd steering and glide straight along
+  // their route, every `every` seconds of street time at once
+  far: { dist: 120, every: 0.5 },
 };
 
 /** Walkers for everyone in world(). o: { config }. */
@@ -23,7 +27,10 @@ export function createWalkers(plan, world, o = {}) {
   const C = { ...WALK, ...(o.config ?? {}) };
   const all = new Map(), queue = [];
   let target = null;
-  const B = (id) => world().beings.find((x) => x.id === id);
+  const B = (id) => beingById(world(), id);
+  // reused every step: who is stepped with the crowd, who glides, who arrived
+  const near = [], far = [], agents = [], done = new Set();
+  let farDt = 0;
   function need(w, b) { w.wantRoute = true; w.dest = destOf(plan, world(), b, b.goal); if (!queue.includes(w)) queue.push(w); }
   function settle(w, at) { // at their place: indoors (hidden) unless it's open air or the camera is with them
     w.route = null; w.wantRoute = false; w.agent.dest = null; w.agent.cruise = false; w.agent.fixed = true;
@@ -55,6 +62,21 @@ export function createWalkers(plan, world, o = {}) {
     if (w.meeting) { w.agent.fixed = true; w.agent.dest = null; return false; } // at the talk: stand there
     settle(w, w.goal); return false;
   }
+  /** Far from the camera: straight along the route by dt seconds of walking, no steering. True when it ends a route you gave. */
+  function glide(w, dt) {
+    const a = w.agent;
+    if (a.fixed || !a.dest || a.gait === 'stop') { a.moving = false; a.speed = 0; return false; }
+    let left = NAV.speed[a.gait] * (a.pace ?? 1) * dt, mine = false;
+    a.moving = true; a.speed = NAV.speed[a.gait] * (a.pace ?? 1);
+    while (left > 0 && a.dest && !a.fixed) {
+      const dx = a.dest.x - a.x, dz = a.dest.z - a.z, d = Math.hypot(dx, dz);
+      if (d > 1e-6) a.heading = Math.atan2(dx, dz);
+      if (d > left) { a.x += (dx / d) * left; a.z += (dz / d) * left; break; }
+      a.x = a.dest.x; a.z = a.dest.z; left -= d; a.dest = null;
+      if (arrived(w)) mine = true;
+    }
+    return mine;
+  }
   const api = {
     get all() { return all; },
     get target() { return target; },
@@ -80,15 +102,25 @@ export function createWalkers(plan, world, o = {}) {
     },
     /**
      * Move everyone out of doors by dt seconds (extra: other agents in the crowd, like the explorer). Nobody ends
-     * inside a building. Returns { done: agents that arrived, mine: true when the person you sent got there }.
+     * inside a building. eye: the camera {x, z}; walkers further than WALK.far.dist from it glide along their route
+     * now and then instead (no eye: everyone steps). Returns { done: agents that arrived (a Set reused each step),
+     * mine: true when the person you sent got there }.
      */
-    step(dt, extra = []) {
+    step(dt, extra = [], eye = null) {
       for (let i = 0; i < C.routesPerStep && queue.length; i++) { const w = queue.shift(); if (w.wantRoute && all.has(w.id)) routeNow(w); }
-      const out = [...all.values()].filter((w) => w.inside == null && !w.hold);
-      const done = new Set(step([...out.map((w) => w.agent), ...extra], dt, plan.bounds));
+      near.length = 0; far.length = 0; agents.length = 0; done.clear();
+      for (const w of all.values()) {
+        if (w.inside != null || w.hold) continue;
+        const a = w.agent;
+        if (eye && w !== target && !aloft(a) && Math.hypot(a.x - eye.x, a.z - eye.z) > C.far.dist) far.push(w); else { near.push(w); agents.push(a); }
+      }
+      for (const a of extra) agents.push(a);
+      for (const a of step(agents, dt, plan.bounds)) done.add(a);
       let mine = false;
-      for (const w of out) { const a = w.agent; if (!a.fixed && !aloft(a)) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
+      for (const w of near) { const a = w.agent; if (!a.fixed && !aloft(a)) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; } if (done.has(a) && arrived(w)) mine = true; }
       for (const a of extra) { const q = clampOut(plan, a.x, a.z); a.x = q.x; a.z = q.z; }
+      farDt += dt;
+      if (farDt >= C.far.every) { for (const w of far) if (glide(w, farDt)) mine = true; farDt = 0; }
       return { done, mine };
     },
     /** The camera is with this being now: out of their door, never hidden while followed. */

@@ -8,3 +8,7 @@ export * from './verbs.js';
 export * from './interiors.js';
 export * from './vehicles.js';
 export * from './ladders.js';
+export * from './specs.js';
+export * from './buildings.js';
+export * from './town_plan.js';
+export * from './towns.js';

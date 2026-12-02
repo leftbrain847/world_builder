@@ -12,6 +12,7 @@ import { makeTruckVehicle, makeCar, makeCart } from './street_vehicles.js';
 import { lookFor } from './street_cast.js';
 import { createBodies, POSE } from './body_pose.js';
 import { floorsHeight, blockRect } from './town_plan.js';
+import { createRigPool } from './rig_pool.js';
 
 export const TOWN_ART = {
   pad: 40, // cells of land drawn past each map edge, so no view shows the void
@@ -542,7 +543,10 @@ function crowdMaterial() {
 }
 
 export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62],
-  sit: POSE.sit }; // the seated pose lives with the other body layers (body_pose.js POSE)
+  sit: POSE.sit, // the seated pose lives with the other body layers (body_pose.js POSE)
+  spare: 6, // rigged people pooled beyond the number drawn near (rig_pool.js): someone who steps out of the near set and back keeps theirs
+  cullGrow: 1.6, // a rigged body's bounding sphere is its rest pose's this many times over, so a reach, a seat or a bed stays inside it
+};
 
 /**
  * The townsfolk: each being gets a model (street_cast.lookFor) and the same outfit in every view. parent: the group
@@ -579,17 +583,45 @@ export function createCrowd(parent, o) {
     for (const [mesh, c] of outfit(mod.gltf.scene, name, b.id)) { const s = mod.slots.get(mesh.name); if (s === 1) of.suit.set(c); else if (s === 2) of.hat.set(c); }
     outfits.set(b.id, of); return of;
   }
-  function nearOf(pp, mod, b) {
-    if (pp.near) return pp.near;
-    const root = SkeletonUtils.clone(mod.gltf.scene); dress(root, pp.model, b.id);
-    root.traverse((m) => { if (m.isMesh) { m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false; } });
-    const mixer = new THREE.AnimationMixer(root), clip = (n) => mod.gltf.animations.find((a) => a.name === n) ?? mod.gltf.animations[0];
-    const walk = mixer.clipAction(clip('walk')), idle = mixer.clipAction(clip('idle')), run = mixer.clipAction(clip('run')), talk = mixer.clipAction(clip('talk'));
-    for (const a of [walk, idle, run, talk]) a.play();
-    walk.weight = 0; run.weight = 0; talk.weight = 0; idle.weight = 1; mixer.setTime((b.id * 0.37) % 1 * clip('idle').duration);
-    parent.add(root); pp.near = { root, mixer, walk, idle, run, talk, w: 0, r: 0, tk: 0 };
-    return pp.near;
-  }
+  // the nearest few are rigged: a bounded pool of skinned clones (rig_pool.js); a dropped rig frees what it alone holds
+  let liveMats = 0, limit = 0; // limit: the pool's size on the last frame (near + spare)
+  const clipOf = (mod, n) => mod.gltf.animations.find((a) => a.name === n) ?? mod.gltf.animations[0];
+  const pool = createRigPool({
+    make(key) {
+      const mod = models.get(key), root = SkeletonUtils.clone(mod.gltf.scene);
+      dress(root, key, 0); // clones the clothing it colours, once per rig; assign() only recolours them
+      const own = [], skels = new Set();
+      root.traverse((m) => {
+        if (!m.isMesh) return;
+        m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; // in the camera's and the sun's frustum alike
+        if (m.userData.own) own.push(m.material);
+        if (m.isSkinnedMesh) { // culled by its rest pose's sphere, grown: the bones move the body, not the geometry
+          skels.add(m.skeleton); m.geometry.boundingSphere ?? m.geometry.computeBoundingSphere();
+          m.boundingSphere = m.geometry.boundingSphere.clone(); m.boundingSphere.radius *= C.cullGrow;
+        }
+      });
+      liveMats += own.length;
+      const mixer = new THREE.AnimationMixer(root);
+      const [walk, idle, run, talk] = ['walk', 'idle', 'run', 'talk'].map((n) => mixer.clipAction(clipOf(mod, n)));
+      for (const a of [walk, idle, run, talk]) a.play();
+      parent.add(root);
+      return { root, mixer, walk, idle, run, talk, own, skels, w: 0, r: 0, tk: 0 };
+    },
+    assign(n, pp) { // someone new: their outfit, and none of the last wearer's motion
+      const mod = models.get(pp.model);
+      dress(n.root, pp.model, pp.id);
+      n.w = 0; n.r = 0; n.tk = 0; n.walk.weight = 0; n.run.weight = 0; n.talk.weight = 0; n.idle.weight = 1;
+      n.last = null; n.slide = null; n.lw = new Map(); n.lastLook = undefined; n.body = undefined;
+      n.mixer.setTime((pp.id * 0.37) % 1 * clipOf(mod, 'idle').duration);
+    },
+    drop(n) {
+      n.root.removeFromParent(); bodies.hide(n);
+      for (const m of Object.values(n.props ?? {})) { m.removeFromParent(); m.bristles?.removeFromParent(); } // their geometry is shared
+      n.mixer.stopAllAction(); n.mixer.uncacheRoot(n.root);
+      for (const m of n.own) m.dispose(); liveMats -= n.own.length;
+      for (const k of n.skels) k.dispose(); // the bone texture
+    },
+  });
   const tmp = new THREE.Object3D();
   // what bodies do beyond the clips (sit, kneel, lie, hands at work, a head that turns): body_pose.js, from body_map.js
   const bodies = createBodies(parent);
@@ -599,7 +631,7 @@ export function createCrowd(parent, o) {
     person(b) {
       if (!manifest) return null;
       let pp = per.get(b.id);
-      if (!pp) { pp = { model: lookFor(b, manifest.people), near: null }; per.set(b.id, pp); loadModel(pp.model); }
+      if (!pp) { pp = { id: b.id, model: lookFor(b, manifest.people) }; per.set(b.id, pp); loadModel(pp.model); }
       return pp;
     },
     /** Move the bodies' clock on by s seconds without the sim (screenshots of a rhythm: a cup raised, a broom swept). */
@@ -607,9 +639,13 @@ export function createCrowd(parent, o) {
     /** Bake one queued pose (call once a frame, so loading never stalls the page). */
     work() { jobs.shift()?.(); },
     /** What a rigged body is doing now: { body, layers: { name: weight } } (UAT, screenshots), or null. */
-    bodyOf(id) { const n = per.get(id)?.near; return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
+    bodyOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
-    rootOf(id) { const pp = per.get(id); return pp?.near?.root?.visible ? pp.near.root : null; },
+    rootOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? n.root : null; },
+    /** Rigged people alive now and the clothing materials cloned for them: { live, made, dropped, reused, materials, limit } (memory checks). */
+    stats() { return { ...pool.stats(), materials: liveMats, limit }; },
+    /** Free every rig (the view is going). */
+    dispose() { pool.clear(); },
     /**
      * Draw everyone: items [{ b, x, y, z, heading, speed, sc, sit? (seat height: sat down), legs?, front?, bed?, lookAt?,
      * ctx? (body_map.bodyFor's context: what the sim says they're doing) }], nearest first; the first `near` of them are
@@ -619,14 +655,16 @@ export function createCrowd(parent, o) {
       clock += dt;
       const settle = Math.min(0.1, Math.max(dt, lastT == null ? 0 : (t - lastT) / 1000)); lastT = t; // poses settle even while the game is paused
       for (const mod of models.values()) for (const im of mod.inst) im.count = 0;
-      for (const pp of per.values()) if (pp.near) { pp.near.root.visible = false; bodies.hide(pp.near); }
+      pool.begin();
+      for (const n of pool.all()) { n.root.visible = false; bodies.hide(n); }
+      limit = near + C.spare;
       let nn = 0;
       for (const it of items) {
         const pp = per.get(it.b.id), mod = pp && models.get(pp.model); if (!mod) continue;
         const moving = it.speed > 0.15, running = it.speed > C.runFrom;
         if (nn < near) {
           nn++;
-          const n = nearOf(pp, mod, it.b); n.root.visible = true;
+          const n = pool.take(pp, pp.model, limit); n.root.visible = true;
           n.root.position.set(it.x, it.y, it.z); n.root.rotation.y = it.heading; n.root.scale.setScalar(it.sc);
           const k = Math.min(1, settle * 5); // clip weights settle on the frame's real time, like the layers
           n.w += ((moving && !running ? 1 : 0) - n.w) * k; n.r += ((running ? 1 : 0) - n.r) * k;
@@ -649,6 +687,7 @@ export function createCrowd(parent, o) {
         const of = outfitOf(it.b, mod, pp.model);
         im.geometry.attributes.iSuit.setXYZ(i, of.suit.r, of.suit.g, of.suit.b); im.geometry.attributes.iHat.setXYZ(i, of.hat.r, of.hat.g, of.hat.b);
       }
+      pool.trim(limit);
       for (const mod of models.values()) for (const im of mod.inst) { im.visible = im.count > 0; if (im.count) { im.instanceMatrix.needsUpdate = true; im.geometry.attributes.iSuit.needsUpdate = true; im.geometry.attributes.iHat.needsUpdate = true; } }
     },
   };

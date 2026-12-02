@@ -62,7 +62,7 @@ export function uploadAndFree(renderer, root, force = false) {
 export function releaseScene(scene, extra = []) {
   const seen = new Set(); const drop = (x) => { if (x && !seen.has(x)) { seen.add(x); x.dispose?.(); } };
   scene?.traverse((o) => {
-    drop(o.geometry); if (o.isSkinnedMesh) drop(o.skeleton?.boneTexture);
+    drop(o.geometry); if (o.isSkinnedMesh) drop(o.skeleton?.boneTexture); if (o.isInstancedMesh) drop(o); // its instance buffers
     for (const m of [].concat(o.material || [])) { drop(m); for (const k of MAPS) drop(m[k]); drop(m.envMap); for (const u of Object.values(m.uniforms || {})) if (u?.value?.isTexture) drop(u.value); }
   });
   drop(scene?.environment); drop(scene?.background?.isTexture ? scene.background : null);
