@@ -571,7 +571,9 @@ export function buildInterior(kind, spec = {}, materials = {}, rng = 1) {
   const stats = countStats(group, device);
   group.userData = { kind, variant: spec.variant || null, style: spec.style || null, interior: true };
   const door = { x: room.door.x, y: 0, z: room.door.z, heading: PI, width: doorW, height: room.door.height, inside: { ...room.door.inside }, outside: { ...room.door.outside } };
-  return { group, bounds, door, spots, lights: lightList, furniture, stats, size: { w, d, h } };
+  const owned = materials.default ? [] : [fallback]; // the plain grey made above for this room alone
+  // dispose(): geometries, InstancedMesh buffers, lights, and that grey; the game's materials and the shared lamp stay
+  return { group, bounds, door, spots, lights: lightList, furniture, stats, size: { w, d, h }, dispose: () => releaseGroup(group, owned) };
 }
 
 let _lamp = null;
@@ -581,6 +583,17 @@ function lampFallback(materials) {
 }
 
 /** Triangles and draw calls in a built room, against the device budget. */
+/**
+ * Free what a builder made under group: each geometry once, every InstancedMesh's instance buffers, every light's
+ * shadow map, and the materials in `owned` (ones the builder created for this build alone). Other materials are
+ * the game's or shared module caches, so they're left alone. Used by the builders' dispose().
+ */
+export function releaseGroup(group, owned = []) {
+  const seen = new Set(), drop = (x) => { if (x && !seen.has(x)) { seen.add(x); x.dispose?.(); } };
+  group.traverse((o) => { drop(o.geometry); if (o.isInstancedMesh) drop(o); if (o.isLight) drop(o); });
+  for (const m of owned) drop(m);
+}
+
 export function countStats(group, device = INTERIOR.budget.phone) {
   let tris = 0, draws = 0, lightsN = 0;
   group.traverse((o) => {

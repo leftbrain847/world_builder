@@ -48,6 +48,9 @@ export const VEHICLES = {
   stop: 0.05, // m/s: counts as stopped
   alightSpeed: 0.5, // m/s: no getting out faster than this
   doorGap: 0.6, // m: exit point distance outside the door
+  // static obstacle lookup (prepareObstacles): grid cell (m), and a rect covering more cells than maxCells is checked
+  // on every query instead of being filed in each cell. slack (m): rounding allowance on the cheap far-away rejections.
+  obstacleGrid: { cell: 16, maxCells: 256, slack: 1e-3 },
 };
 
 const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -88,20 +91,31 @@ export function vehicleBox(v, cfg = VEHICLES, pose = v) {
   const k = specOf(v, cfg);
   return { cx: pose.x, cz: pose.z, ux: Math.sin(pose.heading), uz: Math.cos(pose.heading), hl: k.length / 2, hw: k.width / 2 };
 }
+const newBox = () => ({ cx: 0, cz: 0, ux: 0, uz: 1, hl: 0, hw: 0 });
+const boxInto = (b, k, x, z, heading) => { b.cx = x; b.cz = z; b.ux = Math.sin(heading); b.uz = Math.cos(heading); b.hl = k.length / 2; b.hw = k.width / 2; return b; };
 const rectBox = (r) => ({ cx: (r.minX + r.maxX) / 2, cz: (r.minZ + r.maxZ) / 2, ux: 0, uz: 1, hl: (r.maxZ - r.minZ) / 2, hw: (r.maxX - r.minX) / 2 });
-const corners = (b) => {
-  const rx = -b.uz, rz = b.ux, out = [];
-  for (const [l, w] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) out.push({ x: b.cx + b.ux * b.hl * l + rx * b.hw * w, z: b.cz + b.uz * b.hl * l + rz * b.hw * w });
-  return out;
+// scratch boxes: stepVehicles and clearAhead reuse these instead of building new ones per object per call
+const _rb = newBox(), _vb = newBox(), _before = newBox(), _after = newBox();
+const rectInto = (b, r) => { b.cx = (r.minX + r.maxX) / 2; b.cz = (r.minZ + r.maxZ) / 2; b.ux = 0; b.uz = 1; b.hl = (r.maxZ - r.minZ) / 2; b.hw = (r.maxX - r.minX) / 2; return b; };
+/** Is any corner of box b outside rect bd? */
+const cornersOut = (b, bd) => {
+  const rx = -b.uz, rz = b.ux;
+  for (let c = 0; c < 4; c++) {
+    const l = c < 2 ? 1 : -1, w = c === 0 || c === 3 ? 1 : -1;
+    const x = b.cx + b.ux * b.hl * l + rx * b.hw * w, z = b.cz + b.uz * b.hl * l + rz * b.hw * w;
+    if (x < bd.minX || x > bd.maxX || z < bd.minZ || z > bd.maxZ) return true;
+  }
+  return false;
+};
+// one separating-axis check: does axis (ax, az) separate a and b?
+const separates = (a, b, ax, az) => {
+  const ra = a.hl * Math.abs(a.ux * ax + a.uz * az) + a.hw * Math.abs(-a.uz * ax + a.ux * az);
+  const rb = b.hl * Math.abs(b.ux * ax + b.uz * az) + b.hw * Math.abs(-b.uz * ax + b.ux * az);
+  return Math.abs((b.cx - a.cx) * ax + (b.cz - a.cz) * az) >= ra + rb;
 };
 /** Do two boxes overlap? (separating axis test) */
 export function boxOverlap(a, b) {
-  for (const [ax, az] of [[a.ux, a.uz], [-a.uz, a.ux], [b.ux, b.uz], [-b.uz, b.ux]]) {
-    const ra = a.hl * Math.abs(a.ux * ax + a.uz * az) + a.hw * Math.abs(-a.uz * ax + a.ux * az);
-    const rb = b.hl * Math.abs(b.ux * ax + b.uz * az) + b.hw * Math.abs(-b.uz * ax + b.ux * az);
-    if (Math.abs((b.cx - a.cx) * ax + (b.cz - a.cz) * az) >= ra + rb) return false;
-  }
-  return true;
+  return !(separates(a, b, a.ux, a.uz) || separates(a, b, -a.uz, a.ux) || separates(a, b, b.ux, b.uz) || separates(a, b, -b.uz, b.ux));
 }
 const pointInBox = (b, x, z, pad = 0) => {
   const dx = x - b.cx, dz = z - b.cz;
@@ -111,10 +125,15 @@ const pointInBox = (b, x, z, pad = 0) => {
 function rayBox(ox, oz, dx, dz, b) {
   const rx = ox - b.cx, rz = oz - b.cz;
   let t0 = -Infinity, t1 = Infinity;
-  for (const [o, d, h] of [[rx * b.ux + rz * b.uz, dx * b.ux + dz * b.uz, b.hl], [-rx * b.uz + rz * b.ux, -dx * b.uz + dz * b.ux, b.hw]]) {
-    if (Math.abs(d) < 1e-9) { if (Math.abs(o) > h) return Infinity; continue; }
-    let a = (-h - o) / d, c = (h - o) / d; if (a > c) [a, c] = [c, a];
-    t0 = Math.max(t0, a); t1 = Math.min(t1, c);
+  { // along the length
+    const o = rx * b.ux + rz * b.uz, d = dx * b.ux + dz * b.uz, h = b.hl;
+    if (Math.abs(d) < 1e-9) { if (Math.abs(o) > h) return Infinity; }
+    else { let a = (-h - o) / d, c = (h - o) / d; if (a > c) { const s = a; a = c; c = s; } t0 = Math.max(t0, a); t1 = Math.min(t1, c); }
+  }
+  { // across
+    const o = -rx * b.uz + rz * b.ux, d = -dx * b.uz + dz * b.ux, h = b.hw;
+    if (Math.abs(d) < 1e-9) { if (Math.abs(o) > h) return Infinity; }
+    else { let a = (-h - o) / d, c = (h - o) / d; if (a > c) { const s = a; a = c; c = s; } t0 = Math.max(t0, a); t1 = Math.min(t1, c); }
   }
   return t1 >= Math.max(t0, 0) ? Math.max(t0, 0) : Infinity;
 }
@@ -128,12 +147,100 @@ function rayExit(ox, oz, dx, dz, r) {
 
 const onGround = (a, v) => !a.climb && !a.seated && (a.level ?? 0) === (v.level ?? 0);
 
+// ---- static obstacles: boxes and a coarse grid, built once per obstacles array ----
+const _prepared = new WeakMap();
+const OG = (cfg) => cfg.obstacleGrid || VEHICLES.obstacleGrid;
+const cellKey = (cx, cz, mask) => (Math.imul(cx | 0, 73856093) ^ Math.imul(cz | 0, 19349663)) & mask;
+
+function buildPrepared(P, obstacles, cfg) {
+  const G = OG(cfg), n = obstacles.length;
+  P.list = obstacles; P.n = n; P.cell = G.cell; P.maxCells = G.maxCells;
+  P.refs = obstacles.slice(); P.raw = new Float64Array(n * 4);
+  P.box = new Float64Array(n * 4); // cx, cz, radius of the bounding circle, filed (1) or checked always (0)
+  P.stamp = new Uint32Array(n); P.gen = 0; P.found = new Int32Array(n);
+  let size = 64; while (size < n * 2) size *= 2;
+  P.size = size; P.mask = size - 1;
+  const span = (r) => { // cell range of a rect, or null to check it on every query
+    if (!(r.minX <= r.maxX && r.minZ <= r.maxZ)) return null;
+    const x0 = Math.floor(r.minX / P.cell), x1 = Math.floor(r.maxX / P.cell), z0 = Math.floor(r.minZ / P.cell), z1 = Math.floor(r.maxZ / P.cell);
+    if (!(Math.abs(x0) <= 1e9 && Math.abs(x1) <= 1e9 && Math.abs(z0) <= 1e9 && Math.abs(z1) <= 1e9)) return null;
+    return (x1 - x0 + 1) * (z1 - z0 + 1) <= P.maxCells ? [x0, x1, z0, z1] : null;
+  };
+  const counts = new Int32Array(size + 1), always = [], spans = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const r = obstacles[i];
+    P.raw[i * 4] = r.minX; P.raw[i * 4 + 1] = r.maxX; P.raw[i * 4 + 2] = r.minZ; P.raw[i * 4 + 3] = r.maxZ;
+    P.box[i * 4] = (r.minX + r.maxX) / 2; P.box[i * 4 + 1] = (r.minZ + r.maxZ) / 2; P.box[i * 4 + 2] = Math.hypot(r.maxX - r.minX, r.maxZ - r.minZ) / 2;
+    const sp = spans[i] = span(r);
+    P.box[i * 4 + 3] = sp ? 1 : 0;
+    if (!sp) { always.push(i); continue; }
+    for (let x = sp[0]; x <= sp[1]; x++) for (let z = sp[2]; z <= sp[3]; z++) counts[cellKey(x, z, P.mask) + 1]++;
+  }
+  for (let i = 0; i < size; i++) counts[i + 1] += counts[i];
+  P.start = counts; P.items = new Int32Array(counts[size]);
+  const fill = counts.slice(0, size);
+  for (let i = 0; i < n; i++) { const sp = spans[i]; if (sp) for (let x = sp[0]; x <= sp[1]; x++) for (let z = sp[2]; z <= sp[3]; z++) P.items[fill[cellKey(x, z, P.mask)]++] = i; }
+  P.always = Int32Array.from(always);
+  return P;
+}
+function unchanged(P, obstacles, cfg) {
+  const G = OG(cfg);
+  if (P.n !== obstacles.length || P.cell !== G.cell || P.maxCells !== G.maxCells) return false;
+  const raw = P.raw, refs = P.refs;
+  for (let i = 0; i < P.n; i++) {
+    const r = obstacles[i];
+    if (r !== refs[i] || r.minX !== raw[i * 4] || r.maxX !== raw[i * 4 + 1] || r.minZ !== raw[i * 4 + 2] || r.maxZ !== raw[i * 4 + 3]) return false;
+  }
+  return true;
+}
+/**
+ * Static obstacles made ready for lookup: each rect's box and a coarse grid (VEHICLES.obstacleGrid). Cached per array,
+ * and checked against the rects on every call, so editing, adding or removing a rect is picked up (it rebuilds).
+ * stepVehicles and clearAhead call this themselves; call it after loading a town to pay the build cost up front.
+ */
+export function prepareObstacles(obstacles = [], cfg = VEHICLES) {
+  if (!obstacles.length) return NONE;
+  let P = _prepared.get(obstacles);
+  if (P && unchanged(P, obstacles, cfg)) return P;
+  if (!P) { P = {}; _prepared.set(obstacles, P); }
+  return buildPrepared(P, obstacles, cfg);
+}
+/** Indices (in P.found, count returned) of rects that may touch the area x0..x1, z0..z1, each once. */
+function nearRects(P, x0, x1, z0, z1) {
+  const found = P.found; let k = 0;
+  if (++P.gen === 0xffffffff) { P.stamp.fill(0); P.gen = 1; }
+  const gen = P.gen, stamp = P.stamp;
+  for (let i = 0; i < P.always.length; i++) { const j = P.always[i]; stamp[j] = gen; found[k++] = j; }
+  const cx0 = Math.floor(x0 / P.cell), cx1 = Math.floor(x1 / P.cell), cz0 = Math.floor(z0 / P.cell), cz1 = Math.floor(z1 / P.cell);
+  const cells = (cx1 - cx0 + 1) * (cz1 - cz0 + 1);
+  if (!(cells <= P.size) || !(Math.abs(cx0) <= 1e9 && Math.abs(cx1) <= 1e9 && Math.abs(cz0) <= 1e9 && Math.abs(cz1) <= 1e9)) {
+    for (let j = 0; j < P.n; j++) if (stamp[j] !== gen) { stamp[j] = gen; found[k++] = j; } // too big an area (or NaN): all of them
+    return k;
+  }
+  for (let x = cx0; x <= cx1; x++) for (let z = cz0; z <= cz1; z++) {
+    const h = cellKey(x, z, P.mask);
+    for (let t = P.start[h]; t < P.start[h + 1]; t++) { const j = P.items[t]; if (stamp[j] !== gen) { stamp[j] = gen; found[k++] = j; } }
+  }
+  return k;
+}
+
 /**
  * Metres of free road ahead (dir 1) or behind (dir -1): to the nearest person in the cone, vehicle, obstacle or the
  * bounds edge, measured from the bumper.
  */
 export function clearAhead(v, dir, world = {}, list = [], cfg = VEHICLES) {
-  const { bounds = null, obstacles = [], agents = [] } = world;
+  return clearAheadWith(v, dir, world, list, cfg, prepareObstacles(world.obstacles || EMPTY, cfg));
+}
+const EMPTY = [], NONE = { n: 0 };
+// the three body rays against one box: from the bumper centre (bx, bz) and either side of it (+-(sx, sz)), each pulled
+// back by (ox, oz); the arithmetic is kept in the original order so results match to the bit
+function rays3(free, b, bx, bz, sx, sz, ox, oz, fx, fz) {
+  free = Math.min(free, rayBox(bx + ox, bz + oz, fx, fz, b));
+  free = Math.min(free, rayBox(bx + sx + ox, bz + sz + oz, fx, fz, b));
+  return Math.min(free, rayBox(bx - sx + ox, bz - sz + oz, fx, fz, b));
+}
+function clearAheadWith(v, dir, world, list, cfg, P) {
+  const { bounds = null, agents = [] } = world;
   const k = specOf(v, cfg), fx = Math.sin(v.heading) * dir, fz = Math.cos(v.heading) * dir, rx = -fz, rz = fx;
   const bx = v.x + fx * k.length / 2, bz = v.z + fz * k.length / 2;
   let free = cfg.look;
@@ -145,27 +252,60 @@ export function clearAhead(v, dir, world = {}, list = [], cfg = VEHICLES) {
     if (f < -0.2 || f > free) continue;
     if (Math.abs(ox * rx + oz * rz) < half + Math.max(0, f) * cfg.spread) free = Math.min(free, Math.max(0, f - cfg.person));
   }
-  // solid things: three rays along the body (both sides and the middle), just inside the footprint
-  const w = k.width / 2 * 0.95, rays = [[bx, bz], [bx + rx * w, bz + rz * w], [bx - rx * w, bz - rz * w]];
-  const boxes = obstacles.map(rectBox);
-  for (const o of list) if (o !== v && (o.level ?? 0) === (v.level ?? 0)) boxes.push(vehicleBox(o, cfg));
-  for (const [ox, oz] of rays) {
-    for (const b of boxes) free = Math.min(free, rayBox(ox - fx * 0.01, oz - fz * 0.01, fx, fz, b));
-    const bd = boundsFor(v, bounds);
-    if (bd) free = Math.min(free, rayExit(ox, oz, fx, fz, bd));
+  // solid things: three rays along the body (both sides and the middle), just inside the footprint. Each ray starts
+  // within `off` of the bumper centre, so a box whose bounding circle is further than free + off away can't be hit
+  // sooner than free: skip it before building its box. The order of the min()s doesn't change the result.
+  const w = k.width / 2 * 0.95, off = w + 0.01 + OG(cfg).slack, sox = -fx * 0.01, soz = -fz * 0.01;
+  if (P.n) {
+    const q = free + off, n = nearRects(P, bx - q, bx + q, bz - q, bz + q);
+    for (let t = 0; t < n; t++) {
+      const i = P.found[t] * 4;
+      if (Math.hypot(P.box[i] - bx, P.box[i + 1] - bz) - P.box[i + 2] - off > free) continue;
+      free = rays3(free, rectInto(_rb, P.list[P.found[t]]), bx, bz, rx * w, rz * w, sox, soz, fx, fz);
+    }
+  }
+  for (const o of list) {
+    if (o === v || (o.level ?? 0) !== (v.level ?? 0)) continue;
+    const ko = specOf(o, cfg);
+    if (Math.hypot(o.x - bx, o.z - bz) - Math.hypot(ko.length, ko.width) / 2 - off > free) continue;
+    free = rays3(free, boxInto(_vb, ko, o.x, o.z, o.heading), bx, bz, rx * w, rz * w, sox, soz, fx, fz);
+  }
+  const bd = boundsFor(v, bounds);
+  if (bd) {
+    free = Math.min(free, rayExit(bx, bz, fx, fz, bd));
+    free = Math.min(free, rayExit(bx + rx * w, bz + rz * w, fx, fz, bd));
+    free = Math.min(free, rayExit(bx - rx * w, bz - rz * w, fx, fz, bd));
   }
   return free;
 }
 
-/** What this pose would overlap: a set of the obstacles, vehicles, people and 'bounds'. */
-function hitsAt(v, box, world, list, cfg) {
-  const { bounds = null, obstacles = [], agents = [] } = world, hits = new Set();
-  for (const r of obstacles) if (boxOverlap(box, rectBox(r))) hits.add(r);
-  for (const o of list) if (o !== v && (o.level ?? 0) === (v.level ?? 0) && boxOverlap(box, vehicleBox(o, cfg))) hits.add(o);
-  for (const a of agents) if (onGround(a, v) && pointInBox(box, a.x, a.z, cfg.person)) hits.add(a);
+/**
+ * Would moving from box `before` to box `after` run into anything it wasn't already touching (an obstacle, a vehicle,
+ * a person or the bounds)? Far objects are rejected by a cheap extent check first; touching ones get the full test.
+ */
+function blockedMove(v, before, after, world, list, cfg, P) {
+  const { bounds = null, agents = [] } = world, slack = OG(cfg).slack;
+  const ex = after.hl * Math.abs(after.ux) + after.hw * Math.abs(after.uz) + slack, ez = after.hl * Math.abs(after.uz) + after.hw * Math.abs(after.ux) + slack;
+  if (P.n) {
+    const n = nearRects(P, after.cx - ex, after.cx + ex, after.cz - ez, after.cz + ez);
+    for (let t = 0; t < n; t++) {
+      const r = P.list[P.found[t]];
+      if (r.minX > after.cx + ex || r.maxX < after.cx - ex || r.minZ > after.cz + ez || r.maxZ < after.cz - ez) continue;
+      rectInto(_rb, r);
+      if (boxOverlap(after, _rb) && !boxOverlap(before, _rb)) return true;
+    }
+  }
+  const ra = Math.hypot(after.hl, after.hw);
+  for (const o of list) {
+    if (o === v || (o.level ?? 0) !== (v.level ?? 0)) continue;
+    const ko = specOf(o, cfg);
+    if (Math.hypot(o.x - after.cx, o.z - after.cz) > ra + Math.hypot(ko.length, ko.width) / 2 + slack) continue;
+    boxInto(_vb, ko, o.x, o.z, o.heading);
+    if (boxOverlap(after, _vb) && !boxOverlap(before, _vb)) return true;
+  }
+  for (const a of agents) if (onGround(a, v) && pointInBox(after, a.x, a.z, cfg.person) && !pointInBox(before, a.x, a.z, cfg.person)) return true;
   const bd = boundsFor(v, bounds);
-  if (bd && corners(box).some((c) => c.x < bd.minX || c.x > bd.maxX || c.z < bd.minZ || c.z > bd.maxZ)) hits.add('bounds');
-  return hits;
+  return !!bd && cornersOut(after, bd) && !cornersOut(before, bd);
 }
 
 /** Steering and speed wanted to reach a point (pure pursuit from the rear axle). */
@@ -188,7 +328,7 @@ function pursue(v, k, cfg, t, arriving, mayReverse) {
  * Returns the vehicles that reached their driveTo spot this step.
  */
 export function stepVehicles(list, dt, world = {}, cfg = VEHICLES) {
-  const arrived = [];
+  const arrived = [], P = prepareObstacles(world.obstacles || EMPTY, cfg); // once per step, not per vehicle
   for (const v of list) {
     const k = specOf(v, cfg), smax = steerLimit(k);
     let steerT = v.steer, speedT = 0; // speedT null = coast
@@ -206,7 +346,7 @@ export function stepVehicles(list, dt, world = {}, cfg = VEHICLES) {
     }
     // hazards: cap the speed so the vehicle can stop short of whatever is in the way
     const dir = (speedT ?? v.speed) < -1e-3 || v.speed < -cfg.stop ? -1 : 1;
-    const cap = Math.sqrt(2 * k.brake * cfg.comfort * Math.max(0, clearAhead(v, dir, world, list, cfg) - cfg.gap));
+    const cap = Math.sqrt(2 * k.brake * cfg.comfort * Math.max(0, clearAheadWith(v, dir, world, list, cfg, P) - cfg.gap));
     if (speedT === null) { if (Math.abs(v.speed) > cap) speedT = dir * cap; }
     else speedT = dir > 0 ? Math.min(speedT, cap) : Math.max(speedT, -cap);
     // controls: steer at a limited rate; accelerate, brake or coast toward the wanted speed
@@ -222,11 +362,10 @@ export function stepVehicles(list, dt, world = {}, cfg = VEHICLES) {
     // kinematic bicycle: the rear axle rolls along the heading, which turns with the front wheels
     const L = k.wheelbase, h = v.heading + v.speed * Math.tan(v.steer) / L * dt;
     const rx = v.x - Math.sin(v.heading) * L / 2 + Math.sin(h) * v.speed * dt, rz = v.z - Math.cos(v.heading) * L / 2 + Math.cos(h) * v.speed * dt;
-    const pose = { x: rx + Math.sin(h) * L / 2, z: rz + Math.cos(h) * L / 2, heading: wrap(h) };
+    const px = rx + Math.sin(h) * L / 2, pz = rz + Math.cos(h) * L / 2, ph = wrap(h);
     // refuse any move into something it wasn't already touching
-    const before = hitsAt(v, vehicleBox(v, cfg), world, list, cfg), after = hitsAt(v, vehicleBox(v, cfg, pose), world, list, cfg);
-    if ([...after].some((x) => !before.has(x))) { v.speed = 0; v.blocked = true; continue; }
-    v.x = pose.x; v.z = pose.z; v.heading = pose.heading; v.blocked = false;
+    if (blockedMove(v, boxInto(_before, k, v.x, v.z, v.heading), boxInto(_after, k, px, pz, ph), world, list, cfg, P)) { v.speed = 0; v.blocked = true; continue; }
+    v.x = px; v.z = pz; v.heading = ph; v.blocked = false;
   }
   return arrived;
 }
