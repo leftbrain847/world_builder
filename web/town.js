@@ -589,7 +589,7 @@ export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, s
   sit: POSE.sit, // the seated pose lives with the other body layers (body_pose.js POSE)
   spare: 6, // rigged people pooled beyond the number drawn near (rig_pool.js): someone who steps out of the near set and back keeps theirs
   bakeSit: 0.5, // m: the seat height the far people's seated pose is baked at (shifted to each real seat when drawn)
-  blend: { in: 5, out: 2.2 }, // 1/s: how fast the walk and run clips fade in and out (out slower: a stop eases into the standing stance)
+  blend: { in: 2.8, out: 1.6 }, // 1/s: how fast the walk and run clips fade in and out (out slower: a stop eases into the standing stance)
   cullGrow: 1.6, // a rigged body's bounding sphere is its rest pose's this many times over, so a reach, a seat or a bed stays inside it
 };
 

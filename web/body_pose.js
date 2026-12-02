@@ -21,7 +21,7 @@ export const POSE = {
   // walking and running: the mocap sets the feet almost on one line, so a shoe's inner edge crossed the line of travel on
   // every step. The gait layer swings each leg out at the hip just enough that the foot's middle stays `half` (a shoe's
   // half width) + `clear` off the centreline, at most `max` rad, and rolls the foot back so its sole stays flat.
-  gait: { half: 0.055, clear: 0.025, max: 0.14 },
+  gait: { half: 0.09, clear: 0.045, max: 0.22 },
 };
 
 // small shared props for the hands
