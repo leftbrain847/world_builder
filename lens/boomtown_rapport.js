@@ -10,7 +10,7 @@ export const RAPPORT = {
   // a memory made while you run them: how their life goes under your hand
   lived: { good: 0.05, bad: 0.07 },
   // memories that say nothing about how the hand treated them
-  ignore: ['wake', 'resist', 'possessed', 'release', 'dejavu', 'fork_turn'],
+  ignore: ['wake', 'resist', 'possessed', 'release', 'dejavu', 'fork_turn', 'oddity'], // oddity: how they read a touch, not what it did to them (that is scored directly)
   // touches that leave no memory of their own
   touch: {
     movedToNeed: 0.06, // set down where a pressing need gets met
