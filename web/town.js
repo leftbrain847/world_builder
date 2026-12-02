@@ -556,7 +556,7 @@ export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, s
  */
 export function createCrowd(parent, o) {
   const C = { ...CROWD, ...(o.config ?? {}) };
-  const per = new Map(), models = new Map(), loading = new Set(), jobs = [], outfits = new Map();
+  const per = new Map(), models = new Map(), loading = new Set(), failed = new Set(), jobs = [], outfits = new Map();
   let manifest = null;
   const crowdM = crowdMaterial();
   fetch(`${o.base}manifest.json`).then((x) => x.json()).then((m) => { manifest = m; }).catch(() => {});
@@ -582,7 +582,7 @@ export function createCrowd(parent, o) {
           const im = new THREE.InstancedMesh(geo, crowdM, cap); im.count = 0; im.castShadow = true; im.frustumCulled = false; im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); parent.add(im); return im; });
         models.set(name, { gltf: g, inst, slots, cap });
       });
-    }).catch((err) => console.warn('townsperson model unavailable', name, err));
+    }).catch((err) => { failed.add(name); console.warn('townsperson model unavailable', name, err); });
   }
   function outfitOf(b, mod, name) {
     if (outfits.has(b.id)) return outfits.get(b.id);
@@ -651,8 +651,11 @@ export function createCrowd(parent, o) {
     bodyOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? { body: n.body, layers: Object.fromEntries([...(n.lw ?? new Map())].map(([k, v]) => [k, +v.toFixed(2)])) } : null; },
     /** The rigged model root of a being drawn near this frame, if any (for markers). */
     rootOf(id) { const pp = per.get(id), n = pp && pool.of(pp); return n?.root.visible ? n.root : null; },
-    /** Rigged people alive now and the clothing materials cloned for them: { live, made, dropped, reused, materials, limit } (memory checks). */
-    stats() { return { ...pool.stats(), materials: liveMats, limit }; },
+    /**
+     * Rigged people alive now and the clothing materials cloned for them, and how much is still on its way (models
+     * loading, poses waiting to bake): { live, made, dropped, reused, materials, limit, models, pending } (memory checks).
+     */
+    stats() { return { ...pool.stats(), materials: liveMats, limit, models: models.size, pending: [...loading].filter((n) => !models.has(n) && !failed.has(n)).length + jobs.length }; },
     /** Free every rig (the view is going). */
     dispose() { pool.clear(); },
     /**
