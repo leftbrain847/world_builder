@@ -17,9 +17,27 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - 'vite.config.ts'
+      - 'index.html'
+      - 'app.config.json'
+      - 'platform/**'
       - '.github/workflows/street_checks.yml'
   push:
     branches: [main]
+    paths:
+      - 'web/**'
+      - 'src/**'
+      - 'engine/**'
+      - 'lens/**'
+      - 'vendor/**'
+      - 'public/street/**'
+      - 'tools/street/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'vite.config.ts'
+      - 'index.html'
+      - 'app.config.json'
+      - 'platform/**'
+      - '.github/workflows/street_checks.yml'
   schedule:
     - cron: '17 7 * * *' # nightly, 07:17 UTC
   workflow_dispatch:
