@@ -33,9 +33,9 @@ UNDER_KEEP = 0.2  # skin deep under clothing is never seen: keep this fraction o
 UNDER_SHRINK_BONE = {**{b: 0.012 for b in ('LeftArm', 'RightArm', 'LeftForeArm', 'RightForeArm', 'LeftShoulder', 'RightShoulder')},  # sleeves fit tight
                      **{b: 0.008 for b in ('LeftLeg', 'RightLeg')}, **{b: 0.03 for b in ('LeftFoot', 'RightFoot', 'LeftToeBase', 'RightToeBase')}}  # feet bend in stiff shoes
 SHRINK_SCALE = 0.04  # metres at mask value 1.0 (8-bit: 0.16 mm steps)
-# an open jacket's front over the belly: pulled in to 1.2 cm off the skin and bent with the skin under it (build_human.py
-# `snug`). Without it amos's jacket stood 3.8 cm off the belly at idle and 4-5 cm walking (the inspector, PR #58).
-SNUG = {'band': [0.5, 0.7], 'max_gap': 0.012, 'weights': 1.0, 'reach': 0.12, 'k': 4, 'band_ramp': 0.03}
+# an open jacket's front over the belly: bent with the skin under it, and pulled in where it stands more than 3 cm off
+# (build_human.py `snug`; closer, the shirt under it came out through the jacket). Without it amos's jacket stood 3.8 cm off the belly at idle and 4-5 cm walking (the inspector, PR #58).
+SNUG = {'band': [0.5, 0.7], 'max_gap': 0.03, 'weights': 1.0, 'reach': 0.12, 'k': 4, 'band_ramp': 0.03}
 CURL = {"LeftHandFinger1": [[0, 0, 1], 12], "RightHandFinger1": [[0, 0, 1], -12]}
 def face(sex):
     return [{"file": f"eyebrows/{'eyebrow001' if sex == 'm' else 'eyebrow010'}/{'eyebrow001' if sex == 'm' else 'eyebrow010'}.mhclo", "name": "brows", "alpha": True},

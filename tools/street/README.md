@@ -126,8 +126,10 @@ built here and loaded only when the designer opens or someone wears a design; th
   helmets), built the same way. Not packed: the asset budget (J's call).
 - **Snug panels** (`snug` on a garment in `cast.py`): a panel standing off the skin is pulled in to `max_gap` along the
   skin's normal within a height band and takes the skin's bone weights under it, and the skin under it follows those.
-  amos's open jacket (`SNUG`): median 3.0 cm off the belly at rest, 2.4 at idle and 2.9 walking before; 1.4 cm in all
-  three after, the same cloth vertices tracked through the clips (`panel_gap.mjs`).
+  amos's open jacket (`SNUG`): median 3.0 cm off the belly at rest, 2.4 at idle and 2.9 walking, p90 5.0-5.6 cm, before;
+  2.5, 2.2 and 2.4 cm, p90 3.6-4.3 cm, after, the same cloth vertices tracked through the clips (`panel_gap.mjs`). A
+  tighter pull (1.2 cm) brought the shirt under it out through the jacket: the panel is pulled in only past 3 cm and
+  the fix is mostly in its weights.
 - **Skin under reshaped clothes**: after a shape, covered skin that ended up in front of its garment tucks back under
   it (`web/character/follow.js`). `tests/people_morphs.test.mjs` applies sampled morph extremes from the real library
   and runs the poke-through check: at most 3 skin vertices per frame (13 mm) in the human range (±1), 8 (16 mm) past it.
