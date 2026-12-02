@@ -6,7 +6,12 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 // movement, cameras, picking: the shared 3D engine (github.com/leftbrain847/3D_engine), vendored by its scripts/vendor.mjs
 import { createRig, makeAgent, goTo, setGait, step, clipFor, NAV, PICK, toNdc, pickColumn, pickGround,
-  PHONE, BUDGET, capTexture, capTextures, uploadAndFree, releaseScene as releaseViews, phonePath, makeComposer as lookComposer } from '../vendor/3d_engine/index.js';
+  PHONE, BUDGET, capTexture, capTextures, uploadAndFree, releaseScene as releaseViews, phonePath, makeComposer as lookComposer, LOOK } from '../vendor/3d_engine/index.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { GTAOPass } from 'three/addons/postprocessing/GTAOPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { SMAAPass } from 'three/addons/postprocessing/SMAAPass.js';
 
 let A = './street/';
 /** Where the street assets live (public/street in the hosted build). The city view shares them. */
@@ -349,5 +354,31 @@ export function dress(root, name, seed) {
  * person's ground speed, so feet don't slide; a clip the model lacks falls back (run -> walk, talk -> idle).
  */
 
-/** The finished frame: the engine's look (vendor/3d_engine/look.js): GTAO, bloom, tone output, the grade, SMAA. */
-export function makeComposer(renderer, scene, camera, w, h, o = {}) { return lookComposer(renderer, scene, camera, w, h, o); }
+/**
+ * Phones: the bloom (strength 0.18, barely seen on a small screen) is dropped and the grade is folded into the tone
+ * output, so the frame is the scene, one full-screen pass and SMAA, instead of a dozen bloom passes and two more.
+ */
+export const PHONE_LOOK = { bloom: false, foldGrade: true };
+/** The engine's grade (look.js GradeShader), run on the tone-mapped sRGB colour at the end of OutputPass's own shader. */
+const GRADE_GLSL = `
+  vec3 x = gl_FragColor.rgb; float l = dot(x, vec3(0.2126, 0.7152, 0.0722));
+  x = mix(vec3(l), x, sat); x = (x - 0.5) * contrast + 0.5; x += vec3(warm, warm * 0.4, -warm);
+  float d = distance(vUv, vec2(0.5)); x *= 1.0 - vig * smoothstep(0.35, 0.85, d); gl_FragColor.rgb = clamp(x, 0.0, 1.0);
+}`;
+export function foldGrade(pass, grade) {
+  for (const [k, v] of Object.entries(grade)) pass.uniforms[k] = { value: v };
+  const m = pass.material, src = m.fragmentShader.replace('varying vec2 vUv;', 'uniform float sat, contrast, warm, vig;\nvarying vec2 vUv;');
+  m.fragmentShader = src.slice(0, src.lastIndexOf('}')) + GRADE_GLSL;
+  m.name = 'OutputGrade'; m.needsUpdate = true;
+  return pass;
+}
+/** The finished frame: the engine's look (vendor/3d_engine/look.js): GTAO, bloom, tone output, the grade, SMAA. Phones: PHONE_LOOK. */
+export function makeComposer(renderer, scene, camera, w, h, o = {}) {
+  if (!PHONE || PHONE_LOOK.bloom || !PHONE_LOOK.foldGrade) return lookComposer(renderer, scene, camera, w, h, o);
+  const comp = new EffectComposer(renderer);
+  comp.addPass(new RenderPass(scene, camera));
+  if (o.ao !== false) { const ao = new GTAOPass(scene, camera, w, h); ao.updateGtaoMaterial(LOOK.ao); ao.blendIntensity = 1.0; if (o.aoOut) ao.output = GTAOPass.OUTPUT[o.aoOut]; comp.addPass(ao); comp.ao = ao; }
+  comp.addPass(foldGrade(new OutputPass(), LOOK.grade));
+  comp.addPass(new SMAAPass(w, h));
+  return comp;
+}
