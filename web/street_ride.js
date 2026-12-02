@@ -5,7 +5,7 @@
 // The street view calls: tap(ndc) before its own door/ground picking, walkTo(x, z) before its own, step(dt, eye) each
 // frame, camTarget() for the camera, dress(item, walker) for each person drawn.
 import * as THREE from 'three';
-import { createTownTraffic } from './town_traffic.js';
+import { createTownTraffic, laneNetworkSteps } from './town_traffic.js';
 import { placeLadders, CLIMB } from './town_ladders.js';
 import { createVehicleLayer, seatLocal } from './street_vehicles.js';
 import { buildLadders, climbPose } from './street_ladders.js';
@@ -20,6 +20,7 @@ export const RIDE = {
   seatedEye: 0.85, // m the Eyes camera sits below a standing person's eye when seated
   stripes: { width: 0.45, gap: 0.45, y: 0.046, color: 0xe8e2d2 }, // the zebra crossings' bars
   pinY: 0.02,
+  buildMs: 6, // ms a frame spent building the lane network until it's done
   pose: true, // draw the climb pose (false: the idle clip, for comparing)
 };
 
@@ -31,8 +32,18 @@ export function createRide(o) {
   const { plan, walkers, parent, M, rig } = o;
   const L = placeLadders(plan);
   plan.extraObstacles = L.obstacles; for (const r of L.obstacles) blockRect(plan, r); // the water tower's legs
-  const traffic = createTownTraffic(plan);
-  const layer = createVehicleLayer(parent, traffic, M);
+  // the traffic's lane network is built a slice at a time over the first frames (warm()), so the street opens at once;
+  // the vehicles appear when it's done
+  let traffic = null, layer = null;
+  const building = laneNetworkSteps(plan);
+  function warm() {
+    if (traffic) return true;
+    const t0 = performance.now(); let r;
+    do r = building.next(); while (!r.done && performance.now() - t0 < RIDE.buildMs);
+    if (!r.done) return false;
+    traffic = createTownTraffic(plan, { net: r.value }); layer = createVehicleLayer(parent, traffic, M); return true;
+  }
+  const feet = [], one = [], vbox = { cx: 0, cz: 0, ux: 0, uz: 1, hl: 0, hw: 0 }; // reused every frame
   const lads = buildLadders(parent, L, M);
   const verbs = defaultVerbs();
   const stripes = crosswalks(parent, plan);
@@ -92,7 +103,7 @@ export function createRide(o) {
   function act(kind, id, verb) {
     const a = me(); if (!a) return false;
     if (kind === 'vehicle') {
-      const v = traffic.get(id); if (!v) return false;
+      const v = traffic?.get(id); if (!v) return false;
       if (verb === 'get_out') { getOut(); return true; }
       const vs = menu('vehicle', v), m = vs.find((x) => x.id === verb); if (!m) return false;
       if (!m.far) return board(v, verb);
@@ -115,21 +126,21 @@ export function createRide(o) {
   }
   const v0 = new THREE.Vector3();
   return {
-    traffic, ladders: L, layer, lads, cfg: RIDE,
+    get traffic() { return traffic; }, get layer() { return layer; }, ladders: L, lads, cfg: RIDE, warm,
     get aboard() { return aboard ? { id: aboard.v.id, role: aboard.role, type: aboard.v.type } : null; },
     get state() { const a = me(); return { aboard: aboard?.role ?? null, vehicle: aboard?.v.id ?? null, climbing: !!a?.climb, onRoof: !!a && (a.level ?? 0) > 0 && !a.climb, pending: pending?.verb ?? null }; },
     /** A tap on the street. Returns true when it was for a vehicle, a ladder, a drive or a roof walk. */
     tap(cam, ndc) {
       const a = me();
       if (aboard) {
-        const hit = pickColumn(cam, layer.items, ndc);
+        const hit = layer && pickColumn(cam, layer.items, ndc);
         if (hit?.v === aboard.v) { offer('vehicle', aboard.v); return true; }
         if (aboard.role !== 'driver') return true; // a passenger only looks around
         const g = pickGround(cam, ndc, 0); if (!g) return true;
         const to = traffic.routeTo(aboard.v, g.x, g.z); if (to) o.pin?.(to.x, RIDE.pinY, to.z);
         return true;
       }
-      const lad = pickColumn(cam, lads.items, ndc), car = pickColumn(cam, layer.items, ndc);
+      const lad = pickColumn(cam, lads.items, ndc), car = layer && pickColumn(cam, layer.items, ndc);
       const pick = lad && car ? (v0.set(lad.x, lad.y, lad.z).distanceTo(cam.position) < v0.set(car.x, car.y, car.z).distanceTo(cam.position) ? lad : car) : lad || car;
       if (pick?.ladder && offer('ladder', pick.ladder)) return true;
       if (pick?.v && offer('vehicle', pick.v)) return true;
@@ -157,26 +168,29 @@ export function createRide(o) {
     mode(m) { return aboard && m === 'behind' ? 'vehicle' : m; },
     /** Move everything dt seconds. eye: the camera's position. */
     step(dt, eye) {
-      const a = me();
-      const feet = [...walkers.all.values()].filter((w) => w.inside == null && !w.hold && !aloft(w.agent)).map((w) => w.agent);
-      const { arrived } = traffic.step(dt, { agents: feet, eye });
-      if (aboard && arrived.includes(aboard.v)) { o.pin?.(null); changed(); }
+      const a = me(), ready = warm();
+      feet.length = 0;
+      for (const w of walkers.all.values()) if (w.inside == null && !w.hold && !aloft(w.agent)) feet.push(w.agent);
+      if (ready) { const { arrived } = traffic.step(dt, { agents: feet, eye }); if (aboard && arrived.includes(aboard.v)) { o.pin?.(null); changed(); } }
       if (a) {
-        const done = stepClimbers([a], dt, CLIMB);
+        one[0] = a; const done = stepClimbers(one, dt, CLIMB);
         if (done.length) { a.fixed = true; changed(); }
         if (aboard) { const s = seatWorld(aboard.v, seatOf(aboard.v, a)); a.x = s.x; a.z = s.z; a.heading = aboard.v.heading; }
         if (pending) {
           if (pending.kind === 'vehicle' && pending.verb === 'get_out') { if (traffic.stopped(aboard?.v ?? {})) getOut(); }
           else if (!a.dest && !o.target().route) { // got there (or stopped walking): try it, else give up
             const p = pending; pending = null;
-            if (p.kind === 'vehicle') { const v = traffic.get(p.id); if (v && boxDist(vehicleBox(v, traffic.vehicles), a.x, a.z) < RIDE.reach) board(v, p.verb); }
+            if (p.kind === 'vehicle') { const v = traffic?.get(p.id); if (v && boxDist(vehicleBox(v, traffic.vehicles), a.x, a.z) < RIDE.reach) board(v, p.verb); }
             else { const l = L.ladders.find((q) => q.id === p.id); if (l) startClimb(l); }
           }
         }
       }
+      if (!ready) return;
       // people on foot never stand inside a vehicle: pushed out to the nearest side
-      for (const p of feet) for (const v of traffic.list) {
-        const b = vehicleBox(v, traffic.vehicles), dx = p.x - b.cx, dz = p.z - b.cz, along = dx * b.ux + dz * b.uz, side = -dx * b.uz + dz * b.ux;
+      for (const v of traffic.list) for (const p of feet) {
+        if (Math.abs(p.x - v.x) > 4 || Math.abs(p.z - v.z) > 4) continue;
+        const k = specOf(v, traffic.vehicles), b = vbox; b.cx = v.x; b.cz = v.z; b.ux = Math.sin(v.heading); b.uz = Math.cos(v.heading); b.hl = k.length / 2; b.hw = k.width / 2;
+        const dx = p.x - b.cx, dz = p.z - b.cz, along = dx * b.ux + dz * b.uz, side = -dx * b.uz + dz * b.ux;
         const hl = b.hl + RIDE.push, hw = b.hw + RIDE.push; if (Math.abs(along) >= hl || Math.abs(side) >= hw) continue;
         if (hl - Math.abs(along) < hw - Math.abs(side)) { const k = Math.sign(along || 1) * hl - along; p.x += b.ux * k; p.z += b.uz * k; }
         else { const k = Math.sign(side || 1) * hw - side; p.x += -b.uz * k; p.z += b.ux * k; }
@@ -205,7 +219,7 @@ export function createRide(o) {
     /** Is the person you follow somewhere doors don't apply (aboard, climbing, on a roof)? */
     get aloft() { const a = me(); return !!a && aloft(a); },
     debug: { seatWorld, doorSpot, menu, offer },
-    dispose() { layer.dispose(); lads.dispose(); stripes.removeFromParent(); stripes.geometry.dispose(); stripes.material.dispose(); },
+    dispose() { layer?.dispose(); lads.dispose(); stripes.removeFromParent(); stripes.geometry.dispose(); stripes.material.dispose(); },
   };
 }
 

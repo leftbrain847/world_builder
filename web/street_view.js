@@ -391,6 +391,7 @@ export async function mountStreet(host, o) {
     function frame(now) {
       if (!alive) return;
       const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      if (!inside) ride.warm(); // the traffic's lanes are built a slice a frame until done
       if (!paused) {
         const sdt = dt * Math.max(0, timeScale()); // the street's clock follows the game's speed: 0 freezes it
         if (sdt > 0) {

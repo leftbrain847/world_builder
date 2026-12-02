@@ -9,6 +9,9 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, BUDGET, PHONE, releaseScene, uploadAndFree } from './street3d.js';
 import { makePlan, TOWN } from './town_plan.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
+import { parkedFleet } from './town_traffic.js';
+import { placeLadders } from './town_ladders.js';
+import { buildLadders } from './street_ladders.js';
 
 export const CITY_ART = {
   pitchDeg: 45, // camera tilt: 90 is straight down
@@ -48,7 +51,9 @@ export async function createCityArt(host, world, opts) {
     scene.environment = sky.hdr; scene.background = new THREE.Color(0xb6c0c8);
     const M = townMaterials(streetMaterials(aniso), aniso);
     const gl = new GLTFLoader(); // no meshopt/draco: their decoders need WebAssembly, which the host CSP forbids
-    const T = await buildTown(world, plan, M, { base, gl, short: opts.short, propGrid: C.propGrid });
+    const lads = placeLadders(plan); plan.extraObstacles = lads.obstacles; // the same water tower and fire escapes as the street
+    const T = await buildTown(world, plan, M, { base, gl, short: opts.short, propGrid: C.propGrid, parkedAt: parkedFleet(plan) }); // and the vehicles parked where the street parks them
+    buildLadders(T.group, lads, M);
     const town = T.group; scene.add(town); // everything in here is in metres; town.scale turns it into cells
 
     // ---- light: the sky's light all day, a sun that crosses it, moonlight and lit windows at night

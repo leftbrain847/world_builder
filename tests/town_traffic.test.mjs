@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { createWorld } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { makePlan } from '../web/town_plan.js';
-import { laneNetwork, createTownTraffic, onRoad, obstaclesOf, ROADS, TOWN_VEHICLES } from '../web/town_traffic.js';
+import { laneNetwork, laneNetworkSteps, createTownTraffic, parkedFleet, onRoad, obstaclesOf, ROADS, TOWN_VEHICLES } from '../web/town_traffic.js';
 import { vehicleBox, boxOverlap, makeAgent, laneAt } from '../vendor/3d_engine/index.js';
 
 // the street lines web/app.js draws (read from the file, so these tests follow the real map)
@@ -137,4 +137,20 @@ test('getting out leaves you on the sidewalk side, off the road\'s middle', () =
   const r = T.net.roads.find((c) => (c.vert ? Math.abs(out.x - c.c) < 6 && out.z > c.a && out.z < c.b : Math.abs(out.z - c.c) < 6 && out.x > c.a && out.x < c.b));
   assert.ok(Math.abs((r.vert ? out.x : out.z) - r.c) > ROADS.keepRight + 1, 'out on the outside of the car');
   assert.equal(me.seated, null);
+});
+
+test('the lane network builds a slice at a time and is kept: a second street view gets it at once', () => {
+  const fresh = makePlan(createWorld(lens, 'steps'), { ...STREETS, metresPerCell: 2.5001 }); // a plan nobody has built yet
+  const g = laneNetworkSteps(fresh); let r, slices = 0;
+  do { r = g.next(); slices++; } while (!r.done);
+  assert.ok(slices > 20, `built in ${slices} slices`);
+  const again = laneNetworkSteps(fresh).next();
+  assert.ok(again.done && again.value === r.value, 'the second build is the kept network, with no slices');
+  assert.equal(laneNetwork(fresh), r.value);
+});
+
+test('the City view parks the same vehicles where the street does', () => {
+  const T = createTownTraffic(plan), fleet = parkedFleet(plan), parked = T.list.filter((v) => !v.traffic);
+  assert.ok(fleet.length >= 3, `only ${fleet.length} parked`);
+  assert.deepEqual(parked.map((v) => [v.type, v.x, v.z, v.heading, v.color]), fleet.map((p) => [p.kind, p.x, p.z, p.heading, p.color]));
 });

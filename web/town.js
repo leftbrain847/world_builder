@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { pbr, box, plane, building, clutter, awningTex, gradTex, rng, prepPerson, dress, outfit, capTextures, BUDGET, ASSET, signTex } from './street3d.js';
-import { makeTruck } from './street_truck.js';
+import { makeTruckVehicle, makeCar, makeCart } from './street_vehicles.js';
 import { lookFor } from './street_cast.js';
 import { createBodies, POSE } from './body_pose.js';
 import { floorsHeight, blockRect } from './town_plan.js';
@@ -433,12 +433,12 @@ export async function buildTown(world, plan, M, o) {
     }
     shadows(poleG); collect(bins, poleG);
   }
-  // ---- parked trucks where the street's traffic parks them (town_traffic.parkingSpots). The street views drive them
+  // ---- parked vehicles where the street's traffic parks them (town_traffic.parkingSpots). The street views drive them
   // (o.parked: false here, street_vehicles.js draws them); the City view shows them standing there.
   if (o.parked !== false && o.parkedAt) {
     for (const p of o.parkedAt) {
-      if (p.kind !== 'truck') continue;
-      const t = makeTruck(M, { color: p.color }); t.position.set(p.x + Math.sin(p.heading) * 0.3, 0, p.z + Math.cos(p.heading) * 0.3); t.rotation.y = p.heading; shadows(t); collect(bins, t);
+      const t = p.kind === 'truck' ? makeTruckVehicle(M, p.color) : p.kind === 'cart' ? makeCart(M, p.color) : makeCar(M, p.color);
+      t.position.set(p.x, 0, p.z); t.rotation.y = p.heading; shadows(t); collect(bins, t);
       (plan.vehicles ??= []).push({ x: p.x, z: p.z, r: 2.6 }); blockRect(plan, [p.x - 1.2, p.z - 2.4, p.x + 1.2, p.z + 2.4]);
     }
   }

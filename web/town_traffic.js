@@ -30,6 +30,7 @@ export const ROADS = {
   joinFrom: 9, // m: a driven route starts on a lane facing the vehicle's way within this, else the nearest lane (up to twice this)
   turnRound: { start: 2, into: 6, near: 2.5 }, // a U-turn: begins when the front bumper is this far (m) from the leg's end (or it's blocked near it), aims this far along the next leg, is done this close
   portal: 2.5, // m from the end of a road where through traffic leaves (and comes back in elsewhere)
+  grid: { cell: 12, margin: 3 }, // m: the walls' lookup grid, and the margin past a vehicle's stopping distance it checks
   stuck: 25, // s stopped in traffic before a vehicle far from the camera is moved on
   farEye: 45, // m: "far from the camera"
   seed: 1924,
@@ -64,12 +65,8 @@ export function centrelines(plan) {
   });
 }
 
-/**
- * The lane network. Returns { lanes: [{id, road, dir, vert, line, a, b, pts: [{x, z}, {x, z}], length, heading,
- * startNode, endNode, entry, exit, next: [ids], core}], nodes: [{x, z, roads}] }. A lane runs from its first point to its last (dir +1: up the
- * axis, -1: down it); conn: a curve through a crossing (node) from one lane (from) to another (to). core: on the part of the network where every lane leads on to another (traffic drives there).
- */
-export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
+/** The straight lanes and the crossings, without the turns: cheap (parking spots, the City view use this). */
+export function straightLanes(plan, cfg = ROADS) {
   const roads = centrelines(plan), nodes = [];
   for (const [vi, v] of roads.entries()) if (v.vert) for (const [hi, h] of roads.entries()) {
     if (h.vert || h.c < v.a || h.c > v.b || v.c < h.a || v.c > h.b) continue;
@@ -100,6 +97,20 @@ export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
       }
     }
   }
+  return { lanes, nodes, roads };
+}
+
+const NETS = new Map(); // finished networks by plan signature: a street view mounted again (or after the City view) skips the build
+const signature = (plan) => JSON.stringify([plan.roads, plan.footprints.map((f) => f.rect), plan.extraObstacles ?? []]);
+
+/**
+ * The lane network, built a turn at a time: a generator that yields after each turn it tests (so a caller can spread
+ * the build over frames) and returns the network. Finished networks are kept per plan.
+ */
+export function* laneNetworkSteps(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
+  const key = cfg === ROADS && vcfg === TOWN_VEHICLES ? signature(plan) : null;
+  if (key && NETS.has(key)) return NETS.get(key);
+  const { lanes, nodes, roads } = straightLanes(plan, cfg);
   // through a crossing: a curve from each lane that ends there to each lane leaving it (not straight back the way it
   // came), kept only when the biggest vehicle can swing round it without touching a wall
   const ends = lanes.slice(), walls = obstaclesOf(plan);
@@ -111,8 +122,9 @@ export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
       // the corner: where the two lane lines cross (straight on: halfway)
       const c = straight ? { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 } : (l.vert ? { x: a.x, z: b.z } : { x: b.x, z: a.z });
       const pts = []; for (let i = 0; i <= cfg.turnSteps; i++) { const t = i / cfg.turnSteps, u = 1 - t; pts.push({ x: u * u * a.x + 2 * u * t * c.x + t * t * b.x, z: u * u * a.z + 2 * u * t * c.z + t * t * b.z }); }
-      if (!turnDrivable(walls, l, pts, m, cfg, vcfg)) continue;
+      if (!turnDrivable(walls, l, pts, m, cfg, vcfg)) { yield; continue; }
       const k = laneOf(pts, { road: null, conn: true, node: l.endNode, from: l.id, to: m.id }, lanes.length); k.next = [m.id]; lanes.push(k); l.next.push(k.id);
+      yield;
     }
   }
   // the core: the largest set of lanes that all reach each other (a strongly connected component). A lane that runs
@@ -129,7 +141,20 @@ export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
   const back = lanes.map(() => []); for (const l of lanes) for (const n of [...l.next, ...l.uturn]) back[n].push(l.id);
   const from = reach((i) => [...lanes[i].next, ...lanes[i].uturn]), to = reach((i) => back[i]);
   for (const l of lanes) l.linked = from.has(l.id) && to.has(l.id);
-  return { lanes, nodes, roads };
+  const net = { lanes, nodes, roads };
+  if (key) { if (NETS.size > 3) NETS.clear(); NETS.set(key, net); }
+  return net;
+}
+
+
+/**
+ * The lane network. Returns { lanes: [{id, road, dir, vert, line, a, b, pts, length, heading, startNode, endNode, entry,
+ * exit, next: [ids], core, linked, uturn}], nodes: [{x, z, roads}], roads }. A lane runs from its first point to its
+ * last (dir +1: up the axis, -1: down it); conn: a curve through a crossing (node) from one lane (from) to another (to).
+ * core: on the part of the network where every lane leads on to another (traffic drives there).
+ */
+export function laneNetwork(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
+  const g = laneNetworkSteps(plan, cfg, vcfg); let r; do r = g.next(); while (!r.done); return r.value;
 }
 
 /** A lane record from a polyline. */
@@ -185,14 +210,19 @@ export function onRoad(plan, x, z, slack = 0) {
 /** Footprints as obstacle rects for stepVehicles. */
 export const obstaclesOf = (plan) => plan.footprints.map((f) => ({ minX: f.rect[0], minZ: f.rect[1], maxX: f.rect[2], maxZ: f.rect[3] })).concat((plan.extraObstacles ?? []).map((r) => ({ minX: r[0], minZ: r[1], maxX: r[2], maxZ: r[3] })));
 
-/** Where parked vehicles stand: along the dead-end stubs (off the traffic loop), at the kerb, clear of walls and crossings. */
-export function parkingSpots(plan, net, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES) {
-  const obstacles = obstaclesOf(plan), out = [], P = cfg.parking;
+/**
+ * Where parked vehicles stand: at the kerb of stubs that lead into the town's roads (a lane that starts where a
+ * building cuts its road: no traffic comes along it), else at the roadside edge of open ground; clear of walls,
+ * crossings and every lane traffic uses. Needs only the straight lanes, so the City view can place them cheaply too.
+ */
+export function parkingSpots(plan, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES) {
+  const net = straightLanes(plan, cfg), obstacles = obstaclesOf(plan), out = [], P = cfg.parking;
+  const stub = (l) => l.startNode == null && !l.entry && l.endNode != null;
   // where a vehicle could stand, best first: at the kerb of the stubs off the loop that lead back onto it (a dead end
   // leaves no room to turn round), then along the roadside edge of
   // open ground (the market, the rail yard, the docks), facing along the road
   const spots = [];
-  for (const l of net.lanes.filter((q) => !q.core && !q.conn && q.linked && q.next.length).sort((p, q) => q.length - p.length || p.id - q.id)) {
+  for (const l of net.lanes.filter(stub).sort((p, q) => q.length - p.length || p.id - q.id)) {
     for (let s = l.length - 3.5; s > 3.5; s -= P.step) { const p = laneAt(l, s); spots.push({ x: p.x - Math.cos(p.heading) * cfg.kerb, z: p.z + Math.sin(p.heading) * cfg.kerb, heading: p.heading }); }
   }
   for (const pl of plan.places.filter((q) => q.open && P.open.includes(q.key))) {
@@ -208,8 +238,8 @@ export function parkingSpots(plan, net, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES
       }
     }
   }
-  const lanesBand = net.lanes.filter((l) => !l.conn).map((l) => { const [a, b] = l.pts; return { minX: Math.min(a.x, b.x) - 0.85, maxX: Math.max(a.x, b.x) + 0.85, minZ: Math.min(a.z, b.z) - 0.85, maxZ: Math.max(a.z, b.z) + 0.85, core: l.core }; });
-  for (const kind of kinds) {
+  const lanesBand = net.lanes.map((l) => { const [a, b] = l.pts; return { minX: Math.min(a.x, b.x) - 0.85, maxX: Math.max(a.x, b.x) + 0.85, minZ: Math.min(a.z, b.z) - 0.85, maxZ: Math.max(a.z, b.z) + 0.85, core: !stub(l) }; });
+  for (const [i, kind] of kinds.entries()) {
     const k = vcfg.kinds[kind];
     const ok = (cand) => {
       if (net.nodes.some((n) => Math.hypot(n.x - cand.x, n.z - cand.z) < cfg.parkFromCrossing)) return false;
@@ -218,11 +248,17 @@ export function parkingSpots(plan, net, kinds, cfg = ROADS, vcfg = TOWN_VEHICLES
       if (lanesBand.some((r) => r.core && boxOverlap(box, rectBox(r)))) return false; // never in the way of traffic
       return !out.some((o) => Math.hypot(o.x - cand.x, o.z - cand.z) < (vcfg.kinds[o.kind].length + k.length) / 2 + cfg.parkGap);
     };
-    const at = spots.find(ok); if (at) out.push({ ...at, kind });
+    const at = spots.find(ok); if (at) out.push({ ...at, kind, i }); // i: which of kinds it is
   }
   return out;
 }
 const rectBox = (r) => ({ cx: (r.minX + r.maxX) / 2, cz: (r.minZ + r.maxZ) / 2, ux: 0, uz: 1, hl: (r.maxZ - r.minZ) / 2, hw: (r.maxX - r.minX) / 2 });
+
+/** The parked part of the fleet where parkingSpots puts it: [{x, z, heading, kind, color}] (the street and the City view agree). */
+export function parkedFleet(plan, cfg = ROADS, vcfg = TOWN_VEHICLES) {
+  const fleet = cfg.fleet.filter((f) => !f.traffic), spots = parkingSpots(plan, fleet.map((f) => f.kind), cfg, vcfg);
+  return spots.map((p) => ({ x: p.x, z: p.z, heading: p.heading, kind: p.kind, color: fleet[p.i].color }));
+}
 
 /** A polyline with its running length. */
 function polyline(pts) { const cum = [0]; for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z)); return { pts, cum, length: cum[cum.length - 1], loop: false }; }
@@ -311,17 +347,46 @@ function project(r, x, z, from = 0, window = 8) { // only a little way on from t
 }
 
 /**
- * The town's vehicles. o: { config (ROADS overrides), traffic (TRAFFIC overrides), vehicles (VEHICLES) }.
+ * The town's vehicles. o: { config (ROADS overrides), traffic (TRAFFIC overrides), vehicles (VEHICLES), net (a finished laneNetwork) }.
  * Returns { net, list, traffic, step(dt, {agents, eye}), routeTo(v, x, z), drive, ride, getOut, steer, ... }.
  */
 export function createTownTraffic(plan, o = {}) {
   const cfg = { ...ROADS, ...(o.config ?? {}) }, vcfg = o.vehicles ?? TOWN_VEHICLES, rnd = seeded(cfg.seed);
-  const net = laneNetwork(plan, cfg, vcfg), L = net.lanes;
+  const net = o.net ?? laneNetwork(plan, cfg, vcfg), L = net.lanes;
   const tcfg = { ...TRAFFIC, keepRight: 0, ...cfg.follow, ...(o.traffic ?? {}), choose: (opts) => opts[Math.floor(rnd() * opts.length)] };
   // makeTraffic gets each lane as a one-way road whose points are already kept right; the joins are the network's
   const traffic = makeTraffic(L.map((l) => ({ points: l.pts, twoWay: false })), tcfg, vcfg);
   traffic.lanes.forEach((tl, i) => { tl.next = L[i].next.filter((n) => L[n].core || !L[i].core); });
   const obstacles = obstaclesOf(plan), bounds = plan.bounds, list = [];
+  // ---- stepping each vehicle against only what's near it (the engine checks everything it's given, every frame):
+  // a static grid of the walls built once, scratch arrays reused every frame, nothing allocated here per frame
+  const G = cfg.grid, gx0 = bounds.minX, gz0 = bounds.minZ, gnx = Math.ceil((bounds.maxX - gx0) / G.cell), gnz = Math.ceil((bounds.maxZ - gz0) / G.cell);
+  const cells = Array.from({ length: gnx * gnz }, () => []);
+  obstacles.forEach((r, i) => { for (let j = Math.max(0, Math.floor((r.minZ - gz0) / G.cell)); j <= Math.min(gnz - 1, Math.floor((r.maxZ - gz0) / G.cell)); j++) for (let k = Math.max(0, Math.floor((r.minX - gx0) / G.cell)); k <= Math.min(gnx - 1, Math.floor((r.maxX - gx0) / G.cell)); k++) cells[j * gnx + k].push(i); });
+  const seen = new Int32Array(obstacles.length), near = { bounds, obstacles: [], agents: [] }, sub = [], snap = [];
+  let stamp = 0;
+  const SNAP = ['x', 'z', 'heading', 'speed', 'steer', 'blocked', 'mode', 'dest', 'reversing'];
+  /** How far ahead a vehicle has to see: as far as it needs to stop from its top speed, plus its length and a margin. */
+  const reachOf = (v) => { const k = specOf(v, vcfg); return (k.maxSpeed * k.maxSpeed) / (2 * k.brake * vcfg.comfort) + vcfg.gap + k.length + G.margin; };
+  function stepNear(dt, agents) {
+    for (let n = 0; n < list.length; n++) {
+      const v = list[n], R = reachOf(v);
+      // walls in the grid cells round it, each once
+      near.obstacles.length = 0; stamp++;
+      for (let j = Math.max(0, Math.floor((v.z - R - gz0) / G.cell)); j <= Math.min(gnz - 1, Math.floor((v.z + R - gz0) / G.cell)); j++)
+        for (let k = Math.max(0, Math.floor((v.x - R - gx0) / G.cell)); k <= Math.min(gnx - 1, Math.floor((v.x + R - gx0) / G.cell)); k++) {
+          const c = cells[j * gnx + k]; for (let q = 0; q < c.length; q++) { const i = c[q]; if (seen[i] !== stamp) { seen[i] = stamp; near.obstacles.push(obstacles[i]); } }
+        }
+      near.agents.length = 0;
+      for (let q = 0; q < agents.length; q++) { const a = agents[q]; if (Math.abs(a.x - v.x) < R && Math.abs(a.z - v.z) < R) near.agents.push(a); }
+      // the vehicles near it go in too (so it sees them), but only it moves: theirs is put back after
+      sub.length = 0; sub.push(v);
+      for (let q = 0; q < list.length; q++) { const o = list[q]; if (o !== v && Math.abs(o.x - v.x) < R + 6 && Math.abs(o.z - v.z) < R + 6) sub.push(o); }
+      for (let q = 1; q < sub.length; q++) { const o = sub[q], s0 = snap[q] ?? (snap[q] = {}); for (let f = 0; f < SNAP.length; f++) s0[SNAP[f]] = o[SNAP[f]]; }
+      stepVehicles(sub, dt, near, vcfg);
+      for (let q = 1; q < sub.length; q++) { const o = sub[q], s0 = snap[q]; for (let f = 0; f < SNAP.length; f++) o[SNAP[f]] = s0[SNAP[f]]; }
+    }
+  }
   // traffic: spread round the core, clear of crossings and each other
   const core = L.filter((l) => l.core && !l.conn), moving = cfg.fleet.filter((f) => f.traffic), total = core.reduce((s, l) => s + l.length, 0);
   moving.forEach((f, i) => {
@@ -332,9 +397,8 @@ export function createTownTraffic(plan, o = {}) {
       v.color = f.color; v.driver = 'npc'; traffic.add(v, l.id, s); list.push(v); break;
     }
   });
-  for (const p of parkingSpots(plan, net, cfg.fleet.filter((f) => !f.traffic).map((f) => f.kind), cfg, vcfg)) {
-    const f = cfg.fleet.filter((q) => !q.traffic)[list.filter((v) => !v.traffic && v.parkedAt).length];
-    const v = makeVehicle({ kind: p.kind, x: p.x, z: p.z, heading: p.heading, id: `v${list.length}` }, vcfg); v.color = f?.color ?? 0x1c1f22; v.parkedAt = { x: p.x, z: p.z }; v.home = { x: p.x, z: p.z, heading: p.heading }; list.push(v);
+  for (const p of parkedFleet(plan, cfg, vcfg)) {
+    const v = makeVehicle({ kind: p.kind, x: p.x, z: p.z, heading: p.heading, id: `v${list.length}` }, vcfg); v.color = p.color; v.parkedAt = { x: p.x, z: p.z }; v.home = { x: p.x, z: p.z, heading: p.heading }; list.push(v);
   }
   // crossings joined by a lane too short to stop on count as one: a vehicle holds the whole group or none of it
   const group = net.nodes.map((_, i) => i), find = (i) => (group[i] === i ? i : (group[i] = find(group[i])));
@@ -373,6 +437,7 @@ export function createTownTraffic(plan, o = {}) {
     const outs = L.filter((l) => !l.conn && l.startNode != null && gOf(l.startNode) === g && (l.endNode == null || gOf(l.endNode) !== g));
     return outs.some((l) => !list.some((o) => o !== v && o.traffic?.lane === l.id && Math.abs(o.speed) < 0.5 && o.traffic.s - halfLen(o) < need));
   }
+  const nearX = [], arrivedRoute = [], stepOut = { arrived: arrivedRoute }; // reused every frame
   function crossings() {
     const C = cfg.crossing;
     for (const [g, v] of owner) { // let go once it's through: out of the group and clear of all its crossings
@@ -380,7 +445,7 @@ export function createTownTraffic(plan, o = {}) {
       if (list.includes(v) && moving && aheadOf(v).some((p) => p.g === g)) continue;
       if (!moving || nodesOf(g).every((nd) => Math.hypot(v.x - nd.x, v.z - nd.z) > C.clearOf + halfLen(v))) owner.delete(g);
     }
-    const near = [];
+    nearX.length = 0; const near = nearX;
     for (const v of list) {
       if (!v.traffic && !v.route) continue;
       for (const p of aheadOf(v)) near.push({ v, ...p });
@@ -431,11 +496,11 @@ export function createTownTraffic(plan, o = {}) {
     /** Move everyone dt seconds. agents: townsfolk on foot (cars stop for them). eye: the camera {x, z}. Returns {arrived}. */
     step(dt, { agents = [], eye = null } = {}) {
       traffic.update(list);
-      const arrivedRoute = [];
+      arrivedRoute.length = 0;
       for (const v of list) if (v.route && followRoute(v)) arrivedRoute.push(v);
       crossings();
       for (const v of list) if (v.pullOver && !v.traffic) { park(v); }
-      stepVehicles(list, dt, { bounds, obstacles, agents }, vcfg);
+      stepNear(dt, agents);
       for (const v of list) if (v.traffic) rail(v, traffic.lanes[v.traffic.lane]); // traffic keeps exactly to its lane
       for (const v of list) if (v.route && !v.route.turning && !v.route.done) { const R = v.route; R.s = project(R.legs[R.leg], v.x, v.z, R.s ?? 0); railAt(v, R.legs[R.leg], R.s); } // so does a car you drive by tapping (the pad steers freely)
       for (const v of list) {
@@ -453,7 +518,7 @@ export function createTownTraffic(plan, o = {}) {
         const far = (p) => !eye || Math.hypot(p.x - eye.x, p.z - eye.z) > cfg.farEye;
         if (far(v) && far(v.home) && !list.some((o) => o !== v && Math.hypot(o.x - v.home.x, o.z - v.home.z) < 5)) { v.x = v.home.x; v.z = v.home.z; v.heading = v.home.heading; v.idle = 0; }
       }
-      return { arrived: arrivedRoute };
+      return stepOut;
     },
     /** Tap to drive: a route along the lanes to the lane point nearest (x, z). Returns the route's end, or null. */
     routeTo(v, x, z) {
