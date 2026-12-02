@@ -36,7 +36,7 @@ test('every file the street loads exists', () => {
 });
 
 // the animals (the cart's horse, web/street_horse.js): CC0, no textures, the clips the gaits play, small
-const HORSE_KB = 450; // the trimmed, quantized horse (.gltf + .bin + its phone .s.gltf) is about 380 KB
+const HORSE_KB = 400; // the trimmed, quantized horse (.gltf + .bin + its phone .s.gltf) is about 340 KB
 test('the animals are there, play their gaits, need no WebAssembly and stay small', () => {
   assert.deepEqual(manifest.animals, ['horse']);
   for (const a of manifest.animals) {
@@ -45,7 +45,7 @@ test('the animals are there, play their gaits, need no WebAssembly and stay smal
     for (const ext of ['EXT_meshopt_compression', 'KHR_draco_mesh_compression']) assert.ok(!(gltf.extensionsUsed ?? []).includes(ext), `${a} uses ${ext}`);
     assert.ok(!(gltf.images ?? []).length, `${a} has images`);
     for (const b of gltf.buffers) assert.ok(b.uri && !b.uri.startsWith('data:') && existsSync(join(dir, b.uri)), `${a}: ${b.uri}`);
-    for (const clip of ['walk', 'gallop', 'idle']) assert.ok(gltf.animations.some((x) => x.name === clip), `${a} has ${clip}`);
+    for (const clip of ['walk', 'idle']) assert.ok(gltf.animations.some((x) => x.name === clip), `${a} has ${clip}`);
     assert.equal(gltf.skins?.length, 1, `${a} is rigged`);
     const kb = walk(dir).reduce((s, f) => s + statSync(f).size, 0) / 1e3; assert.ok(kb < HORSE_KB, `${a} is ${kb.toFixed(0)} KB, over ${HORSE_KB}`);
   }

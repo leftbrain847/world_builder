@@ -4,14 +4,19 @@
 
 export const GAIT = {
   stop: 0.12, // m/s: below this the horse stands (idle)
-  trot: 2.4, // m/s: at or above this it trots...
+  trot: 1.9, // m/s: at or above this it trots...
   back: 0.3, // ...and only drops back to a walk below trot - back (and starts walking above stop + back / 2)
-  // each gait's clip in the model, the ground speed it was made for (m/s, at HORSE.height) and the rate limits
+  // each gait's clip, the ground speed it covers at rate 1 (m/s at HORSE.height; measured from the planted hooves, a
+  // little over, as the model's legs swing short) and how far the rate may go either way
   clips: {
     idle: { clip: 'idle', speed: 0, min: 1, max: 1 },
-    walk: { clip: 'walk', speed: 1.55, min: 0.55, max: 1.6 },
-    trot: { clip: 'gallop', speed: 5.2, min: 0.5, max: 1.1 }, // the pack has no trot: its gallop, slowed, is the faster gait
+    walk: { clip: 'walk', speed: 1.0, min: 0.6, max: 1.8 }, // four-beat: hind, fore, hind, fore on one side then the other
+    trot: { clip: 'trot', speed: 1.45, min: 1.2, max: 2.1 }, // two-beat: diagonal pairs together (made from the walk below)
   },
+  // the pack has no trot; one is made from its walk by moving the front legs' timing on so each lifts with the hind
+  // leg diagonal to it (the walk lifts LF 0.25, RH 0.46, RF 0.79, LH 0.92 of its cycle): bones matching legs, shifted
+  // by shift of a cycle, resampled at samples keys; the head's nod comes with the walk
+  trotFrom: { clip: 'walk', legs: '^(Front|FF)', shift: 0.19, samples: 48 },
   fade: 0.35, // s: one gait's clip cross-fades into the next over this long
 };
 

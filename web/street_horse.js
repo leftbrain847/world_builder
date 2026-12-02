@@ -1,5 +1,5 @@
 // The cart's horse: Quaternius' CC0 rigged horse (public/street/animals/horse, tools/street/horse.py), one skinned clone
-// per cart, its clips (idle, walk, and the gallop slowed for a trot) picked and paced from the cart's speed by
+// per cart, its clips (idle, a walk, and a trot made from the walk) picked and paced from the cart's speed by
 // horse_gait.js. A collar, hames and a girth strap ride on its bones; it casts and takes shadows like everything else.
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -21,6 +21,20 @@ export const HORSE = {
     bit: { bone: 'Head', at: [0, -0.22, 0.42] } }, // where the reins meet the mouth, from the head bone
 };
 
+/**
+ * A copy of clip with the tracks of bones matching legs played shift of a cycle later (a looping clip, resampled at n
+ * keys so the wrap is seamless): a walk's front legs moved into step with their diagonal hind legs is a trot.
+ */
+export function shiftClip(clip, name, legs, shift, n) {
+  const D = clip.duration, tracks = clip.tracks.map((tr) => {
+    if (!legs.test(tr.name.split('.')[0])) return tr.clone();
+    const it = tr.createInterpolant(), size = tr.getValueSize(), times = new Float32Array(n + 1), values = new Float32Array((n + 1) * size);
+    for (let i = 0; i <= n; i++) { times[i] = (D * i) / n; const t = (((times[i] - shift * D) % D) + D) % D; values.set(it.evaluate(t), i * size); }
+    return new tr.constructor(tr.name, times, values);
+  });
+  return new THREE.AnimationClip(name, D, tracks);
+}
+
 /** Load the horse once: resolve(model) or null if it's unavailable. o: { gl (GLTFLoader), base }. */
 export function loadHorse(o, H = HORSE) {
   const url = phonePath(`${o.base}animals/${H.model}/${H.model}.gltf`);
@@ -32,6 +46,8 @@ export function loadHorse(o, H = HORSE) {
       const geo = m.geometry; geo.deleteAttribute('normal');
       const sm = mergeVertices(geo, 1e-4); sm.computeVertexNormals(); m.geometry = sm; geo.dispose();
     });
+    const T = GAIT.trotFrom, walk = g.animations.find((a) => a.name === T.clip);
+    if (walk && !g.animations.some((a) => a.name === 'trot')) g.animations.push(shiftClip(walk, 'trot', new RegExp(T.legs), T.shift, T.samples));
     return { gltf: g, scale: k, length: (box.max.z - box.min.z) * k, centre: ((box.max.z + box.min.z) / 2) * k };
   }).catch((err) => { console.warn('horse model unavailable', err); return null; });
 }
@@ -47,7 +63,7 @@ export function makeHorse(model, color, H = HORSE, G = GAIT) {
     const list = [].concat(m.material).map((src) => {
       if (mats.has(src.name)) return mats.get(src.name);
       const shade = H.coat.shade[src.name], c = shade != null ? base.clone().multiplyScalar(shade) : new THREE.Color(H.colors[src.name] ?? src.color.getHex());
-      const mat = new THREE.MeshPhysicalMaterial({ color: c, roughness: H.coat.roughness, metalness: 0, sheen: shade != null ? H.coat.sheen : 0, sheenColor: c.clone().multiplyScalar(1.6), sheenRoughness: 0.5 });
+      const mat = new THREE.MeshPhysicalMaterial({ color: c, roughness: H.coat.roughness, metalness: 0, sheen: shade != null ? H.coat.sheen : 0, sheenColor: c.clone().multiplyScalar(1.6), sheenRoughness: 0.5, shadowSide: THREE.BackSide }); // back faces into the shadow map: no self-shadow stair-steps on the smoothed low-poly body
       mats.set(src.name, mat); own.push(mat); return mat;
     });
     m.material = Array.isArray(m.material) ? list : list[0];

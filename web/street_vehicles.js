@@ -14,7 +14,7 @@ export const CARS = {
   car: { track: 0.66, wb: 2.54, r: 0.36, seatY: 0.98, seatX: 0.3, floor: 0.55, grip: { ahead: 0.38, up: 0.4, apart: 0.26 } },
   truck: { offset: 0.3, seatY: 0.98, seatX: 0.25, floor: 0.62, grip: { ahead: 0.52, up: 0.26, apart: 0.26 } }, // the truck model's centre is this far behind the footprint's
   cart: { r: 0.62, track: 0.72, seatY: 1.35, seatX: 0.25, floor: 0.94, grip: { ahead: 0.36, up: 0.22, apart: 0.2 },
-    horseAt: 1.3, cartAt: -1.05, shafts: { x: 0.43, y: 0.95, from: -0.4, to: 2.05, rise: 0.25 }, reins: { r: 0.008, color: 0x2a1c12 } },
+    horseAt: 1.3, cartAt: -1.05, shafts: { x: 0.43, y: 0.95, from: -0.4, to: 1.92, rise: 0.24 }, reins: { r: 0.008, color: 0x2a1c12 } },
   look: { ahead: 12, eye: 0.72 }, // a seated head looks this far ahead (m), from this high over the seat
 };
 
