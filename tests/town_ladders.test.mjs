@@ -2,13 +2,17 @@
 // up there you walk inside the roof's bounds, and climbing back down leaves you on the ground outside the building.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createWorld } from '../engine/mold.js';
 import { boomtown as lens } from '../lens/boomtown.js';
 import { makePlan, nearestWalkable } from '../web/town_plan.js';
 import { placeLadders, CLIMB, LADDERS, onGround } from '../web/town_ladders.js';
 import { makeAgent, climb, stepClimbers, ladderEnds, goTo, step, climbPhase, createVerbs, defaultVerbs } from '../vendor/3d_engine/index.js';
 
-const STREETS = { streetsX: [11.3, 22.2], streetsY: [9.6, 17.4, 25.3, 33.8, 42.3] };
+// the street lines web/app.js draws (read from the file, so these tests follow the real map)
+const appSrc = readFileSync(new URL('../web/app.js', import.meta.url), 'utf8');
+const sm = /const STREETS = \{ x: \[([^\]]*)\], y: \[([^\]]*)\] \}/.exec(appSrc), num = (s) => s.split(',').map(Number);
+const STREETS = { streetsX: num(sm[1]), streetsY: num(sm[2]) };
 const world = createWorld(lens, 'ladders');
 const plan = makePlan(world, STREETS);
 const { ladders, tower } = placeLadders(plan);

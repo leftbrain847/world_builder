@@ -27,7 +27,8 @@ export const ROADS = {
   follow: { lookMin: 3, lookTime: 0.4 }, // traffic steers toward a point this far along its lane (m, and s at speed): short, so turns track their curve
   arrive: 1.6, // m: a driven route is done this close to its end
   uTurn: 40, // m of extra cost a route pays for a U-turn
-  turnRound: { start: 2, into: 6, near: 2.5 }, // a U-turn: begins this far (m) before the leg's end, aims this far along the next leg, is done this close
+  joinFrom: 9, // m: a driven route starts on a lane facing the vehicle's way within this, else the nearest lane (up to twice this)
+  turnRound: { start: 2, into: 6, near: 2.5 }, // a U-turn: begins when the front bumper is this far (m) from the leg's end (or it's blocked near it), aims this far along the next leg, is done this close
   portal: 2.5, // m from the end of a road where through traffic leaves (and comes back in elsewhere)
   stuck: 25, // s stopped in traffic before a vehicle far from the camera is moved on
   farEye: 45, // m: "far from the camera"
@@ -243,8 +244,12 @@ export function nearestLane(net, x, z, heading = null) {
  * else gets there). Returns { pts: [{x, z}], length, to: {x, z} } or null.
  */
 export function laneRoute(net, from, x, z, cfg = ROADS) {
-  const S = nearestLane(net, from.x, from.z, from.heading), T0 = nearestLane(net, x, z);
-  if (!S || !T0 || S.d > 8) return null;
+  // the lane to start on: the nearest one running the way the vehicle faces, else (parked across the road, on open
+  // ground) the nearest one at all
+  let S = nearestLane(net, from.x, from.z, from.heading); const any = nearestLane(net, from.x, from.z);
+  if (!S || S.d > cfg.joinFrom) S = any;
+  const T0 = nearestLane(net, x, z);
+  if (!S || !T0 || S.d > cfg.joinFrom * 2) return null;
   const L = net.lanes;
   // the tapped spot can be reached on either side of the road: whichever lane there is cheaper to get to
   const ends = L.filter((l) => !l.conn).map((l) => { const s = laneProject(l, x, z), p = laneAt(l, s); return { lane: l, s, x: p.x, z: p.z, d: Math.hypot(p.x - x, p.z - z) }; }).filter((t) => t.d < T0.d + cfg.keepRight * 2 + 0.5);
@@ -280,6 +285,12 @@ export function laneRoute(net, from, x, z, cfg = ROADS) {
 /** Hold a vehicle on a lane's line, facing along it (traffic runs on its lanes like a tram on rails: no drift into the other lane on a turn). */
 function rail(v, lane) {
   const s = laneProject(lane, v.x, v.z), p = laneAt(lane, s), a = laneAt(lane, Math.max(0, s - 1)), b = laneAt(lane, Math.min(lane.length, s + 1));
+  v.x = p.x; v.z = p.z; if (Math.hypot(b.x - a.x, b.z - a.z) > 1e-3) v.heading = Math.atan2(b.x - a.x, b.z - a.z);
+}
+
+/** Put a vehicle s m along a polyline, facing along it. */
+function railAt(v, r, s) {
+  const p = along(r, s), a = along(r, Math.max(0, s - 1)), b = along(r, Math.min(r.length, s + 1));
   v.x = p.x; v.z = p.z; if (Math.hypot(b.x - a.x, b.z - a.z) > 1e-3) v.heading = Math.atan2(b.x - a.x, b.z - a.z);
 }
 
@@ -337,7 +348,18 @@ export function createTownTraffic(plan, o = {}) {
    * In a crossing it also looks at the next one, so a short lane between two never catches it unable to stop.
    */
   function aheadOf(v) {
-    const C = cfg.crossing, lane = L[v.traffic.lane], s = v.traffic.s, hl = halfLen(v), out = [];
+    const C = cfg.crossing, hl = halfLen(v), out = [];
+    if (v.route) { // a car you drive by tapping waits its turn at crossings like everyone else
+      const R = v.route; if (R.turning || R.done) return out;
+      for (const c of R.crossings[R.leg]) {
+        const d = c.s - R.s; if (d < -C.box) continue;
+        if (d < C.box - C.stop) out.push({ g: gOf(c.n), inside: true, toStop: -1 });
+        else { out.push({ g: gOf(c.n), inside: false, toStop: d - C.stop - hl }); break; }
+      }
+      return out;
+    }
+    if (!v.traffic) return out;
+    const lane = L[v.traffic.lane], s = v.traffic.s;
     if (lane.conn) {
       out.push({ g: gOf(lane.node), inside: true, toStop: -1 });
       const nx = L[lane.next[0]]; if (nx?.endNode != null) out.push({ g: gOf(nx.endNode), inside: false, toStop: lane.length - s + nx.length + C.box - C.stop - hl });
@@ -346,6 +368,7 @@ export function createTownTraffic(plan, o = {}) {
   }
   /** Don't block the box: go only when at least one way out of the group has room past it. */
   function roomPast(g, v) {
+    if (!v.traffic) return true; // a driven car goes where you send it
     const need = 2 * halfLen(v) + cfg.crossing.room;
     const outs = L.filter((l) => !l.conn && l.startNode != null && gOf(l.startNode) === g && (l.endNode == null || gOf(l.endNode) !== g));
     return outs.some((l) => !list.some((o) => o !== v && o.traffic?.lane === l.id && Math.abs(o.speed) < 0.5 && o.traffic.s - halfLen(o) < need));
@@ -353,12 +376,13 @@ export function createTownTraffic(plan, o = {}) {
   function crossings() {
     const C = cfg.crossing;
     for (const [g, v] of owner) { // let go once it's through: out of the group and clear of all its crossings
-      if (list.includes(v) && v.traffic && aheadOf(v).some((p) => p.g === g)) continue;
-      if (!v.traffic || nodesOf(g).every((nd) => Math.hypot(v.x - nd.x, v.z - nd.z) > C.clearOf + halfLen(v))) owner.delete(g);
+      const moving = v.traffic || v.route;
+      if (list.includes(v) && moving && aheadOf(v).some((p) => p.g === g)) continue;
+      if (!moving || nodesOf(g).every((nd) => Math.hypot(v.x - nd.x, v.z - nd.z) > C.clearOf + halfLen(v))) owner.delete(g);
     }
     const near = [];
     for (const v of list) {
-      if (!v.traffic) continue;
+      if (!v.traffic && !v.route) continue;
       for (const p of aheadOf(v)) near.push({ v, ...p });
     }
     near.sort((p, q) => p.toStop - q.toStop); // the front of each queue first
@@ -380,7 +404,7 @@ export function createTownTraffic(plan, o = {}) {
     }
     R.s = project(r, v.x, v.z, R.s ?? 0);
     const left = r.length - R.s;
-    if (!last && left < cfg.turnRound.start) { const nx = R.legs[R.leg + 1], p = along(nx, Math.min(cfg.turnRound.into, nx.length)), q = along(nx, Math.min(cfg.turnRound.into + 1, nx.length)); R.turning = { ...p, heading: Math.atan2(q.x - p.x, q.z - p.z) }; driveTo(v, p.x, p.z); return false; }
+    if (!last && (left < cfg.turnRound.start + specOf(v, vcfg).length / 2 || (v.blocked && left < cfg.turnRound.start * 4))) { const nx = R.legs[R.leg + 1], p = along(nx, Math.min(cfg.turnRound.into, nx.length)), q = along(nx, Math.min(cfg.turnRound.into + 1, nx.length)); R.turning = { ...p, heading: Math.atan2(q.x - p.x, q.z - p.z) }; driveTo(v, p.x, p.z); return false; }
     if (R.done || (last && left < cfg.arrive)) { R.done = true; park(v); if (Math.abs(v.speed) < 0.1) { v.route = null; return true; } return false; } // there: brake, and it's done once stopped
     v.mode = 'lane'; v.aim = along(r, R.s + cfg.look); v.want = Math.min(k.maxSpeed * 0.8, Math.sqrt(2 * k.brake * vcfg.approach * Math.max(0, left - cfg.arrive * 0.5)));
     return false;
@@ -406,12 +430,14 @@ export function createTownTraffic(plan, o = {}) {
     get(id) { return list.find((v) => v.id === id) ?? null; },
     /** Move everyone dt seconds. agents: townsfolk on foot (cars stop for them). eye: the camera {x, z}. Returns {arrived}. */
     step(dt, { agents = [], eye = null } = {}) {
-      traffic.update(list); crossings();
+      traffic.update(list);
       const arrivedRoute = [];
       for (const v of list) if (v.route && followRoute(v)) arrivedRoute.push(v);
+      crossings();
       for (const v of list) if (v.pullOver && !v.traffic) { park(v); }
       stepVehicles(list, dt, { bounds, obstacles, agents }, vcfg);
       for (const v of list) if (v.traffic) rail(v, traffic.lanes[v.traffic.lane]); // traffic keeps exactly to its lane
+      for (const v of list) if (v.route && !v.route.turning && !v.route.done) { const R = v.route; R.s = project(R.legs[R.leg], v.x, v.z, R.s ?? 0); railAt(v, R.legs[R.leg], R.s); } // so does a car you drive by tapping (the pad steers freely)
       for (const v of list) {
         if (!v.traffic) continue;
         const lane = L[v.traffic.lane];
@@ -433,7 +459,9 @@ export function createTownTraffic(plan, o = {}) {
     routeTo(v, x, z) {
       const r = laneRoute(net, v, x, z, cfg); if (!r) return null;
       if (v.traffic) traffic.remove(v);
-      v.route = { ...r, leg: 0, s: 0, turning: null }; return r.to;
+      // the crossings along each leg (how far along it each one's centre is), for waiting a turn there
+      const crossings = r.legs.map((leg) => net.nodes.map((nd, n) => { const sN = project(leg, nd.x, nd.z, 0, Infinity), p = along(leg, sN); return { s: sN, n, d: Math.hypot(p.x - nd.x, p.z - nd.z) }; }).filter((c) => c.d < cfg.keepRight + 1.5).sort((a, b) => a.s - b.s));
+      v.route = { ...r, crossings, leg: 0, s: 0, turning: null }; return r.to;
     },
     /** Take the wheel (the vehicle leaves traffic and stands until driven). */
     drive(v, agent) { if (v.driver === 'npc') return null; const b = board(v, agent, true, vcfg); if (b) { if (v.traffic) traffic.remove(v); v.route = null; v.parkedAt = null; } return b; },
