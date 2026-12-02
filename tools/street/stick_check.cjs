@@ -39,7 +39,14 @@ server.listen(0, '127.0.0.1', async () => {
   const check = (ok, what) => { log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) fails.push(what); };
   const me = () => p.evaluate(() => window.__wb.street.debug.controlled());
   const yaw = () => p.evaluate(() => window.__wb.street.debug.rig.yaw);
-  /** Hold the stick at offset (dx, dy) px for ms, nudging it each frame; mid: a callback while held (screenshots). */
+  /** Let n frames of the page go by (measurements count frames, not milliseconds). */
+  const frames = (n) => p.evaluate((n) => new Promise((r) => { let k = 0; const f = () => (++k >= n ? r() : requestAnimationFrame(f)); requestAnimationFrame(f); }), n);
+  /** Wait until whoever you control has eased to a full stop. */
+  const stopped = () => p.waitForFunction(() => { const c = window.__wb.street.debug.controlled(); return !c.moving && c.speed < 1e-3 && c.steerV === 0; }, null, { timeout: 5000, polling: 'raf' });
+  /**
+   * Hold the stick at offset (dx, dy) px, nudging it in over T.frames moves. ms: how long to hold, or an async
+   * function to run while it is held (it measures, then the stick lets go). mid: a callback halfway (screenshots).
+   */
   async function stickHold(dx, dy, ms, mid, look) {
     const s = { ...T.stick, id: 1 }, l = look ? { ...T.look, id: 2 } : null;
     await touch('touchStart', [s]);
@@ -51,7 +58,8 @@ server.listen(0, '127.0.0.1', async () => {
     }
     const held = { x: s.x + dx, y: s.y + dy, id: 1 };
     const t0 = Date.now(); let didMid = false;
-    while (Date.now() - t0 < ms) { await p.waitForTimeout(120); if (mid && !didMid && Date.now() - t0 > ms / 2) { didMid = true; await mid(); } }
+    if (typeof ms === 'function') await ms();
+    else while (Date.now() - t0 < ms) { await p.waitForTimeout(120); if (mid && !didMid && Date.now() - t0 > ms / 2) { didMid = true; await mid(); } }
     if (l) await touch('touchEnd', [held]);
     await touch('touchEnd', []);
   }
@@ -118,18 +126,26 @@ server.listen(0, '127.0.0.1', async () => {
     check(midMe && midMe.speed > 2.3, 'full deflection runs');
     { const d = (await yaw()) + a1.heading - camFwd; check(Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 0.05, 'the camera kept its world angle'); }
     // 2. released: stops (with a short ease)
-    await p.waitForTimeout(600); const r1 = await me(); await p.waitForTimeout(500); const r2 = await me();
-    check(!r2.moving && Math.hypot(r2.x - r1.x, r2.z - r1.z) < 0.01, 'letting go stops them');
+    let stopOk = true; await stopped().catch(() => { stopOk = false; });
+    const r1 = await me(); await frames(45); const r2 = await me();
+    log(`  after release: speed ${r2.speed.toFixed(3)}, drift over 45 frames ${Math.hypot(r2.x - r1.x, r2.z - r1.z).toFixed(4)} m`);
+    check(stopOk && !r2.moving && Math.hypot(r2.x - r1.x, r2.z - r1.z) < 1e-3, 'letting go stops them');
     // 2b. a small push strolls
     let stroll = null; await stickHold(0, -22, 900, async () => { stroll = await me(); });
     log(`  small push: ${stroll?.speed.toFixed(2)} m/s`); check(stroll && stroll.speed > 0.05 && stroll.speed < 1.2, 'a small push strolls');
     await p.waitForTimeout(500);
     // 2c. push right: goes to the camera's right
-    await p.evaluate(({ x, z }) => window.__wb.street.debug.put(x, z, 0), open); await p.waitForTimeout(800);
-    const c0 = await me(), cy = await yaw(); await stickHold(T.full, 0, 1200); const c1 = await me();
-    log(`  right: from ${c0.x.toFixed(1)},${c0.z.toFixed(1)} to ${c1.x.toFixed(1)},${c1.z.toFixed(1)}`);
-    const right = cy + c0.heading - Math.PI / 2, mv = { x: c1.x - c0.x, z: c1.z - c0.z }, md = Math.hypot(mv.x, mv.z);
-    check(md > 0.5 && (mv.x * Math.sin(right) + mv.z * Math.cos(right)) / md > 0.7, 'stick right goes to the camera\'s right');
+    await p.evaluate(({ x, z }) => window.__wb.street.debug.put(x, z, 0), open); await stopped(); await frames(30); // stood still, camera settled
+    const c0 = await me(), cy = await yaw(), H = cy + c0.heading - Math.PI / 2; // the camera's right, in the world
+    let p1 = null, p2 = null, settled = true;
+    await stickHold(T.full, 0, async () => {
+      await p.waitForFunction((H) => { const c = window.__wb.street.debug.controlled(), d = c.heading - H; return Math.abs(Math.atan2(Math.sin(d), Math.cos(d))) < 0.01 && c.steerV > 0.99; }, H, { timeout: 5000, polling: 'raf' }).catch(() => { settled = false; });
+      p1 = await me(); await frames(20); p2 = await me(); // after the turn: the direction from 20 frames of travel
+    });
+    await stopped().catch(() => {});
+    const mv = { x: p2.x - p1.x, z: p2.z - p1.z }, md = Math.hypot(mv.x, mv.z), cos = md > 0 ? (mv.x * Math.sin(H) + mv.z * Math.cos(H)) / md : 0;
+    log(`  right: turn settled ${settled}, ${md.toFixed(2)} m over 20 frames, cos to the camera's right ${cos.toFixed(4)}`);
+    check(settled && md > 0.3 && cos > 0.995, 'stick right goes to the camera\'s right');
     await p.waitForTimeout(500);
     // 3. a right-side drag turns the camera
     const yy0 = await yaw();

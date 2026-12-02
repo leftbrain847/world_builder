@@ -134,3 +134,19 @@ test('a person you control with the stick still stays out of buildings and never
   const q = clampOut(plan, me.agent.x, me.agent.z); assert.ok(Math.hypot(q.x - me.agent.x, q.z - me.agent.z) < 1e-9);
   assert.equal(me.ctl, true); assert.ok(me.agent.steerV > 0);
 });
+
+test('letting go of the stick: they stand fixed where they stopped, and the sim waits WALK.stickRest before sending them on', async () => {
+  const { WALK } = await import('../web/town_walkers.js');
+  const { world, plan } = town('stick-rest', 30);
+  const walkers = createWalkers(plan, () => world);
+  const me = walkers.setTarget([...walkers.all.values()].find((w) => w.inside == null).id);
+  for (let k = 0; k < 30; k++) { walkers.steer(1, 0, 1); walkers.step(1 / 30); }
+  let k = 0; while (me.agent.steerV > 0 && k++ < 60) walkers.step(1 / 30);
+  assert.equal(me.agent.steerV, 0); assert.equal(me.agent.fixed, true, 'stands fixed: the crowd steers round, never shoves');
+  const at = [me.agent.x, me.agent.z];
+  const b = world.beings.find((x) => x.id === me.id); b.goal = world.places.find((p) => p.id !== b.goal && p.id !== b.at).id; // the sim wants them elsewhere
+  for (let t = 0; t < WALK.stickRest - 1; t += 1 / 30) { if (Math.round(t * 30) % 9 === 0) walkers.sync(null); walkers.step(1 / 30); }
+  assert.deepEqual([me.agent.x, me.agent.z], at, 'still where you left them'); assert.equal(me.ctl, true);
+  for (let t = 0; t < 2; t += 1 / 30) walkers.step(1 / 30);
+  walkers.sync(null); assert.equal(me.ctl, false, 'after the rest the sim takes them back');
+});
