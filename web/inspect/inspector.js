@@ -33,10 +33,15 @@ const btn = (text, cls, label) => { const b = el('button', cls, text); b.type = 
  * people: () => [{ id, name }], street: () => the street controller or null, inPlace(id) (show them on the street;
  * true when it could), stage() (the stage is back: pause the street), onClose() }.
  */
+// how much of the inspector shows: full, bar (play bar only) or clear (the person alone); remembered per browser
+const UI_LEVELS = ['full', 'bar', 'clear'], UI_KEY = 'wb_inspect_ui';
+const loadUi = () => { try { const u = localStorage.getItem(UI_KEY); return UI_LEVELS.includes(u) && u !== 'clear' ? u : 'full'; } catch { return 'full'; } };
+const saveUi = (u) => { try { if (u !== 'clear') localStorage.setItem(UI_KEY, u); } catch { /* storage off: not remembered */ } };
+
 export function openInspector(o) {
   setBase(o.base);
   const C = INSPECT, K = C.colors;
-  const S = { id: null, model: null, clip: 'walk', phase: 0, T: 0, playing: true, speed: 1, layers: true, xray: 'off', skel: false, masks: 'on', hidden: new Set(), place: 'stage', view: 'front', more: false };
+  const S = { id: null, model: null, clip: 'walk', phase: 0, T: 0, playing: true, speed: 1, layers: true, xray: 'off', skel: false, masks: 'on', hidden: new Set(), place: 'stage', view: 'front', more: false, ui: loadUi() };
   let autoMore = false; // the settings opened only to pick someone: they close once someone is picked
   let alive = true, raf = 0, last = 0, fig = null, twin = null, gltf = null, loadSeq = 0, reads = [], flags = { cross: [], jump: [] }, side = 1, inLast = null;
 
@@ -44,18 +49,22 @@ export function openInspector(o) {
   const root = el('div', 'insp'); root.dataset.tool = INSPECTOR_MARK; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Character inspector');
   const stageEl = el('div', 'insp-stage'), top = el('div', 'insp-top glass'), title = el('b', 'insp-title', 'Inspect'), sub = el('span', 'insp-sub', '');
   const close = btn('×', 'insp-x', 'Close the inspector');
-  top.append(el('span', 'insp-tag', 'Diagnostic'), title, sub, close);
+  const bClear = btn('Clear', 'insp-clear', 'Clear the screen: only the person shows');
+  top.append(el('span', 'insp-tag', 'Diagnostic'), title, sub, bClear, close);
   const cams = el('div', 'insp-cams glass seg'); cams.setAttribute('role', 'group'); cams.setAttribute('aria-label', 'Camera');
   for (const [k, t] of VIEWS) { const b = btn(t); b.dataset.view = k; cams.append(b); }
   const wait = el('p', 'insp-wait', 'Loading…');
-  stageEl.append(wait, top, cams);
+  // clear mode: everything but the person goes; this one pill brings it back (tap, or press H)
+  const bShow = btn('Controls', 'insp-show glass', 'Show the controls');
+  stageEl.append(wait, top, cams, bShow);
   const panel = el('div', 'insp-panel glass');
   const bar = el('div', 'insp-bar');
   const bPrevFlag = btn('⏮', '', 'Previous flagged frame'), bBack = btn('◀', '', 'One frame back'), bPlay = btn('❚❚', 'pri', 'Play or pause'), bFwd = btn('▶', '', 'One frame forward'), bNextFlag = btn('⏭', '', 'Next flagged frame');
   const speedName = (s) => ({ 1: '1×', 0.5: '½×', 0.25: '¼×', 0.125: '⅛×' })[s] ?? `${s}×`;
   const bSpeed = btn('1×', 'insp-speed', 'Speed: tap for 1×, ½×, ¼×, ⅛×');
   const bMore = btn('▴', 'insp-morebtn', 'More settings');
-  bar.append(bPrevFlag, bBack, bPlay, bFwd, bNextFlag, bSpeed, bMore);
+  const bFold = btn('⌄', 'insp-fold', 'Fold the panel to the play bar');
+  bar.append(bPrevFlag, bBack, bPlay, bFwd, bNextFlag, bSpeed, bMore, bFold);
   const scrub = el('input', 'insp-scrub'); scrub.type = 'range'; scrub.min = '0'; scrub.step = '1'; scrub.setAttribute('aria-label', 'Frame');
   const strip = el('canvas', 'insp-strip'); strip.height = 36; strip.setAttribute('aria-label', 'Flagged frames: red, a foot past the centreline; amber, a foot yaw jump; violet underline, a shoe edge past it');
   const readEl = el('div', 'insp-read'), flagEl = el('p', 'insp-flags');
@@ -414,7 +423,10 @@ export function openInspector(o) {
     more.querySelectorAll('[data-masks]').forEach((b) => on(b, b.dataset.masks === S.masks));
     clothes.querySelectorAll('[data-part]').forEach((b) => on(b, !S.hidden.has(b.dataset.part)));
     on(bSkel, S.skel); on(bLayers, S.layers); bLayers.textContent = `Corrections ${S.layers ? 'on' : 'off'}`;
-    more.hidden = !S.more; bMore.textContent = S.more ? '▾' : '▴'; bMore.setAttribute('aria-expanded', String(S.more));
+    // panel levels: full (everything), bar (play bar only), clear (nothing but the person and the Controls pill)
+    root.dataset.ui = S.ui; bShow.hidden = S.ui !== 'clear';
+    bFold.textContent = S.ui === 'bar' ? '☰' : '⌄'; bMore.hidden = S.ui === 'bar'; bFold.setAttribute('aria-label', S.ui === 'bar' ? 'Unfold the panel' : 'Fold the panel to the play bar');
+    more.hidden = !S.more || S.ui !== 'full'; bMore.textContent = S.more ? '▾' : '▴'; bMore.setAttribute('aria-expanded', String(S.more));
     root.classList.toggle('inplace', S.place === 'street');
     for (const b of [bPrevFlag, bBack, bFwd, bNextFlag]) b.disabled = S.place === 'street';
     scrub.disabled = S.place === 'street';
@@ -441,7 +453,14 @@ export function openInspector(o) {
   cams.addEventListener('click', (e) => { const b = e.target.closest('[data-view]'); if (b) setView(b.dataset.view); });
   scrub.addEventListener('input', () => gotoFrame(Number(scrub.value)));
   strip.addEventListener('click', (e) => { const r = strip.getBoundingClientRect(), n = reads.length; if (n && S.place === 'stage') gotoFrame(Math.max(0, Math.min(n - 1, Math.floor((e.clientX - r.left) / r.width * n)))); });
-  bMore.addEventListener('click', () => { S.more = !S.more; sync(); });
+  bMore.addEventListener('click', () => { S.more = !S.more; if (S.more) S.ui = 'full'; setUi(S.ui); });
+  bFold.addEventListener('click', () => setUi(S.ui === 'bar' ? 'full' : 'bar'));
+  bClear.addEventListener('click', () => setUi('clear'));
+  bShow.addEventListener('click', () => setUi(prevUi));
+  const onKey = (e) => { if (e.target.closest?.('input,select,textarea') || e.key.toLowerCase() !== 'h' || e.metaKey || e.ctrlKey || e.altKey) return; setUi(S.ui === 'clear' ? prevUi : 'clear'); };
+  window.addEventListener('keydown', onKey);
+  let prevUi = S.ui === 'clear' ? 'full' : S.ui;
+  function setUi(u) { if (!UI_LEVELS.includes(u)) return; if (u !== 'clear') prevUi = u; S.ui = u; saveUi(u); sync(); }
   close.addEventListener('click', () => api.close());
   clipSel.addEventListener('change', () => setClip(clipSel.value));
   phaseIn.addEventListener('input', () => { S.phase = Number(phaseIn.value); scan(); sync(); });
@@ -512,19 +531,19 @@ export function openInspector(o) {
     pick(id) { if (id == null || !B(id)) return; S.hidden.clear(); if (autoMore) { S.more = false; autoMore = false; } load(id); if (S.place === 'street') o.inPlace(id); },
     close() {
       if (!alive) return; alive = false; cancelAnimationFrame(raf); ro.disconnect();
-      freeGltf(); orbit.dispose(); skelHelper?.dispose?.();
+      window.removeEventListener('keydown', onKey); freeGltf(); orbit.dispose(); skelHelper?.dispose?.();
       scene.traverse((x) => { if (x.isMesh || x.isLine) { if (!x.geometry.userData.shared) x.geometry.dispose(); [].concat(x.material).forEach((m) => m.dispose()); } });
       xrayM.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); root.remove(); o.onClose?.();
     },
     /** For screenshots and tests: the state, the reads and flags, and the controls by name. */
     debug: {
-      state: () => ({ id: S.id, model: S.model, clip: S.clip, phase: S.phase, T: S.T, frame: frameAt(S.T), frames: frames(), playing: S.playing, speed: S.speed, xray: S.xray, skel: S.skel, layers: S.layers, masks: S.masks, hidden: [...S.hidden], parts: (S.parts ?? []).map((p) => ({ key: p.key, label: p.label })), view: S.view, place: S.place }),
+      state: () => ({ id: S.id, model: S.model, clip: S.clip, phase: S.phase, T: S.T, frame: frameAt(S.T), frames: frames(), playing: S.playing, speed: S.speed, xray: S.xray, skel: S.skel, layers: S.layers, masks: S.masks, hidden: [...S.hidden], parts: (S.parts ?? []).map((p) => ({ key: p.key, label: p.label })), view: S.view, place: S.place, ui: S.ui }),
       reads: () => reads, live: () => S.live ?? null, flags: () => flags, read: () => (fig ? readLegs(joints(fig)) : null),
       ready: () => !!fig && wait.hidden,
       clip: (c) => setClip(c), phase: (f) => { S.phase = f; scan(); sync(); }, frame: (f) => gotoFrame(f), view: (v) => setView(v), xray: (x) => { S.xray = x; applyLook(); sync(); },
       skeleton: (on) => { S.skel = !!on; applyLook(); sync(); }, layers: (on) => { S.layers = !!on; scan(); sync(); }, masks: (m) => setMasks(m),
       look: (pos, at) => { S.view = 'free'; cam.position.set(...pos); orbit.target.set(...at); cam.lookAt(orbit.target); orbit.update(); sync(); },
-      hide: (keys) => { S.hidden = new Set(keys); applyLook(); sync(); }, more: (on) => { S.more = !!on; sync(); }, speed: (s) => { S.speed = s; sync(); }, place: (p) => setPlace(p),
+      hide: (keys) => { S.hidden = new Set(keys); applyLook(); sync(); }, more: (on) => { S.more = !!on; sync(); }, speed: (s) => { S.speed = s; sync(); }, place: (p) => setPlace(p), ui: (u) => setUi(u),
     },
   };
   sync(); raf = requestAnimationFrame(frame);

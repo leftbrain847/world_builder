@@ -94,6 +94,13 @@ server.listen(0, '127.0.0.1', async () => {
       for (const [n, c] of [['6i_midriff_idle_masks_on.png', 'on'], ['6j_midriff_idle_masks_off.png', 'off']]) { await I((d, c) => { d.clip('idle'); d.frame(0); d.masks(c); d.look([1.55, 1.2, 0.25], [0, 1.12, 0.06]); }, c); await shot(n); }
       await I((d) => { d.xray('off'); d.more(true); d.view('front'); }); await shot('7_panel_open.png');
       await I((d) => { d.more(false); d.clip('walk>idle'); d.phase(0); d.frame(9); }); await shot('8_blend_walk_to_idle.png');
+      // panel levels: the play bar only, then a clear screen (the person and one Controls pill), then back via the real buttons
+      await p.evaluate(() => document.querySelector('.insp-fold').click()); await shot('8b_panel_bar_only.png');
+      await p.evaluate(() => document.querySelector('.insp-clear').click()); await shot('8c_clear_screen.png');
+      const vis = await p.evaluate(() => ['.insp-top', '.insp-panel', '.insp-cams', '.insp-show'].map((q) => { const e = document.querySelector(q); return !!e && e.getClientRects().length > 0; }));
+      if (vis[0] || vis[1] || vis[2] || !vis[3]) bad.push(`clear screen: header/panel/cameras/pill visible = ${vis}`);
+      await p.evaluate(() => document.querySelector('.insp-show').click()); if ((await I((d) => d.state().ui)) !== 'bar') bad.push('Controls pill did not restore the play-bar level');
+      await p.evaluate(() => document.querySelector('.insp-fold').click()); if ((await I((d) => d.state().ui)) !== 'full') bad.push('unfold did not restore the full panel');
       for (const c of ['walk>idle', 'idle>walk']) {
         const w = await I((d, c) => { d.clip(c); return d.reads().map((r) => `${r.width}`); }, c);
         log(`  ${c}: feet apart (cm) by frame: ${w.join(' ')}`);
