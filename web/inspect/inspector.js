@@ -49,7 +49,7 @@ export function openInspector(o) {
   const root = el('div', 'insp'); root.dataset.tool = INSPECTOR_MARK; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Character inspector');
   const stageEl = el('div', 'insp-stage'), top = el('div', 'insp-top glass'), title = el('b', 'insp-title', 'Inspect'), sub = el('span', 'insp-sub', '');
   const close = btn('×', 'insp-x', 'Close the inspector');
-  const bClear = btn('◌', 'insp-x insp-clear', 'Clear the screen (only the person)');
+  const bClear = btn('Clear', 'insp-clear', 'Clear the screen: only the person shows');
   top.append(el('span', 'insp-tag', 'Diagnostic'), title, sub, bClear, close);
   const cams = el('div', 'insp-cams glass seg'); cams.setAttribute('role', 'group'); cams.setAttribute('aria-label', 'Camera');
   for (const [k, t] of VIEWS) { const b = btn(t); b.dataset.view = k; cams.append(b); }
@@ -425,7 +425,7 @@ export function openInspector(o) {
     on(bSkel, S.skel); on(bLayers, S.layers); bLayers.textContent = `Corrections ${S.layers ? 'on' : 'off'}`;
     // panel levels: full (everything), bar (play bar only), clear (nothing but the person and the Controls pill)
     root.dataset.ui = S.ui; bShow.hidden = S.ui !== 'clear';
-    bFold.textContent = S.ui === 'bar' ? '⌃' : '⌄'; bFold.setAttribute('aria-label', S.ui === 'bar' ? 'Unfold the panel' : 'Fold the panel to the play bar');
+    bFold.textContent = S.ui === 'bar' ? '☰' : '⌄'; bMore.hidden = S.ui === 'bar'; bFold.setAttribute('aria-label', S.ui === 'bar' ? 'Unfold the panel' : 'Fold the panel to the play bar');
     more.hidden = !S.more || S.ui !== 'full'; bMore.textContent = S.more ? '▾' : '▴'; bMore.setAttribute('aria-expanded', String(S.more));
     root.classList.toggle('inplace', S.place === 'street');
     for (const b of [bPrevFlag, bBack, bFwd, bNextFlag]) b.disabled = S.place === 'street';

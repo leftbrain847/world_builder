@@ -50,3 +50,4 @@
 .insp[data-ui=clear] .insp-top,.insp[data-ui=clear] .insp-cams,.insp[data-ui=clear] .insp-panel{display:none}
 .insp-show{position:absolute;right:max(12px,env(safe-area-inset-right,0px));bottom:calc(12px + env(safe-area-inset-bottom,0px));min-height:44px;padding:0 16px;border-radius:999px;border:1px solid var(--line2,rgba(255,255,255,.14));color:var(--ink,#fff);font:inherit;font-size:13px;opacity:.75}
 .insp.inplace .insp-show{pointer-events:auto}
+.insp-clear{min-height:44px;padding:0 12px;border:1px solid var(--line2,rgba(255,255,255,.14));border-radius:999px;background:none;color:var(--soft,#ccc);font:inherit;font-size:13px}
