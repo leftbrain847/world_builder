@@ -8,6 +8,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { setBase, loadSky, streetMaterials, texturesReady, makeComposer, PHONE, BUDGET, releaseScene, uploadAndFree, rng } from './street3d.js';
 import { makePlan, nearestWalkable, clampOut, cameraClamp, placeOf } from './town_plan.js';
 import { createWalkers } from './town_walkers.js';
+import { beingById } from '../engine/mold.js';
 import { buildTown, townMaterials, createCrowd, skyAt, TOWN_ART } from './town.js';
 import { createRig, makeAgent, setGait, goTo, step as navStep, PICK, toNdc, pickColumn, pickGround } from '../vendor/3d_engine/index.js';
 import { buildRoom } from './interior_view.js';
@@ -102,7 +103,7 @@ export async function mountStreet(host, o) {
 
     // ---- the townsfolk on foot: one walker per being, driven by the sim (town_walkers.js)
     const walkers = createWalkers(plan, o.world);
-    const B = (id) => o.world().beings.find((x) => x.id === id);
+    const B = (id) => beingById(o.world(), id); // the engine's id -> being Map (beings are only appended), not a scan per walker per frame
     // who is talking to whom (body_map.js): the sim's encounters, and events acted out for Watch
     const talks = createTalks(); let sclock = 0; // s: the street clock (stops when the game is paused)
     const hourNow = () => (o.hour ? o.hour() : 12);
