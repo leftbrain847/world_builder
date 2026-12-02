@@ -31,9 +31,32 @@ server.listen(0, '127.0.0.1', async () => {
   // the same town on every run and build: a fresh city takes its seed from the first Date.now() (env SEED_TIME)
   await p.addInitScript((t) => { const real = Date.now; let first = true; Date.now = () => (first ? ((first = false), t) : real()); }, Number(process.env.SEED_TIME || 1924000000));
   const MB = (x) => (x / 1048576).toFixed(0);
+  // the census, run in the page: every texture and buffer first uploaded after seq and still alive, named by the scene
+  // object that owns it (a rig, the crowd's far poses, a horse, a vehicle, a room, a shadow map, the town), largest first
+  const gpuCensus = (since) => {
+    const D = window.__wb.street.debug, R = D.renderer, props = R.properties, texOwner = new Map(), sizeOwner = new Map();
+    const ownerOf = (m) => { if (m.isSkinnedMesh) { for (let q = m; q; q = q.parent) if (q.userData?.animal) return 'horse'; return 'rig'; }
+      if (m.isInstancedMesh && m.material?.customProgramCacheKey?.() === 'crowd') return 'crowd far poses';
+      for (let q = m; q; q = q.parent) { if (q.userData?.animal) return 'horse harness'; if (q.userData?.wheels) return 'vehicle'; } return 'town'; };
+    const nameTex = (t, who) => { const w = t && props.get(t).__webglTexture; if (w && !texOwner.has(w)) texOwner.set(w, who); };
+    const nameGeo = (g, who) => { if (!g) return; for (const a of Object.values(g.attributes).concat(g.index ? [g.index] : [])) { const n = (a.array ?? a.data?.array)?.byteLength; if (n && !sizeOwner.has(n)) sizeOwner.set(n, who); } };
+    const scan = (root, room) => root.traverse((m) => {
+      if (m.isLight && m.shadow?.map) nameTex(m.shadow.map.texture, 'shadow map');
+      if (!m.isMesh && !m.isSprite && !m.isPoints && !m.isLine) return; const who = room ? 'room' : ownerOf(m);
+      for (const mat of [].concat(m.material ?? [])) for (const v of Object.values(mat)) if (v?.isTexture) nameTex(v, who + ' texture');
+      if (m.isSkinnedMesh) { nameTex(m.skeleton.boneTexture, 'rig bone texture'); }
+      nameGeo(m.geometry, who); if (m.isInstancedMesh) { const n = m.instanceMatrix.array.byteLength; if (!sizeOwner.has(n)) sizeOwner.set(n, who + ' instances'); }
+    });
+    scan(D.scene, false); if (D.roomScene?.()) scan(D.roomScene(), true);
+    const g = new Map();
+    for (const e of window.__gpuNew(since)) { const who = e.kind === 'tex' ? texOwner.get(e.obj) ?? `unnamed texture ${e.shape}` : sizeOwner.get(e.bytes) ?? `unnamed ${e.shape.split(' ')[0]} buffer`;
+      const k = `${e.kind} ${who}`, r = g.get(k) ?? g.set(k, { key: k, n: 0, mb: 0 }).get(k); r.n++; r.mb += e.bytes / 1048576; }
+    return [...g.values()].sort((a, b) => b.mb - a.mb).slice(0, 14);
+  };
   // heap via the DevTools protocol: a full, synchronous collection, then the exact used size (performance.memory is
   // bucketed and lags, and window.gc() alone leaves WebGL wrappers waiting on finalizers, which made the leak check flaky)
   const cdp = await ctx.newCDPSession(p); await cdp.send('Performance.enable');
+  if (Number(process.env.CPU_THROTTLE) > 1) await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.CPU_THROTTLE) }); // a slower machine, like CI's
   const heapNow = async () => { for (let i = 0; i < MEM.gcPasses; i++) await cdp.send('HeapProfiler.collectGarbage'); const { metrics } = await cdp.send('Performance.getMetrics'); return metrics.find((m) => m.name === 'JSHeapUsedSize')?.value ?? 0; };
   const snap = async (label) => { const heap = await heapNow(); const s = { ...(await p.evaluate(() => ({ ...window.__gpu, canv: document.querySelectorAll('canvas').length, c2d: window.__canvas ? window.__canvas() : { mb: 0, n: 0 } }))), heap };
     console.log(`${label.padEnd(28)} gpu ${MB(s.tex + s.buf).padStart(5)} MB (tex ${MB(s.tex)}, buf ${MB(s.buf)})  peak ${MB(s.peak)}  heap ${MB(s.heap)} MB  contexts ${s.ctx}  2d canvases ${s.c2d.n} = ${s.c2d.mb.toFixed(0)} MB`); if (s.c2d.mb > CANVAS_MB) errs.push(`${label}: 2D canvases hold ${s.c2d.mb.toFixed(0)} MB (budget ${CANVAS_MB} MB; iOS caps canvas memory)`); return s; };
@@ -102,7 +125,7 @@ server.listen(0, '127.0.0.1', async () => {
       // without the pool can be measured too
       const rigs = () => p.evaluate(() => { const D = window.__wb.street.debug, roots = new Set();
         D.scene.traverse((m) => { if (!m.isSkinnedMesh) return; for (let q = m; q; q = q.parent) if (q.userData?.animal) return; let r = m; while (r.parent && r.parent.parent !== D.scene) r = r.parent; roots.add(r); });
-        return { ...(D.crowd?.() ?? {}), inScene: roots.size }; });
+        return { ...(D.crowd?.() ?? {}), inScene: roots.size, room: window.__wb.street.inside?.name ?? null }; });
       // the first pass warms up (every model loaded, every texture on its way up); the second, backwards, is measured: the
       // pool hands every rig over again, so anything a dropped rig fails to free shows as growth
       let maxLive = 0, limit = 0, w0 = null;
@@ -114,12 +137,14 @@ server.listen(0, '127.0.0.1', async () => {
       const settle = async () => { let last = -1, t0 = Date.now(); for (;;) { await p.waitForTimeout(WALK.settleMs); const g = await p.evaluate(() => (window.__gpu.tex + window.__gpu.buf) / 1048576); if (Math.abs(g - last) < WALK.settleMb || Date.now() - t0 > WALK.settleMaxMs) return; last = g; } };
       const warmEnd = spots.length * WALK.warmPasses;
       for (const [k, q] of route.entries()) {
-        if (k === warmEnd) { await settle(); w0 = await snap('walk start (paused)'); }
+        if (k === warmEnd) { await settle(); w0 = await snap('walk start (paused)'); w0.seq = await p.evaluate(() => window.__gpuSeq()); }
         await p.evaluate(({ x, z, i }) => window.__wb.street.debug.put(x, z, i * 1.3), q); await p.waitForTimeout(WALK.stayMs);
         const r = await rigs(); maxLive = Math.max(maxLive, r.live ?? 0, r.inScene); if (r.limit) limit = r.limit;
-        console.log(`  spot ${String(q.i + 1).padStart(2)} (${q.x.toFixed(0)}, ${q.z.toFixed(0)})${q.warm ? ' warm-up' : ''}  rigs in scene ${r.inScene}${r.limit ? `, ${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}` : ' (no crowd counter)'}`);
+        console.log(`  spot ${String(q.i + 1).padStart(2)} (${q.x.toFixed(0)}, ${q.z.toFixed(0)})${q.warm ? ' warm-up' : ''}  rigs in scene ${r.inScene}${r.limit ? `, ${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}` : ' (no crowd counter)'}${r.room ? `  INSIDE ${r.room}` : ''}`);
       }
       await settle(); const w1 = await snap('walk end (paused)');
+      // the census: what was first uploaded during the measured pass and is still alive at its end, by kind and shape
+      for (const c of await p.evaluate(gpuCensus, w0.seq)) console.log(`  new and alive: ${c.key.padEnd(52)} x${String(c.n).padStart(3)}  ${c.mb.toFixed(2)} MB`);
       const g = (w1.heap - w0.heap) / 1048576; console.log(`heap growth over ${spots.length} walk spots: ${g.toFixed(1)} MB; most rigs live ${maxLive} (pool ${limit})`);
       const gg = (w1.tex + w1.buf - w0.tex - w0.buf) / 1048576; console.log(`GPU growth over the walk: ${gg.toFixed(1)} MB`);
       if (g > WALK.leakMb) errs.push(`heap grew ${g.toFixed(1)} MB walking the town (limit ${WALK.leakMb} MB)`);
