@@ -21,7 +21,7 @@ Eight primitives in three groups. Everything else is a combination of them.
 
 - **Nudges are events.** Move, fortune, rumor, fire or boom. Each is logged and can be taken back: the city replays from the nearest checkpoint without it. Later nudges still land, and whoever is there reacts their own way.
 - **Misreading.** Pious people read your touch as providence, curious ones as a watcher, nervous ones as their own mind slipping. Enough shared belief becomes a movement with a hall and a leader, and the leader can be pushed aside.
-- **Waking up.** Looping, remembering (memories bend routines), reflecting (memories reshape traits), noticing (they suspect a watcher, feel rewinds as déjà vu), resisting (they walk out of your drops).
+- **Waking up.** Looping, remembering (memories bend routines), reflecting (memories reshape traits), noticing (they suspect a watcher, feel rewinds as déjà vu), then a fork decided by rapport with the hand: treat someone well and they become a partner (they ask you for favours, go along with your moves, and your checks on them land more often); treat them badly and they turn wary (they walk out of your drops).
 - **Emergent roles.** Bosses at each workplace and the mayor come from standing (trust minus grudges, plus money), not from a script.
 
 ## Skills and taking over

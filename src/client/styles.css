@@ -12,6 +12,7 @@
   --fill:rgba(255,255,255,.055);--fill2:rgba(255,255,255,.09);--fill3:rgba(255,255,255,.15);
   --glass:rgba(24,26,31,.58);--glass2:rgba(19,21,26,.92);--solid:#181a1f;
   --good:#7bd88f;--bad:#ff8577;--mid:#f2b64e;
+  --partner:#7bd88f;--wary:#8fb3ff;
   --r1:10px;--r2:14px;--r3:20px;
   --shadow:0 10px 40px rgba(0,0,0,.32),0 2px 8px rgba(0,0,0,.2);
   --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display",system-ui,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
@@ -179,6 +180,8 @@ a.who:hover{text-decoration-color:var(--accent)}
 .dots{display:inline-flex;gap:3px;vertical-align:middle}
 .dots i{width:5px;height:5px;border-radius:50%;background:var(--fill3)}
 .dots i.f{background:var(--accent)}
+.dots i.p,.dots em.p{background:var(--partner)}.dots i.w,.dots em.w{background:var(--wary)}
+.dots em{font-style:normal;font-size:10px;font-weight:650;line-height:1;padding:2px 5px;border-radius:999px;color:#14161a;margin-left:3px}
 .meter{display:block;height:4px;border-radius:2px;background:var(--fill2);overflow:hidden}
 .meter>b,.meter>i{display:block;height:100%;border-radius:2px;background:var(--ink);opacity:.75}
 .meter.need>b{background:var(--bad);opacity:.9}
@@ -231,6 +234,14 @@ ul.plain li+li{border-top:1px solid var(--line)}
 ul.plain li .muted{font-size:12px}
 .tline{display:block;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
 .ladder{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;font-size:11px;text-align:center}
+.ladder .fork{display:grid;gap:3px}
+.ladder .fork.p::before{background:var(--partner)}.ladder .fork.w::before{background:var(--wary)}
+.ladder .fork span{display:block;padding:2px 0;border-radius:4px;color:var(--faint);background:var(--fill)}
+.ladder .fork span.now.p{background:var(--partner);color:#14161a;font-weight:600}
+.ladder .fork span.now.w{background:var(--wary);color:#14161a;font-weight:600}
+.meter.mid{position:relative}
+.meter.mid::after{content:'';position:absolute;left:50%;top:0;bottom:0;width:1px;background:var(--line2)}
+.meter.mid.p>b{background:var(--partner);opacity:1}.meter.mid.w>b{background:var(--wary);opacity:1}
 .ladder div{display:grid;gap:6px;color:var(--faint)}
 .ladder div::before{content:'';height:4px;border-radius:2px;background:var(--fill2)}
 .ladder div.f{color:var(--soft)}

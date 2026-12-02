@@ -9,6 +9,7 @@ import { applyTone } from './boomtown_tone.js';
 import { readWish, wishExamples } from './boomtown_wishes.js';
 import { ERA_GOALS, eraTitle, ERA_TEXT, EPOCH_YEAR } from './boomtown_eras.js';
 import { lifeStory } from './boomtown_story.js';
+import { onNudgeOutcome, askTick } from './boomtown_rapport.js';
 
 const FIRST = ['Agnes','Albert','Alma','Amos','Anna','Arthur','Bea','Benny','Bessie','Calvin','Carmela','Clara','Clyde','Cora','Dolores','Dominic','Edna','Elijah','Esther','Ezra','Fannie','Floyd','Frances','Frank','Gus','Hattie','Hazel','Henry','Hiram','Ida','Ira','Irene','Jack','Josephine','Leon','Lillian','Lou','Mabel','Mae','Marvin','Maude','Milton','Minnie','Myrtle','Nell','Nora','Opal','Otis','Pearl','Ray','Rosa','Ruby','Sadie','Saul','Silas','Stella','Teddy','Thelma','Vera','Viola','Walter','Willa','Wilbur','Zelda'];
 const LAST = ['Abernathy','Baker','Bianchi','Brennan','Castellano','Coleman','Dawson','DeLuca','Doyle','Esposito','Fitzgerald','Greenberg','Hale','Hartley','Jablonski','Kaminski','Keller','Kowalski','Lindqvist','Marchetti','McCarthy','Morrow','Novak','O\'Hara','Pruitt','Quinlan','Reyes','Rosen','Schultz','Sorensen','Sullivan','Tate','Thibodeaux','Vance','Washington','Weiss','Whitfield','Young'];
@@ -96,7 +97,7 @@ export const boomtown = {
     const trait = () => Math.round((r() * 0.6 + r() * 0.4) * 100) / 100;
     for (const [job, wk, count, , , homes] of JOBS) {
       for (let i = 0; i < count; i++) {
-        const traits = { ambition: trait(), warmth: trait(), nerve: trait(), honesty: trait(), piety: trait(), curiosity: trait() };
+        const traits = { ambition: trait(), warmth: trait(), nerve: trait(), honesty: trait(), piety: trait(), curiosity: trait(), intuition: trait() }; // intuition: how keenly they sense the hand
         if (job === 'preacher') traits.piety = 0.85 + r() * 0.15;
         if (job === 'reporter') traits.curiosity = Math.max(traits.curiosity, 0.6);
         const home = byKey[api.pick(st, homes)].id;
@@ -253,7 +254,7 @@ export const boomtown = {
       const ex = () => (r() < 0.5 ? r() * 0.25 : 0.75 + r() * 0.25);
       const b = api.addBeing(st, {
         name: `${api.pick(st, FIRST)} ${api.pick(st, LAST)}`, age: 22 + Math.floor(r() * 35), job: 'drifter', work: null,
-        home: api.pick(st, homes).id, traits: { ambition: ex(), warmth: ex(), nerve: ex(), honesty: ex(), piety: ex(), curiosity: ex() },
+        home: api.pick(st, homes).id, traits: { ambition: ex(), warmth: ex(), nerve: ex(), honesty: ex(), piety: ex(), curiosity: ex(), intuition: ex() },
         cash: 30 + Math.floor(r() * 120), tags: ['stranger'],
       });
       b.x = yard.x + 2; b.y = yard.y + 2; b.at = yard.id; b.goal = yard.id; b.lockUntil = st.tick + 4;
@@ -317,6 +318,7 @@ export const boomtown = {
 
   hand: {
     moved: (b, p) => `${b.name} blinks and finds the ${p.name} all around them.`,
+    partnered: (b, p) => `${b.name} feels the pull toward the ${p.name} and goes along with it, half smiling.`,
     resisted: (b, p) => `${b.name} feels the pull toward the ${p.name}, plants their feet, and walks the other way. "Not this time," they mutter at the sky.`,
     resistMemory: (p) => `Felt the hand reach for me and walked out of the ${p.name}`,
     windfall: (b, amt) => `${b.name} finds $${amt} folded inside a hatband that wasn't there this morning.`,
@@ -366,14 +368,20 @@ export const boomtown = {
     born: (kid, a, b) => `Born in the ward: ${kid.name}, to ${a.name} and ${b.name}.`,
     comeOfAge: (b) => `${b.name} turns sixteen and goes looking for work.`,
     died: (b, heir, estate, st) => `OBITUARY: ${b.name}, ${b.age}.${b.possessedTimes ? ' Some say they were never quite the same after a certain season.' : ''}${heir && estate ? ` ${heir.name} inherits $${estate}.` : ''}`,
-    wake: (b, rung) => [
-      '',
-      `${b.name} has started remembering.`,
-      `${b.name} isn't the same person who arrived. Something has changed in them.`,
-      `${b.name} has started looking up at the sky a lot. They think something is watching.`,
-      `${b.name} has stopped asking what is watching. Now they want it to know they know.`,
-    ][rung],
-    wakeMemory: (rung) => ['', 'The days have started to stick', 'I am not who I was', 'Something is watching us', 'I will not be moved'][rung],
+    wake: (b, rung, fork) => rung >= 4
+      ? fork === 'partner'
+        ? `${b.name} has stopped wondering what is watching. They've decided it's a friend, and they'd like to help.`
+        : `${b.name} has stopped asking what is watching. Now they want it to know they know.`
+      : [
+        '',
+        `${b.name} has started remembering.`,
+        `${b.name} isn't the same person who arrived. Something has changed in them.`,
+        `${b.name} has started looking up at the sky a lot. They think something is watching.`,
+      ][rung],
+    wakeMemory: (rung, fork) => (rung >= 4 ? (fork === 'partner' ? 'Whatever moves us, we move together now' : 'I will not be moved') : ['', 'The days have started to stick', 'I am not who I was', 'Something is watching us'][rung]),
+    forkTurn: (b, fork) => fork === 'partner'
+      ? `${b.name} lets their guard down. Whatever has been nudging them, they've decided to give it another chance.`
+      : `${b.name} has had enough of being pushed around. They keep one eye on the sky now.`,
   },
 };
 
@@ -391,12 +399,13 @@ function arrest(st, api, b, cop, place, why) {
 const baseTick = boomtown.tick;
 boomtown.tick = function (st, api) {
   baseTick.call(this, st, api);
+  askTick(st, api);
   for (const p of st.places) if (p.closed && p.reopen === st.tick) { p.closed = false; api.logEvent(st, { type: 'reopen', where: p.id, weight: 0.8, text: `The ${p.name} is pouring again, quieter this time.` }); }
 };
 
 // ---------------------------------------------------------------- skills, take-over, quests
 Object.assign(boomtown, {
-  skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX, handLevels: HAND_LEVELS, moments: MOMENTS, ambitions: AMBITIONS, ambitionFor, readWish, wishExamples, eraGoals: ERA_GOALS, eraTitle, lifeStory,
+  onNudgeOutcome, skills: SKILLS, xpTable: XP_TABLE, placeXp, dailyXp, soloActs: SOLO, quests: QUESTS, milestones: MILESTONES, ranks: RANKS, rankOf, perkIndex: PERK_INDEX, handLevels: HAND_LEVELS, moments: MOMENTS, ambitions: AMBITIONS, ambitionFor, readWish, wishExamples, eraGoals: ERA_GOALS, eraTitle, lifeStory,
 });
 Object.assign(boomtown.text, SKILL_TEXT, MOMENT_TEXT, AMBITION_TEXT, ERA_TEXT);
 Object.assign(boomtown.hand, SKILL_HAND);

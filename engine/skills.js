@@ -209,7 +209,9 @@ function handLevelCheck(st, lens) {
 export function momentOdds(st, b, check) {
   if (!check) return 1;
   const T = st.tuning.moments;
-  return clamp(check.base + skillLevel(b, check.skill) * T.perLevel + (check.mod ? mod(b, check.mod) : 0), T.floor, T.ceil);
+  const R = st.tuning.rapport;
+  const lean = b.fork === 'partner' ? R?.momentBonus ?? 0 : b.fork === 'wary' ? -(R?.momentPenalty ?? 0) : 0; // a partner works with you; the wary pull against you
+  return clamp(check.base + skillLevel(b, check.skill) * T.perLevel + (check.mod ? mod(b, check.mod) : 0) + lean, T.floor, T.ceil);
 }
 
 export function tickMoments(st, lens, api) {

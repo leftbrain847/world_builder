@@ -37,8 +37,10 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     away: { minSeconds: 90, ticksPerSecond: 0.5, maxDays: 3, headlines: 6 }, // catch-up when you come back
     misfortune: -25,
   };
-  const RUNGS = ['Looping', 'Remembering', 'Reflecting', 'Noticing', 'Resisting'];
-  const TRAITS = ['ambition', 'warmth', 'nerve', 'honesty', 'piety', 'curiosity'];
+  const RUNGS = ['Looping', 'Remembering', 'Reflecting', 'Noticing']; // the top rung is a fork, decided by rapport with the hand
+  const FORKS = { partner: 'Partnering', wary: 'Wary' };
+  const rungName = (b) => (b.awareness >= 4 ? FORKS[b.fork] ?? RUNGS[3] : RUNGS[b.awareness]);
+  const TRAITS = ['ambition', 'warmth', 'nerve', 'honesty', 'piety', 'curiosity', 'intuition'];
   const GROUP = {
     dockworker: '#e4573d', hand: '#e4573d', railman: '#e4573d', ironworker: '#e4573d',
     clerk: '#3d7be0', banker: '#3d7be0', reporter: '#3d7be0', patrolman: '#1f3f8f',
@@ -481,7 +483,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       const x = sx(pp[0] + (b.x - pp[0]) * alpha), y = sy(pp[1] + (b.y - pp[1]) * alpha);
       if (b.awareness >= 3) {
         ctx.beginPath(); ctx.arc(x, y, r + 3 + Math.sin(time / 300 + b.id) * 1.2, 0, 7);
-        ctx.fillStyle = 'rgba(217,180,91,.45)'; ctx.fill();
+        ctx.fillStyle = b.fork === 'partner' ? 'rgba(123,216,143,.5)' : b.fork === 'wary' ? 'rgba(143,179,255,.45)' : 'rgba(217,180,91,.45)'; ctx.fill();
       }
       if (!city) {
         ctx.beginPath(); ctx.arc(x, y, r, 0, 7);
@@ -672,10 +674,10 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   function people() {
     const q = peopleQuery.toLowerCase();
     let list = world.beings.filter((b) => !b.gone && (!q || b.name.toLowerCase().includes(q) || (b.job ?? '').includes(q)));
-    const key = { champs: () => 0, yours: (b) => -(b.possessedTimes ? 1000 + totalLevel(b) : 0), watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 10 + b.oddities), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
+    const key = { champs: () => 0, yours: (b) => -(b.possessedTimes ? 1000 + totalLevel(b) : 0), watch: (b) => -recentDrama(b), level: (b) => -totalLevel(b), rising: (b) => -Object.values(b.skills).reduce((s, x) => s + x.gained, 0), awake: (b) => -(b.awareness * 100 + (b.fork === 'partner' ? 50 : 0) + b.oddities), close: (b) => -(b.rapport ?? 0), rich: (b) => -b.cash, liked: (b) => -standing(world, b), az: (b) => b.name }[peopleSort];
     list.sort((a, b) => { const x = key(a), y = key(b); return x < y ? -1 : x > y ? 1 : a.id - b.id; });
     return `<div class="tools" data-css="margin-top:0"><input id="q" type="search" placeholder="Search" value="${esc(peopleQuery)}" aria-label="Search people">
-      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">You've run</option><option value="level">Highest level</option><option value="rising">Rising</option><option value="awake">Most awake</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A–Z</option></select></div>
+      <select id="sort" aria-label="Sort"><option value="watch">Worth watching</option><option value="champs">Champions</option><option value="yours">You've run</option><option value="level">Highest level</option><option value="rising">Rising</option><option value="awake">Most awake</option><option value="close">Closest to you</option><option value="liked">Most trusted</option><option value="rich">Richest</option><option value="az">A–Z</option></select></div>
       ${peopleSort === 'champs' ? champions() : list.map(personRow).join('') || '<p class="empty">No one by that name.</p>'}`;
   }
   const personRow = (b) => `<div class="row" data-id="${b.id}" role="button" tabindex="0">${avatar(b)}<span><span class="nm">${esc(b.name)}${follows.has(b.id) ? ic('starf') : ''}</span><small>${esc(jobName(b))} · ${esc(whereNow(b))}</small></span><span class="rung"><b>${totalLevel(b)}</b><span class="dots">${rungDots(b)}</span></span></div>`;
@@ -683,7 +685,12 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
     const alive = world.beings.filter((b) => !b.gone);
     return `<div class="champs">${lens.skills.map((s) => { const top = [...alive].sort((x, y) => y.skills[s.id].xp - x.skills[s.id].xp || x.id - y.id).slice(0, 3); return `<div class="champ"><b>${esc(s.icon)} ${esc(s.name)}</b>${top.map((b, i) => `<a class="who" data-id="${b.id}">${i + 1}. ${esc(b.name)}${b.possessedTimes ? ' ◆' : ''} <span class="muted">${b.skills[s.id].level}</span></a>`).join('')}</div>`; }).join('')}</div><p class="muted">◆ someone you've run</p>`;
   }
-  const rungDots = (b) => [1, 2, 3, 4].map((r) => `<i class="${b.awareness >= r ? 'f' : ''}"></i>`).join('');
+  const rungDots = (b) => [1, 2, 3, 4].map((r) => `<i class="${b.awareness >= r ? (r === 4 ? (b.fork === 'wary' ? 'w' : 'p') : 'f') : ''}"></i>`).join('') + (b.awareness >= 4 ? `<em class="${b.fork === 'wary' ? 'w' : 'p'}">${FORKS[b.fork] ?? ''}</em>` : '');
+  // rapport with the hand, drawn out from the middle: green to the right, blue to the left
+  function rapportBar(b) {
+    const R = world.tuning.rapport, v = b.rapport ?? 0, half = Math.round((Math.abs(v) / (v >= 0 ? R.max : -R.min)) * 50);
+    return `<div class="kv" data-css="margin-top:12px"><span>Rapport</span><span class="meter mid ${v < 0 ? 'w' : 'p'}"><b data-css="${v < 0 ? `margin-left:${50 - half}%` : 'margin-left:50%'};width:${half}%"></b></span></div>`;
+  }
   function jobName(b) {
     const map = { dockworker: 'Dockworker', hand: 'Warehouse hand', railman: 'Rail man', ironworker: 'Ironworker', clerk: 'City clerk', banker: 'Banker', reporter: 'Reporter', patrolman: 'Police officer', cook: 'Diner cook', musician: 'Musician', barber: 'Barber', preacher: 'Preacher', grocer: 'Grocer', drifter: 'Out of work', heir: 'Family money' };
     let s = map[b.job] ?? b.job;
@@ -701,6 +708,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
   function thought(b) {
     const n = b.needs;
     if (b.jailedUntil > world.tick) return 'Counting the bricks in the wall.';
+    if (b.awareness >= 4 && b.fork === 'partner') return '"I know you\'re there. Let\'s see what we can do together."';
     if (b.awareness >= 4) return '"I know you\'re there. I can feel you choosing."';
     if (b.awareness >= 3) return '"Someone is watching this city. I\'d bet my life on it."';
     const lastBig = [...b.memories].reverse().find((m) => Math.abs(m.valence ?? 0) >= 0.6 && world.tick - m.t < TICKS_PER_DAY);
@@ -764,7 +772,7 @@ import { loadStickPrefs, saveStickPrefs, gaitPillShown } from './stick_input.js'
       ${you.actsBlock(b)}
       <div class="secs">
       ${sec('skills', 'bolt', 'Skills', `${esc(you.rank(b))} · ${totalLevel(b)}`, () => you.skillsBlock(b))}
-      ${sec('mind', 'eye', 'Waking up', RUNGS[b.awareness], () => `<div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? 'f' : ''} ${b.awareness === i ? 'now' : ''}">${r}</div>`).join('')}</div><p class="muted" data-css="margin:12px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>`)}
+      ${sec('mind', 'eye', 'Waking up', rungName(b), () => `<div class="ladder">${RUNGS.map((r, i) => `<div class="${b.awareness >= i ? 'f' : ''} ${b.awareness === i ? 'now' : ''}">${r}</div>`).join('')}<div class="fork ${b.awareness >= 4 ? (b.fork === 'wary' ? 'w' : 'p') : ''}">${Object.entries(FORKS).map(([k, r]) => `<span class="${k === 'wary' ? 'w' : 'p'} ${b.fork === k ? 'now' : ''}">${r}</span>`).join('')}</div></div>${rapportBar(b)}<p class="muted" data-css="margin:12px 0 0">${b.notable} vivid memories · ${Math.round(b.oddities * 10) / 10} unexplained things</p>`)}
       ${sec('traits', 'you', 'Character', b.formative ? `${b.formative} turning points` : '', () => `<div class="kv">${TRAITS.map((t) => meter(cap(t), b.traits[t])).join('')}</div>`)}
       ${sec('needs', 'heart', 'Needs', '', () => `<div class="kv">${[['Food', b.needs.hunger], ['Sleep', b.needs.rest], ['Company', b.needs.social]].map(([k, v]) => meter(k, v, 'need')).join('')}</div>`)}
       ${sec('beliefs', 'flag', 'Beliefs', beliefs.length, () => (beliefs.length ? `<ul class="plain">${beliefs.map((x) => `<li>${belText(x)} <span class="muted">${Math.round(x[1].strength * 100)}%</span></li>`).join('')}</ul>` : '<p class="muted">Nothing they would swear to.</p>'))}

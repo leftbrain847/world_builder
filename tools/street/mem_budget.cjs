@@ -15,7 +15,7 @@ const ID = JSON.parse(fs.readFileSync(path.join(ROOT, 'app.config.json'), 'utf8'
 const BUDGET = Number(process.argv[2] || 350);
 const CANVAS_MB = Number(process.env.CANVAS_MB || 64); // live 2D canvas backing stores
 // leak check: GC passes before each reading, warm-up room visits not counted, allowed growth after warm-up
-const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8), ghosts: Number(process.env.GHOSTS ?? 4) };
+const MEM = { gcPasses: 3, warmRooms: 1, rooms: Number(process.env.ROOMS ?? 4), roomLeakMb: Number(process.env.ROOM_LEAK_MB || 8), ghosts: Number(process.env.GHOSTS ?? 4), ghostWaitMs: 20000, ghostSettleMs: 1000 };
 // the walk: how many spots (at least min), how long to stay at each (ms), allowed heap and GPU growth (MB), how
 // far from the person picked at a spot the camera stands (m), how many people out of doors to wait for, and how long the town may run (4x) to get them out (ms)
 const WALK = { spots: Number(process.env.WALK_SPOTS ?? 10), min: 6, stayMs: Number(process.env.WALK_STAY ?? 3000), leakMb: Number(process.env.WALK_LEAK_MB || 6), gpuMb: Number(process.env.WALK_GPU_MB || 8), off: 3, busy: 16, busyWaitMs: 90000, warmPasses: Number(process.env.WALK_WARM ?? 2), settleMs: 2000, settleMb: 0.5, settleMaxMs: 60000,
@@ -94,10 +94,12 @@ server.listen(0, '127.0.0.1', async () => {
       await p.evaluate(() => document.querySelector('#views [data-v="explore"]').click()); await p.waitForTimeout(2000);
       const ghost = (where) => p.evaluate((where) => { const D = window.__wb.street.debug, id = D.plan.places.find((q) => q.key === 'diner').id, f = D.ghostFrames.find((q) => q.id === id);
         const r = f.rect, q = f.toStreet((r.minX + r.maxX) / 2, where === 'in' ? (r.minZ + r.maxZ) / 2 : r.maxZ + 2.5); D.ghostTo(q.x, q.z); }, where);
+      // wait for the ghost to be in (or out of) the room, not a fixed time: on a slow runner the fade and scene swap can take longer
+      const until = (want) => p.waitForFunction((want) => !!window.__wb.street?.inside === want, want, { timeout: MEM.ghostWaitMs }).then(() => p.waitForTimeout(MEM.ghostSettleMs)).then(() => true, () => false);
       let g0 = null;
       for (let c = 0; c < MEM.ghosts; c++) {
-        await ghost('in'); await p.waitForTimeout(4000); if (!(await isIn())) errs.push(`ghost cycle ${c + 1}: did not float into the room`); await snap(`ghost ${c + 1} inside`);
-        await ghost('out'); await p.waitForTimeout(3000); if (await isIn()) errs.push(`ghost cycle ${c + 1}: did not float out`); const o2 = await snap(`ghost ${c + 1} out`);
+        await ghost('in'); if (!(await until(true))) errs.push(`ghost cycle ${c + 1}: did not float into the room`); await snap(`ghost ${c + 1} inside`);
+        await ghost('out'); if (!(await until(false))) errs.push(`ghost cycle ${c + 1}: did not float out`); const o2 = await snap(`ghost ${c + 1} out`);
         if (c === MEM.warmRooms) g0 = o2; else if (c > MEM.warmRooms) { const g = (o2.heap - g0.heap) / 1048576; console.log(`heap growth over ${c - MEM.warmRooms} more ghost visits: ${g.toFixed(1)} MB`); if (g > MEM.roomLeakMb) errs.push(`heap grew ${g.toFixed(1)} MB over ghost room visits (leak)`); }
       }
       // put (debug) takes a street point: a ghost in a room leaves it (the walk below puts the camera from spot to spot)

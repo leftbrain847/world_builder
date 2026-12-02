@@ -52,6 +52,7 @@ test('the city picks perks by temperament (warm people lean Silver Tongue)', () 
 test('perks change the odds: Detective is harder to rob, Brawler wins more', () => {
   const st = fresh();
   const [a, b] = st.beings;
+  b.traits.curiosity = 0.3; a.mods.stealth = 0; b.mods.catch = 0; // mid-range odds, so a perk can move them (the cast's traits depend on the seed's draws)
   const base = actOdds(st, a, b, 'swindle').p;
   b.mods.catch = 0.3;
   assert.ok(actOdds(st, a, b, 'swindle').p < base);
