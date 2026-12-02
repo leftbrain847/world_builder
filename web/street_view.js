@@ -608,9 +608,11 @@ export async function mountStreet(host, o) {
       get state() { return state(); },
       setPaused(v) { paused = !!v; if (!paused) last = performance.now(); },
       /** For tests and screenshots: the plan, and where someone stands on it. */
-      debug: { plan, walkers, talks, ride, scene, cam, explorer, ghostFrames, stick: () => ({ ...stick.value(), id: stickId, prefs: { ...prefs } }), controlled: () => { const a = controlled(); return { x: a.x, z: a.z, heading: a.heading, speed: a.speed, moving: a.moving, steerV: a.steerV ?? 0, ghost: !!a.ghost }; }, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
+      debug: { plan, walkers, talks, ride, scene, cam, explorer, ghostFrames, renderer, roomScene: () => inside?.R.scene ?? null, // the GPU census (tools/street/mem_budget.cjs)
+        stick: () => ({ ...stick.value(), id: stickId, prefs: { ...prefs } }), controlled: () => { const a = controlled(); return { x: a.x, z: a.z, heading: a.heading, speed: a.speed, moving: a.moving, steerV: a.steerV ?? 0, ghost: !!a.ghost }; }, camera: () => cam.position.clone(), rig, tap: (cx, cy) => tap(cx, cy), clock: (s) => crowd.advanceClock(s),
         /** rigged people alive and their cloned materials (tools/street/mem_budget.cjs) */
         crowd: () => crowd.stats(),
+        crowdModels: () => crowd.modelRoots(),
         /** how high someone's hips are now (m): kneeling, sitting, standing (screenshots, UAT) */
         body: (id) => crowd.bodyOf(id),
         joints(id) { const r = crowd.rootOf(id); if (!r) return null; const v = new THREE.Vector3(); return Object.fromEntries(['Hips', 'LeftUpLeg', 'LeftLeg', 'LeftFoot', 'Head', 'RightHand'].map((k) => { r.getObjectByName(k)?.getWorldPosition(v); return [k, [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)]]; })); },
@@ -627,7 +629,8 @@ export async function mountStreet(host, o) {
         view(fn) { shot = typeof fn === 'function' ? fn : null; },
         /** Explore: put the ghost at street point (x, z), mapped into the room's frame while it is in one (tests). */
         ghostTo(x, z) { if (inside?.me.ghost) { const f = frameOf(inside.id), q = f.toRoom(x, z); inside.me.x = q.x; inside.me.z = q.z; inside.me.steerV = 0; } else { explorer.x = x; explorer.z = z; explorer.steerV = 0; } },
-        put(x, z, heading) { const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
+        put(x, z, heading) { if (inside?.me.ghost && rig.mode === 'explore') leaveNow({ ghost: true }); // (x, z) is a street point: the Explore ghost leaves its room first (it floats into another next frame if (x, z) is in one)
+          const a = controlled(); if (inside) { standUp(); const q = clearPoint(inside.R.grid, [...inside.folk.values()].map((f) => ({ x: f.agent.x, z: f.agent.z })), x, z); x = q.x; z = q.z; } a.x = x; a.z = z; a.heading = heading; a.dest = null; a.cruise = false; if (rig.mode !== 'explore' && !inside) { target.ctl = true; target.route = null; target.inside = null; a.fixed = true; } rig.snap(); } },
       dispose() { alive = false; cancelAnimationFrame(raf); ro.disconnect(); el.remove(); veil.remove(); stickEl.remove(); if (inside) { setScene(scene); inside.R.dispose(); inside = null; } ride.dispose(); crowd.dispose(); comp.dispose?.(); releaseScene(scene); renderer.renderLists?.dispose(); renderer.dispose(); renderer.forceContextLoss?.(); },
     };
   } catch (err) { alive = false; renderer.dispose(); renderer.forceContextLoss?.(); renderer.domElement.remove(); throw err; }
