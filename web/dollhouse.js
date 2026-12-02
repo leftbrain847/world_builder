@@ -42,6 +42,7 @@ export function createDollhouse(o) {
 
   function build(c) {
     const R = buildRoomModel(c.spec, o.M, ROOM_ART, { mats: matsFor(c.spec), lights: false });
+    if (!C.town.shadows) R.group.traverse((q) => { if (q.isMesh) q.castShadow = false; }); // half the draw calls: an open room takes the sun's shadow but casts none
     const P = c.place, g = new THREE.Group();
     g.position.set(P.x, P.y + 0.02, P.z); g.rotation.y = P.rot; g.add(R.group);
     const lot = new THREE.Mesh(new THREE.PlaneGeometry(P.lot.w, P.lot.d), R.room.group.getObjectByName('floor')?.material ?? o.M.walk); // the building's whole floor round the room

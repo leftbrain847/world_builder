@@ -28,6 +28,7 @@ export const WALLS = {
     lookHeight: 1.3, // m: Cutaway's sightline ends at this height on the person
     cityCut: 1.1, // m: the City view's Cutaway keeps walls this high (Down: skirting), with the rooms open
     floorTint: 0.92, // the lot floor under an open room: its floor material, a touch darker
+    shadows: false, // open rooms cast no shadows of their own (each would cost a second draw call per mesh, the phone's budget)
     env: 0.55, // an open room's materials in the town take this much of the sky's light (rooms indoors take none)
   },
 };

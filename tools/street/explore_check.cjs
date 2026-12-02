@@ -72,7 +72,7 @@ server.listen(0, '127.0.0.1', async () => {
     check(await shown(), 'and shows it again');
     // 2. zoom: a pinch on the stick's side, and the zoom buttons
     const f0 = (await cc()).fov;
-    const L = { x: vw * 0.2, y: 420 };
+    const L = { x: vw * 0.2, y: await p.evaluate(() => innerHeight * 0.55) };
     await touch('touchStart', [{ x: L.x - 20, y: L.y, id: 1 }]); await touch('touchStart', [{ x: L.x - 20, y: L.y, id: 1 }, { x: L.x + 20, y: L.y, id: 2 }]);
     for (let k = 1; k <= 10; k++) { await touch('touchMove', [{ x: L.x - 20 - 8 * k, y: L.y, id: 1 }, { x: L.x + 20 + 8 * k, y: L.y, id: 2 }]); await p.waitForTimeout(16); }
     await touch('touchEnd', []); await frames(3);
