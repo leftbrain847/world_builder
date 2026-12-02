@@ -86,3 +86,13 @@ test('crowd: walking past 200 people keeps live rigs and cloned materials bounde
   crowd.dispose(); assert.equal(crowd.stats().live, 0); assert.equal(crowd.stats().materials, 0);
 });
 
+
+test('crowd: rigged people are frustum culled by a grown bounding sphere', async () => {
+  const { crowd, parent } = await crowdWith(['amos']);
+  const b = { id: 7, name: 'Amos', age: 40 }; crowd.person(b); await new Promise((r) => setTimeout(r, 0)); for (let i = 0; i < 20; i++) crowd.work();
+  crowd.draw([{ b, x: 0, y: 0, z: 0, heading: 0, speed: 0, sc: 1 }], 1, 1 / 30, 0);
+  const root = crowd.rootOf(7); assert.ok(root);
+  let n = 0; root.traverse((m) => { if (!m.isSkinnedMesh) return; n++; assert.equal(m.frustumCulled, true); m.geometry.computeBoundingSphere(); assert.ok(m.boundingSphere.radius >= m.geometry.boundingSphere.radius * CROWD.cullGrow - 1e-6); });
+  assert.equal(n, 3);
+  crowd.dispose();
+});

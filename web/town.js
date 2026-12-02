@@ -545,6 +545,7 @@ function crowdMaterial() {
 export const CROWD = { perModel: 96, grid: 0.05, walkSpeed: 1.2, runFrom: 2.4, stepHz: 1.7, poses: [0.12, 0.62],
   sit: POSE.sit, // the seated pose lives with the other body layers (body_pose.js POSE)
   spare: 6, // rigged people pooled beyond the number drawn near (rig_pool.js): someone who steps out of the near set and back keeps theirs
+  cullGrow: 1.6, // a rigged body's bounding sphere is its rest pose's this many times over, so a reach, a seat or a bed stays inside it
 };
 
 /**
@@ -592,9 +593,12 @@ export function createCrowd(parent, o) {
       const own = [], skels = new Set();
       root.traverse((m) => {
         if (!m.isMesh) return;
-        m.castShadow = true; m.receiveShadow = true; m.frustumCulled = false;
+        m.castShadow = true; m.receiveShadow = true; m.frustumCulled = true; // in the camera's and the sun's frustum alike
         if (m.userData.own) own.push(m.material);
-        if (m.isSkinnedMesh) skels.add(m.skeleton);
+        if (m.isSkinnedMesh) { // culled by its rest pose's sphere, grown: the bones move the body, not the geometry
+          skels.add(m.skeleton); m.geometry.boundingSphere ?? m.geometry.computeBoundingSphere();
+          m.boundingSphere = m.geometry.boundingSphere.clone(); m.boundingSphere.radius *= C.cullGrow;
+        }
       });
       liveMats += own.length;
       const mixer = new THREE.AnimationMixer(root);
