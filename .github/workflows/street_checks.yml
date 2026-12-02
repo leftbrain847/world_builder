@@ -46,9 +46,11 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Browser for the checks
+        # in its own folder: npm crashes ("edgesOut") adding an unsaved package to this project's tree
         run: |
-          npm install --no-save --no-package-lock --ignore-scripts "playwright@${PLAYWRIGHT_VERSION}"
-          npx --no-install playwright install --with-deps chromium
+          npm install --prefix "$RUNNER_TEMP/pw" --no-fund --no-audit --ignore-scripts "playwright@${PLAYWRIGHT_VERSION}"
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
       - name: CSP smoke (desktop)
         run: node tools/street/csp_smoke.cjs
       - name: CSP smoke (phone)
