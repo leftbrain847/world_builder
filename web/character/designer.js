@@ -188,7 +188,12 @@ export function openDesigner(o) {
   wildIn.addEventListener('input', () => { wild = +wildIn.value; });
   bWalk.addEventListener('click', () => { walking = !walking; bWalk.classList.toggle('on', walking); stage?.set({ walking }); });
   bFace.addEventListener('click', () => { faceView = !faceView; bFace.classList.toggle('on', faceView); stage?.set({ face: faceView }); });
-  bClose.addEventListener('click', () => close());
+  // closing with changes not yet applied asks first: a look closed away without Apply never reached the street
+  bClose.addEventListener('click', () => { if (!o.who || JSON.stringify(lean()) === opened) return close(); openSheet((s) => {
+    s.append(el('h3', null, `Keep ${o.who.name}'s new look?`), el('p', null, 'These changes are not applied yet. Apply them, or close without them.'));
+    const acts = el('div', 'dz-actions'), ok = btn(`Apply to ${o.who.name}`, 'dz-btn pri'), drop = btn('Discard changes', 'dz-btn'), stay = btn('Keep designing', 'dz-btn');
+    ok.addEventListener('click', () => { o.onApply(o.who.id, lean()); closeSheet(); close(); }); drop.addEventListener('click', () => { closeSheet(); close(); }); stay.addEventListener('click', closeSheet);
+    acts.append(ok, drop, stay); s.append(acts); }); });
 
   let sheet = null;
   function openSheet(build2) { closeSheet(); const veil = el('div', 'dz-veil'), s = el('div', 'dz-sheet'); veil.addEventListener('click', closeSheet); build2(s); root.append(veil, s); sheet = [veil, s]; }
@@ -212,6 +217,7 @@ export function openDesigner(o) {
   }));
   /** The design as saved: base plus only what differs from the defaults. */
   const lean = () => ({ kind: 'character', version: 2, base: spec.base, ...characterDiff(spec, WB_CONTROLS) });
+  const opened = JSON.stringify(lean()); // the look as it was when the designer opened (what × compares against)
   bApply.addEventListener('click', () => openSheet((s) => {
     const who = o.who, people = who ? [] : (o.people?.() || []);
     s.append(el('h3', null, who ? `Apply this look to ${who.name}?` : 'Who wears this look?'), el('p', null, 'It changes how they look in the street and the City, nothing about their life. Undo it any time from their page.'));

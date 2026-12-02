@@ -293,8 +293,12 @@ const HAIR_CUT = { alphaTest: 0.4 };
 const CLOTH_INSIDE = { shade: 0.35, names: /^(suit|shirt|shoes|hat)/ };
 function darkInside(m) {
   m.side = THREE.DoubleSide;
-  m.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n  if (!gl_FrontFacing) diffuseColor.rgb *= ${CLOTH_INSIDE.shade.toFixed(3)};`); };
-  m.customProgramCacheKey = () => 'clothInside';
+  // chained, not replaced: a designed garment's tint shader (3d_engine tintable) may already be on it, and replacing it
+  // (and its program key) dropped the design's colours and patterns from swapped-in garments
+  const prev = Object.prototype.hasOwnProperty.call(m, 'onBeforeCompile') ? m.onBeforeCompile : null;
+  const prevKey = Object.prototype.hasOwnProperty.call(m, 'customProgramCacheKey') ? m.customProgramCacheKey : null;
+  m.onBeforeCompile = (sh, r) => { prev?.call(m, sh, r); sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>\n  if (!gl_FrontFacing) diffuseColor.rgb *= ${CLOTH_INSIDE.shade.toFixed(3)};`); };
+  m.customProgramCacheKey = () => `${prevKey ? prevKey.call(m) : ''}|clothInside`;
 }
 
 /**

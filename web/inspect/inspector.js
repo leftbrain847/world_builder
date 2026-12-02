@@ -10,6 +10,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 import { ASSET, setBase, prepPerson, dress, capTextures, BUDGET } from '../street3d.js';
 import { lookFor } from '../street_cast.js';
+import { lookKey, designOf } from '../character/looks.js';
 import { createBodies } from '../body_pose.js';
 import { BODY } from '../body_map.js';
 import { INSPECT, readLegs, scanFlags, nextFlag, splitIslands, leftSide } from './inspect_math.js';
@@ -190,6 +191,7 @@ export function openInspector(o) {
       for (const mt of [mat0.get(m), wires.get(mat0.get(m))]) { if (!mt) continue; for (const k of ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'aoMap', 'alphaMap']) free(mt[k]); free(mt); }
     });
     for (const g of owned) free(g); owned.clear();
+    gltf.shaper?.dispose();
     fig = twin = null; gltf = null;
   }
 
@@ -197,11 +199,15 @@ export function openInspector(o) {
     const seq = ++loadSeq, b = B(id); if (!b) return;
     S.id = id; wait.hidden = false; title.textContent = b.name; sub.textContent = '';
     const man = await getManifest();
-    const model = b.look && man.people.includes(b.look) ? b.look : lookFor(b, man.people);
-    const g = await gl.loadAsync(ASSET.person(o.base, model));
-    if (!alive || seq !== loadSeq) return;
+    const own = b.look && man.people.includes(b.look) ? b.look : lookFor(b, man.people);
+    // a designed look (the 'design' nudge) is inspected as the street draws it: built on its base by character/build.js
+    const key = lookKey(b.id), design = key ? designOf(b.id) : null;
+    let g, model = own;
+    if (design) { const m = await import('../character/build.js'); g = await m.buildLook(design, { gl, base: o.base, people: man.people, fallback: man.people[0] }); model = `${g.base} · designed`; }
+    else g = await gl.loadAsync(ASSET.person(o.base, own));
+    if (!alive || seq !== loadSeq) { g.shaper?.dispose(); return; }
     freeGltf();
-    capTextures(g.scene, BUDGET.people); prepPerson(g.scene); dress(g.scene, model, b.id); // as the crowd draws them (town.js)
+    capTextures(g.scene, BUDGET.people); prepPerson(g.scene); dress(g.scene, design ? key : own, b.id); // as the crowd draws them (town.js)
     gltf = g; S.model = model; sub.textContent = `${model} · ${b.age}`;
     fig = makeFig(g.scene, 0, true);
     side = leftSide(joints(fig));
@@ -538,6 +544,8 @@ export function openInspector(o) {
     /** For screenshots and tests: the state, the reads and flags, and the controls by name. */
     debug: {
       state: () => ({ id: S.id, model: S.model, clip: S.clip, phase: S.phase, T: S.T, frame: frameAt(S.T), frames: frames(), playing: S.playing, speed: S.speed, xray: S.xray, skel: S.skel, layers: S.layers, masks: S.masks, hidden: [...S.hidden], parts: (S.parts ?? []).map((p) => ({ key: p.key, label: p.label })), view: S.view, place: S.place, ui: S.ui }),
+      /** each mesh's design tint as drawn (tools/street/inspect_shots.cjs: a design must reach the inspector) */
+      tints: () => (fig?.meshes ?? []).map((m) => { const mt = mat0.get(m), t = mt?.userData?.tint; return { name: m.name, color: t ? `#${t.color.getHexString()}` : null, keyed: String(mt?.customProgramCacheKey?.() ?? '').includes('tint') }; }),
       reads: () => reads, live: () => S.live ?? null, flags: () => flags, read: () => (fig ? readLegs(joints(fig)) : null),
       ready: () => !!fig && wait.hidden,
       clip: (c) => setClip(c), phase: (f) => { S.phase = f; scan(); sync(); }, frame: (f) => gotoFrame(f), view: (v) => setView(v), xray: (x) => { S.xray = x; applyLook(); sync(); },
