@@ -64,7 +64,7 @@ export const DEFAULT_TUNING = {
   socialPerTick: 1 / 80,
   memoryCap: 40,
   traitDrift: 0.04, // how far one formative memory can move a trait (rung 2+)
-  ladder: { remember: 6, reflect: 16, noticeOddities: 2, forkOddities: 5, forkBelief: 0.5 }, // the top rung is a fork (see climbLadder)
+  ladder: { remember: 6, reflect: 16, noticeOddities: 2, forkOddities: 5, forkBelief: 0.5, sense: { trait: 'intuition', base: 0.5, weight: 1 } }, // the top rung is a fork (see climbLadder); sense: every rung's bar is divided by (base + weight * trait), so the keen wake sooner
   // rapport: what the hand has been to each person. The lens scores each touch (onNudgeOutcome); the mold keeps the number in bounds
   rapport: {
     min: -1, max: 1,
@@ -228,11 +228,12 @@ export const placeById = (st, id) => st.places.find((p) => p.id === id);
 export const present = (st, placeId) => st.beings.filter((b) => !b.gone && b.at === placeId && b.goal === placeId);
 
 export function remember(st, b, m) {
+  const felt = m.valence; // rapport reads the memory as it happened: stoic softens the hurt for mood, not for rapport
   if ((m.valence ?? 0) < 0 && mod(b, 'stoic')) m = { ...m, valence: m.valence * (1 - Math.min(0.8, mod(b, 'stoic'))) };
   const mem = { t: st.tick, ...m };
   b.memories.push(mem);
   // what the hand caused (during a touch) or what life under the hand brought (while run) shapes rapport
-  if (handDepth > 0 || b.id === st.possessed) feltByHand(st, LENSES.get(st), b, handDepth > 0 ? 'felt' : 'lived', mem);
+  if (handDepth > 0 || b.id === st.possessed) feltByHand(st, LENSES.get(st), b, handDepth > 0 ? 'felt' : 'lived', { ...mem, valence: felt });
   if (Math.abs(m.valence ?? 0) >= 0.5) b.notable++;
   b.drama += Math.abs(m.valence ?? 0) * (m.weight ?? 1);
   if (b.memories.length > st.tuning.memoryCap) {
@@ -827,9 +828,10 @@ function maybeFormMovement(st, lens) {
 // 0 looping, 1 remembering, 2 reflecting, 3 noticing, 4 the fork: 'partner' or 'wary', decided by rapport with the hand
 function climbLadder(st, lens, b) {
   const L = st.tuning.ladder, R = st.tuning.rapport;
+  const k = L.sense ? L.sense.base + L.sense.weight * (b.traits[L.sense.trait] ?? 0.5) : 1; // how keenly they sense the hand
   const lean = b.rapport >= R.partner ? 'partner' : b.rapport <= R.wary ? 'wary' : null;
   // checked before today's climb, so everyone spends at least one day Noticing; with no clear lean they stay there
-  if (b.awareness === 3 && lean && b.oddities >= L.forkOddities && (b.beliefs.sky?.strength ?? 0) > L.forkBelief) {
+  if (b.awareness === 3 && lean && b.oddities >= L.forkOddities / k && (b.beliefs.sky?.strength ?? 0) > L.forkBelief) {
     b.awareness = 4;
     b.fork = lean;
     logEvent(st, { type: 'wake', who: [b.id], where: b.at, weight: 5, rung: 4, fork: lean, text: lens.text.wake(b, 4, lean) });
@@ -845,9 +847,9 @@ function climbLadder(st, lens, b) {
     return;
   }
   let rung = 0;
-  if (b.notable >= L.remember) rung = 1;
-  if (rung === 1 && b.notable >= L.reflect) rung = 2;
-  if (rung === 2 && b.oddities >= L.noticeOddities && b.traits.curiosity + b.traits.nerve > 0.9) rung = 3;
+  if (b.notable >= L.remember / k) rung = 1;
+  if (rung === 1 && b.notable >= L.reflect / k) rung = 2;
+  if (rung === 2 && b.oddities >= L.noticeOddities / k && b.traits.curiosity + b.traits.nerve > 0.9) rung = 3;
   if (rung > b.awareness) {
     b.awareness = rung;
     const w = [0, 0.4, 1, 3][rung];
@@ -917,7 +919,7 @@ function endOfDay(st, lens) {
     if (top && p.boss !== top.id && staff.length > 1 && standing(st, top) + top.traits.ambition + mod(top, 'boss') > margin) {
       const old = beingById(st, p.boss);
       p.boss = top.id;
-      if (old) logEvent(st, { type: 'boss', who: [top.id, old.id], where: p.id, weight: 2, text: lens.text.newBoss(p, top, old) });
+      if (old) logEvent(st, { type: 'boss', who: old.gone ? [top.id] : [top.id, old.id], where: p.id, weight: 2, text: lens.text.newBoss(p, top, old) });
       else p.boss = top.id;
     }
   }
