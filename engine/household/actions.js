@@ -270,7 +270,6 @@ function besideNeighbor(world, nb, other) {
 function arrive(world, nb) {
   const act = nb.action;
   const st = act.stages[act.stage];
-  nb.prev = { x: nb.pos.x, z: nb.pos.z };
   nb.pos.x = st.goal.x; nb.pos.z = st.goal.z;
   nb.path = [];
   if (st.neighbor) {
@@ -318,7 +317,6 @@ function walkTick(world, nb, dt) {
   }
   const speed = st.run ? SIM.move.runTilesPerMinute : SIM.move.walkTilesPerMinute;
   let budget = speed * dt * (nb.age === 'elder' ? 0.85 : nb.age === 'child' ? 0.9 : 1);
-  nb.prev = { x: nb.pos.x, z: nb.pos.z };
   while (budget > 0 && nb.path.length) {
     const p = nb.path[0];
     const dx = p.x - nb.pos.x, dz = p.z - nb.pos.z;

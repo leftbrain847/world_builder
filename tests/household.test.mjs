@@ -6,6 +6,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { testWorld, GAME, CAREERS, FAMILY } from './household_game.mjs';
 import {
   step, save, load, enqueue, cancel, interactionsFor, objectsOn, itemOf, relationshipOf, careerOf, clockOf, lifeStageInfo, SIM, setGame,
+  nextShift, sendHome, arriveVisitor,
 } from '../engine/household/index.js';
 import { getRel } from '../engine/household/relationships.js';
 import { growUp } from '../engine/household/life.js';
@@ -227,4 +228,61 @@ test('a well-kept test house: three days on free will, nobody fails and the cloc
   assert.equal(clockOf(world.t).day, 4);
   for (const k of ['passed_out', 'accident', 'starving']) assert.ok(!world.events.some((e) => e.kind === k), k);
   for (const id of ids) assert.ok(world.neighbors[id].mood > -15, `${world.neighbors[id].first} mood ${world.neighbors[id].mood}`);
+});
+
+test('render blending: after every tick prev is where the tick began, arrivals included', async () => {
+  const { world, who } = await testWorld({ seed: 4 });
+  step(world, SIM.tickMinutes); // placement is a jump (prev = pos)
+  let moved = 0;
+  for (let i = 0; i < 2000; i++) {
+    for (const nb of [who('Ash'), who('Bo'), who('Cy')]) {
+      const before = { x: nb.pos.x, z: nb.pos.z }, at = nb.at;
+      step(world, SIM.tickMinutes);
+      if (nb.at !== at || !nb.at) continue;
+      assert.deepEqual(nb.prev, before);
+      if (nb.pos.x !== before.x || nb.pos.z !== before.z) moved++;
+    }
+  }
+  assert.ok(moved > 50);
+});
+
+test('sent off at the start of a shift while still home: no free will on no lot, no crash', async () => {
+  const { world, who } = await testWorld({ seed: 3 });
+  const bo = who('Bo');
+  step(world, 60);
+  const s = nextShift(world, bo);
+  step(world, s.start - world.t - SIM.tickMinutes);
+  bo.action = null; bo.queue = []; bo.thinkAt = 0; bo.away = null; bo.at = bo.lot;
+  fill(bo, 30);
+  step(world, SIM.tickMinutes);
+  assert.equal(bo.away?.kind, 'work');
+  assert.equal(bo.at, null);
+  assert.equal(bo.action, null);
+  step(world, 120);
+});
+
+test('a guest whose walk out is cut short (a panic) still goes home', async () => {
+  const { world, ids } = await testWorld({ seed: 5 });
+  const guest = Object.values(world.neighbors).find((n) => n.npc && !ids.includes(n.id));
+  arriveVisitor(world, guest.id, LOT, 120, null);
+  step(world, 30);
+  sendHome(world, guest);
+  guest.action = null; guest.queue = []; // the leave_lot order was replaced (a fire, a panic)
+  step(world, 90);
+  assert.equal(guest.visit, null);
+  assert.equal(guest.at, null);
+});
+
+test('goals already met when a household is made count as done, without points or news', async () => {
+  const { world, ids } = await testWorld({ seed: 2 });
+  assert.equal(world.events.filter((e) => e.kind === 'milestone' || e.kind === 'wish').length, 0);
+  for (const id of ids) {
+    const nb = world.neighbors[id];
+    if (nb.age === 'baby') continue;
+    assert.ok(!nb.moodlets.some((m) => m.id === 'milestone'));
+  }
+  // the parents' "a child" is already done (no points); the child's is not
+  const [ash, bo, cy] = ids.map((id) => world.neighbors[id]);
+  for (const p of [ash, bo]) { assert.ok(p.milestones.includes(1)); assert.equal(p.points, 0); }
+  assert.ok(!cy.milestones.includes(1));
 });

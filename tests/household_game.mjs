@@ -130,7 +130,7 @@ export const WANTS = {
   fitness_up: { text: 'fitness {level}', points: 150, skill: 'fitness', deed: { type: 'skill_up', skill: 'fitness' } },
 };
 export const ASPIRATIONS = {
-  homebody: { label: 'homebody', wants: ['talk_once', 'jog_once'], milestones: [{ text: 'a friend', points: 500, goal: { type: 'friends', count: 1 } }], wishes: [{ id: 'many_friends', text: 'three friends', goal: { type: 'friends', count: 3 } }] },
+  homebody: { label: 'homebody', wants: ['talk_once', 'jog_once'], milestones: [{ text: 'a friend', points: 500, goal: { type: 'friends', count: 1 } }, { text: 'a child', points: 900, goal: { type: 'children', count: 1 } }], wishes: [{ id: 'many_friends', text: 'three friends', goal: { type: 'friends', count: 3 } }] },
 };
 
 export const TEXTS = {

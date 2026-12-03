@@ -20,7 +20,7 @@ import { workTick, billsTick, careerOf, joinCareer, quitCareer, lotValue, billsA
 import { dailyLife, pregnancyTick, babyTick, bornInto, lifeStageInfo, growUp, moveIn } from './life.js';
 import { visitorTick, maybeWalkby, arrive as visitorArrive, sendHome } from './visitors.js';
 import { relationshipOf, relationshipsOf, decayRelationships, friendCount, adjustRel, getRel } from './relationships.js';
-import { rollWants, morningWants, checkAspiration, aspirationOf, buyReward } from './wants.js';
+import { rollWants, morningWants, checkAspiration, settleAspiration, aspirationOf, buyReward } from './wants.js';
 import { skillLevel, skillLabel } from './skills.js';
 import { gridFor, nearestOpen } from './grid.js';
 import { isKind } from './objects.js';
@@ -44,6 +44,10 @@ export function addHousehold(world, spec) {
     const nb = world.neighbors[id];
     if (nb.age === 'baby') { nb.autonomy = false; }
     rollWants(world, nb);
+  }
+  for (const id of world.households[hid].members) {
+    const nb = world.neighbors[id];
+    settleAspiration(world, nb);
     checkAspiration(world, nb);
   }
   return hid;
@@ -91,6 +95,9 @@ function tick(world) {
   const activeHH = new Set(Object.values(world.households).filter((h) => h.lot && lots.includes(h.lot)).map((h) => h.id));
   processPending(world, prevT);
   const minuteCrossed = Math.floor(prevT) !== Math.floor(world.t);
+  // where everyone stands as the tick begins: a renderer blends prev -> pos with alphaOf (jumps such as arriving on
+  // a lot set prev = pos themselves)
+  for (const nb of Object.values(world.neighbors)) if (nb.pos && !nb.deceased) nb.prev = { x: nb.pos.x, z: nb.pos.z };
   for (const nb of Object.values(world.neighbors)) {
     if (nb.deceased) continue;
     const mine = activeHH.has(nb.household);
@@ -120,10 +127,13 @@ function tick(world) {
 
 function runActions(world, nb) {
   let guard = 0;
-  while (!nb.action && nb.queue.length && guard++ < 4) {
+  const here = () => nb.at && !nb.away;
+  if (!here()) return;
+  while (!nb.action && nb.queue.length && guard++ < 4 && here()) {
     const order = nb.queue.shift();
     if (!beginOrder(world, nb, order) && order.by === 'auto') noteAutoFail(world, nb, order);
   }
+  if (!here()) return;
   if (!nb.action && !nb.queue.length && world.t >= nb.thinkAt && nb.age !== 'baby' && (nb.autonomy || nb.visit || nb.npc)) {
     const order = chooseAction(world, nb);
     if (order && !beginOrder(world, nb, order)) { noteAutoFail(world, nb, order); nb.thinkAt = world.t + 0.5; }
