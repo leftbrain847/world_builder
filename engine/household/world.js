@@ -215,8 +215,8 @@ function seedFamilyRel(world, a, b, ma = {}, mb = {}, i, j) {
 
 export function lotEntry(world, lotId) {
   const lot = world.lots[lotId];
-  if (lot?.entry) return { x: lot.entry.x, z: lot.entry.z };
-  return { x: Math.floor((lot?.w || 10) / 2) + 0.5, z: (lot?.d || 10) - 0.5 };
+  if (lot?.entry) return { x: lot.entry.x, z: lot.entry.z, level: 0 };
+  return { x: Math.floor((lot?.w || 10) / 2) + 0.5, z: (lot?.d || 10) - 0.5, level: 0 };
 }
 
 export function placeMembersOnLot(world, hid) {

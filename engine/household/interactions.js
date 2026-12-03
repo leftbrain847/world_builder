@@ -31,7 +31,7 @@ const ALL = ['child', 'teen', 'adult', 'elder'];
 const BUILTINS = {
   go_here: {
     anim: 'walk', ages: ALL, category: 'move', on: 'ground', player: true,
-    plan: (ctx) => [{ pt: { x: ctx.target.x, z: ctx.target.z }, dur: 0, anim: 'idle' }],
+    plan: (ctx) => [{ pt: { x: ctx.target.x, z: ctx.target.z, level: ctx.target.level ?? ctx.nb.pos.level ?? 0 }, dur: 0, anim: 'idle' }],
   },
   idle: { hidden: true, anim: 'idle', plan: (ctx) => [{ here: true, dur: ctx.order.dur || 5, anim: ctx.order.anim || 'idle' }] },
   wander: {

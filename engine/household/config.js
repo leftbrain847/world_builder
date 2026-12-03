@@ -71,6 +71,7 @@ export const SIM = {
     runTilesPerMinute: 4.4,
     arriveEps: 0.05,
     socialRange: 1.6, // tiles between two neighbors for a social to start
+    levelTiles: 6, // free will counts another floor as this many tiles further away (the stairs)
     maxRepaths: 3,
   },
 

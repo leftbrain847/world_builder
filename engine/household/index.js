@@ -235,7 +235,7 @@ function bornPlace(world, nb) {
   if (crib) {
     const item = itemOf(world, crib);
     nb.crib = crib.id;
-    nb.pos = { x: crib.x + (crib.rot % 2 ? item.footprint[1] : item.footprint[0]) / 2, z: crib.z + (crib.rot % 2 ? item.footprint[0] : item.footprint[1]) / 2, level: 0 };
+    nb.pos = { x: crib.x + (crib.rot % 2 ? item.footprint[1] : item.footprint[0]) / 2, z: crib.z + (crib.rot % 2 ? item.footprint[0] : item.footprint[1]) / 2, level: crib.level || 0 };
   }
 }
 

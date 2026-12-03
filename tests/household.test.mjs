@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { testWorld, GAME, CAREERS, FAMILY } from './household_game.mjs';
+import { testWorld, GAME, CAREERS, FAMILY, CATALOG } from './household_game.mjs';
 import {
   step, save, load, enqueue, cancel, interactionsFor, objectsOn, itemOf, relationshipOf, careerOf, clockOf, lifeStageInfo, SIM, setGame,
   nextShift, sendHome, arriveVisitor,
@@ -285,4 +285,37 @@ test('goals already met when a household is made count as done, without points o
   const [ash, bo, cy] = ids.map((id) => world.neighbors[id]);
   for (const p of [ash, bo]) { assert.ok(p.milestones.includes(1)); assert.equal(p.points, 0); }
   assert.ok(!cy.milestones.includes(1));
+});
+
+test('two floors: the only bed is upstairs; they climb the stairs (rise in between) and sleep on level 1', async () => {
+  const hh = await import('../engine/household/index.js');
+  // an open two-floor lot; the stub pathfinder knows one flight of stairs, foot at (12, 10) on 0, top at (12, 6) on 1
+  const pathfinder = (world, lotId, level, from, to, toLevel = level) => {
+    if (toLevel === level) return [{ x: to.x, z: to.z }];
+    const [foot, top] = level === 0 ? [{ x: 12, z: 10 }, { x: 12, z: 6 }] : [{ x: 12, z: 6 }, { x: 12, z: 10 }];
+    return [{ ...foot, level }, { ...top, level: toLevel, stairs: true }, { x: to.x, z: to.z, level: toLevel }];
+  };
+  const world = hh.createWorld({ seed: 9, game: GAME, catalog: CATALOG, townies: 0, pathfinder });
+  const lot = { id: LOT, w: 14, d: 12, entry: { x: 7.5, z: 11.5 }, levels: [{ walls: [], openings: [] }, { walls: [], openings: [] }],
+    objects: [{ item: 'cot', x: 3, z: 2, rot: 0, level: 1 }, { item: 'cupboard', x: 6, z: 9, rot: 0 }] };
+  const hid = hh.addHousehold(world, { name: 'Reed', funds: 5000, members: [{ ...FAMILY[1], career: null }], lot });
+  const bo = world.neighbors[world.households[hid].members[0]];
+  assert.equal(bo.pos.level || 0, 0);
+  step(world, (22 * 60 - (world.t % 1440) + 1440) % 1440);
+  fill(bo, 95); bo.needs.energy = 15; bo.action = null; bo.queue = []; bo.thinkAt = 0;
+  bo.pos = { x: 7.5, z: 10.5, level: 0 }; bo.path = [];
+  let rose = false;
+  for (let i = 0; i < 400 && !(bo.action?.base === 'sleep' && bo.action.phase === 'do'); i++) {
+    step(world, SIM.tickMinutes);
+    if (bo.pos.rise > 0 && bo.pos.rise < 1) rose = true;
+  }
+  assert.equal(bo.action?.base, 'sleep');
+  assert.equal(bo.pos.level, 1);
+  assert.ok(rose, 'pos.rise climbs between the floors');
+  // and back down for a snack in the morning
+  step(world, 9 * 60);
+  fill(bo, 95); bo.needs.hunger = 5; bo.action = null; bo.queue = []; bo.thinkAt = 0;
+  for (let i = 0; i < 400 && bo.action?.base !== 'snack'; i++) step(world, SIM.tickMinutes);
+  for (let i = 0; i < 400 && bo.pos.level !== 0; i++) step(world, SIM.tickMinutes);
+  assert.equal(bo.pos.level, 0);
 });

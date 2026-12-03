@@ -193,6 +193,7 @@ function nextStage(world, nb) {
   st.spotId = dest.spotId || null;
   if (st.obj && dest.spotId) reserve(world.objects[st.obj], dest.spotId, nb.id);
   const path = pathBetween(world, nb.at, nb.pos.level || 0, nb.pos, dest.goal);
+  nb.climb = null;
   if (!path) {
     release(world, nb.id);
     const order = { by: act.by, label: act.label, id: act.id };
@@ -201,17 +202,22 @@ function nextStage(world, nb) {
     return false;
   }
   nb.path = path;
-  if (dist(nb.pos, dest.goal) < SIM.move.arriveEps || !path.length) arrive(world, nb);
+  if ((dist(nb.pos, dest.goal) < SIM.move.arriveEps && sameLevel(nb.pos, dest.goal)) || !path.length) arrive(world, nb);
   else { act.phase = 'walk'; act.anim = st.run ? 'run' : 'walk'; }
   return true;
 }
 
-// where a stage happens: { goal: {x,z}, face, spotId }
+const levelOf = (p, dflt = 0) => p?.level ?? dflt;
+const sameLevel = (a, b) => levelOf(a) === levelOf(b, levelOf(a));
+
+// where a stage happens: { goal: {x, z, level}, face, spotId }
 function resolveStage(world, nb, st) {
-  if (st.here) return { goal: { x: nb.pos.x, z: nb.pos.z }, face: nb.facing };
+  const here = nb.pos.level || 0;
+  if (st.here) return { goal: { x: nb.pos.x, z: nb.pos.z, level: here }, face: nb.facing };
   if (st.pt) {
-    const p = nearestOpen(world, nb.at, nb.pos.level || 0, st.pt);
-    return { goal: { x: st.pt.x, z: st.pt.z, ...(gridOpen(world, nb, st.pt) ? {} : p) }, face: nb.facing };
+    const level = levelOf(st.pt, here);
+    const p = nearestOpen(world, nb.at, level, st.pt);
+    return { goal: { x: st.pt.x, z: st.pt.z, ...(gridOpen(world, nb, { ...st.pt, level }) ? {} : p), level }, face: nb.facing };
   }
   if (st.neighbor) {
     const other = world.neighbors[st.neighbor];
@@ -232,27 +238,29 @@ function resolveStage(world, nb, st) {
       if (!u || u === nb.id || !world.neighbors[u]?.action) spot = { id: '_front', x: w / 2, z: d + 0.45 };
     }
     if (!spot) return null;
-    let goal = spotPoint(obj, item, spot);
+    const level = obj.level || 0;
+    let goal = { ...spotPoint(obj, item, spot), level };
     if (st.standOff) {
       const c = centerOf(obj, item);
       const dx = goal.x - c.x, dz = goal.z - c.z;
       const len = Math.hypot(dx, dz) || 1;
-      goal = { x: c.x + (dx / len) * (len + st.standOff - 0.45), z: c.z + (dz / len) * (len + st.standOff - 0.45) };
-      if (!gridOpen(world, nb, goal)) goal = spotPoint(obj, item, spot);
+      goal = { x: c.x + (dx / len) * (len + st.standOff - 0.45), z: c.z + (dz / len) * (len + st.standOff - 0.45), level };
+      if (!gridOpen(world, nb, goal)) goal = { ...spotPoint(obj, item, spot), level };
     }
     const face = st.face ? angleTo(goal, st.face) : st.standOff ? angleTo(goal, centerOf(obj, item)) : spotFacing(obj, item, spot);
     return { goal, face, spotId: spot.id };
   }
-  return { goal: { x: nb.pos.x, z: nb.pos.z }, face: nb.facing };
+  return { goal: { x: nb.pos.x, z: nb.pos.z, level: here }, face: nb.facing };
 }
 
 function gridOpen(world, nb, p) {
-  const g = gridFor(world, nb.at, nb.pos.level || 0);
+  const g = gridFor(world, nb.at, levelOf(p, nb.pos.level || 0));
   return g.passable(Math.floor(p.x), Math.floor(p.z));
 }
 
 function besideNeighbor(world, nb, other) {
-  const g = gridFor(world, nb.at, nb.pos.level || 0);
+  const level = other.pos.level || 0;
+  const g = gridFor(world, nb.at, level);
   const ox = Math.floor(other.pos.x), oz = Math.floor(other.pos.z);
   let best = null;
   for (let dx = -1; dx <= 1; dx++) for (let dz = -1; dz <= 1; dz++) {
@@ -260,17 +268,19 @@ function besideNeighbor(world, nb, other) {
     const x = ox + dx, z = oz + dz;
     if (!g.passable(x, z) || !g.canStep(ox, oz, x, oz) && dx && !dz) continue;
     if (presentOn(world, nb.at).some((n) => n.id !== nb.id && n.id !== other.id && Math.floor(n.pos.x) === x && Math.floor(n.pos.z) === z && !n.path.length)) continue;
-    const p = { x: x + 0.5, z: z + 0.5 };
+    const p = { x: x + 0.5, z: z + 0.5, level };
     const d = dist(p, nb.pos) + (dx && dz ? 0.6 : 0);
     if (!best || d < best.d) best = { p, d };
   }
-  return best ? best.p : nearestOpen(world, nb.at, nb.pos.level || 0, other.pos);
+  return best ? best.p : { ...nearestOpen(world, nb.at, level, other.pos), level };
 }
 
 function arrive(world, nb) {
   const act = nb.action;
   const st = act.stages[act.stage];
   nb.pos.x = st.goal.x; nb.pos.z = st.goal.z;
+  if (st.goal.level != null) nb.pos.level = st.goal.level;
+  delete nb.pos.rise; nb.climb = null;
   nb.path = [];
   if (st.neighbor) {
     const other = world.neighbors[st.neighbor];
@@ -307,13 +317,16 @@ function walkTick(world, nb, dt) {
   if (st.neighbor) {
     const other = world.neighbors[st.neighbor];
     if (!other || other.at !== nb.at || other.away) { endAction(world, nb, 'gone'); return; }
-    if (dist(other.pos, st.goal) > 1.8) {
+    if (dist(other.pos, st.goal) > 1.8 || !sameLevel(other.pos, st.goal)) {
       if (++act.repaths > 12) { endAction(world, nb, 'lost'); return; }
       st.goal = besideNeighbor(world, nb, other);
       nb.path = pathBetween(world, nb.at, nb.pos.level || 0, nb.pos, st.goal) || [];
+      nb.climb = null; delete nb.pos.rise;
       if (!nb.path.length) { arrive(world, nb); return; }
     }
-    if (dist(nb.pos, other.pos) <= SIM.move.socialRange && nb.path.length <= 1) { st.goal = { x: nb.pos.x, z: nb.pos.z }; arrive(world, nb); return; }
+    if (dist(nb.pos, other.pos) <= SIM.move.socialRange && sameLevel(nb.pos, other.pos) && nb.path.length <= 1) {
+      st.goal = { x: nb.pos.x, z: nb.pos.z, level: nb.pos.level || 0 }; arrive(world, nb); return;
+    }
   }
   const speed = st.run ? SIM.move.runTilesPerMinute : SIM.move.walkTilesPerMinute;
   let budget = speed * dt * (nb.age === 'elder' ? 0.85 : nb.age === 'child' ? 0.9 : 1);
@@ -321,9 +334,17 @@ function walkTick(world, nb, dt) {
     const p = nb.path[0];
     const dx = p.x - nb.pos.x, dz = p.z - nb.pos.z;
     const d = Math.hypot(dx, dz);
+    const up = p.level != null && p.level !== (nb.pos.level || 0);
+    // a flight of stairs: the level changes at its end; pos.rise (fraction of a level) says how far up they are
+    if (up && !nb.climb) nb.climb = { len: Math.max(d, 1e-6), to: p.level };
     if (d > 1e-6) nb.facing = Math.atan2(dx, dz);
-    if (d <= budget) { nb.pos.x = p.x; nb.pos.z = p.z; budget -= d; nb.path.shift(); }
-    else { nb.pos.x += (dx / d) * budget; nb.pos.z += (dz / d) * budget; budget = 0; }
+    if (d <= budget) {
+      nb.pos.x = p.x; nb.pos.z = p.z; budget -= d; nb.path.shift();
+      if (up) { nb.pos.level = p.level; delete nb.pos.rise; nb.climb = null; }
+    } else {
+      nb.pos.x += (dx / d) * budget; nb.pos.z += (dz / d) * budget; budget = 0;
+      if (up) nb.pos.rise = (1 - Math.hypot(p.x - nb.pos.x, p.z - nb.pos.z) / nb.climb.len) * (p.level - (nb.pos.level || 0));
+    }
   }
   if (!nb.path.length) arrive(world, nb);
 }
