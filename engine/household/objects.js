@@ -3,6 +3,7 @@ import { itemOf, objectsOn } from './world.js';
 import { GAME } from './game.js';
 import { spotsOf, spotPoint, centerOf, spotIsOn } from './grid.js';
 import { dist, clamp } from './util.js';
+import { SIM } from './config.js';
 
 // What kind of thing an item is: its catalog tags, plus the game's rules (game.kinds):
 //   { byId: [[kind, RegExp on item id]], implies: { kind: [kinds it also is] }, byCategory: [categories that are kinds] }
