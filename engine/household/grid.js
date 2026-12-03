@@ -215,12 +215,12 @@ export function pathBetween(world, lotId, level, from, to) {
   let lv = level, run = [{ ...ft, level }];
   for (const c of cells) {
     const cl = c.level ?? lv;
-    if (cl !== lv) { runs.push(run); run = [run[run.length - 1]]; lv = cl; }
+    if (cl !== lv) { runs.push(run); run = []; lv = cl; }
     run.push({ ...c, level: cl });
   }
   runs.push(run);
   const out = [];
-  for (const r of runs) out.push(...simplifyPath(r).slice(1));
+  runs.forEach((r, i) => out.push(...simplifyPath(r).slice(i ? 0 : 1))); // each floor's first cell (the stairs) stays
   const pts = out.map((c) => ({ x: c.x + 0.5, z: c.z + 0.5, level: c.level, ...(c.stairs ? { stairs: true } : {}) }));
   if (pts.length && (pts[pts.length - 1].level === toLevel)) pts.pop();
   pts.push({ x: to.x, z: to.z, level: toLevel });

@@ -319,3 +319,19 @@ test('two floors: the only bed is upstairs; they climb the stairs (rise in betwe
   for (let i = 0; i < 400 && bo.pos.level !== 0; i++) step(world, SIM.tickMinutes);
   assert.equal(bo.pos.level, 0);
 });
+
+test('elders made without a job start retired on a pension, unless the game says otherwise', async () => {
+  const members = [
+    { first: 'Ash', last: 'Reed', age: 'elder', gender: 'f' },
+    { first: 'Bo', last: 'Reed', age: 'elder', gender: 'm', retired: false },
+    { first: 'Cy', last: 'Reed', age: 'elder', gender: 'f', retired: { pension: 25 } },
+    { first: 'Di', last: 'Reed', age: 'elder', gender: 'm', career: { id: 'office', level: 2 } },
+    { first: 'Ed', last: 'Reed', age: 'adult', gender: 'm' },
+  ];
+  const { who } = await testWorld({ seed: 2, members, townies: 0 });
+  assert.deepEqual(who('Ash').retired, { pension: SIM.life.startPension });
+  assert.ok(!who('Bo').retired);
+  assert.deepEqual(who('Cy').retired, { pension: 25 });
+  assert.ok(!who('Di').retired && who('Di').career?.level === 2);
+  assert.ok(!who('Ed').retired && !who('Ed').career);
+});

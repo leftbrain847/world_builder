@@ -164,6 +164,9 @@ export function makeNeighbor(world, init = {}, householdId = null) {
     thinkAt: 0, idleSince: 0, lastWarn: {},
   };
   if (init.career) nb.career = { id: init.career.id || init.career, level: init.career.level || 1, performance: 0, daysWorked: 0, lastPay: 0 };
+  else if (age === 'elder' && init.retired !== false && (init.retired || SIM.life.eldersStartRetired)) {
+    nb.retired = { pension: init.retired?.pension ?? SIM.life.startPension };
+  }
   world.neighbors[nb.id] = nb;
   return nb;
 }
