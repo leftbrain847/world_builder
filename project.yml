@@ -5,4 +5,4 @@ what: "Living-world mold + Boomtown 1924: ~60 people with 8 skill trees who leve
 next: "Play 15 min cold as one nobody and note the first moment you wanted to stop; tune that. Then the AI dialogue layer for moments, or a second lens on the mold"
 active: true          # true pulls this repo's tasks into J's queue
 public: true          # informational; each sprint day's snapshot decides publishing
-settings_done: false  # J sets the repo settings listed in CLAUDE.md, then this flips to true
+settings_done: true   # J set the repo settings listed in CLAUDE.md (2026-12-03)
