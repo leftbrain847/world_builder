@@ -3,6 +3,7 @@ import { itemOf, objectsOn } from './world.js';
 import { GAME } from './game.js';
 import { spotsOf, spotPoint, centerOf, spotIsOn } from './grid.js';
 import { dist, clamp } from './util.js';
+import { SIM } from './config.js';
 
 // What kind of thing an item is: its catalog tags, plus the game's rules (game.kinds):
 //   { byId: [[kind, RegExp on item id]], implies: { kind: [kinds it also is] }, byCategory: [categories that are kinds] }
@@ -60,12 +61,12 @@ export function release(world, nid) {
 // nearest object on the neighbor's current lot passing pred(obj, item); optionally needing a free spot
 export function nearest(world, nb, pred, { free = false, from = nb.pos, spotFilter, maxDist = Infinity } = {}) {
   let best = null;
+  const fromLevel = from.level ?? nb.pos.level ?? 0;
   for (const o of objectsOn(world, nb.at)) {
-    if ((o.level || 0) !== (nb.pos.level || 0)) continue;
     const item = itemOf(world, o);
     if (!item || !pred(o, item)) continue;
     if (free && !freeSpots(world, o, nb.id, spotFilter).length) continue;
-    const d = dist(from, centerOf(o, item));
+    const d = dist(from, centerOf(o, item)) + Math.abs((o.level || 0) - fromLevel) * SIM.move.levelTiles;
     if (d <= maxDist && (!best || d < best.d)) best = { obj: o, item, d };
   }
   return best;
@@ -89,7 +90,9 @@ export function closestSpot(world, obj, nid, from, filter) {
 // seats (chairs, sofas) near a point, each with a free seat spot
 export function seatsNear(world, nb, center, radius, extra = () => true) {
   const out = [];
+  const level = center.level ?? nb.pos.level ?? 0;
   for (const o of objectsOn(world, nb.at)) {
+    if ((o.level || 0) !== level) continue; // a chair upstairs is not "near" the table below it
     const item = itemOf(world, o);
     if (!item || !isSeat(item) || !working(o) || !extra(o, item)) continue;
     const c = centerOf(o, item);

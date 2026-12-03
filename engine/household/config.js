@@ -71,6 +71,7 @@ export const SIM = {
     runTilesPerMinute: 4.4,
     arriveEps: 0.05,
     socialRange: 1.6, // tiles between two neighbors for a social to start
+    levelTiles: 6, // free will counts another floor as this many tiles further away (the stairs)
     maxRepaths: 3,
   },
 
@@ -155,6 +156,10 @@ export const SIM = {
     passChancePerDay: 0.3,
     grievingDays: 3,
     pensionShare: 0.5, // retired elders get this share of their last daily pay
+    // an elder made without a career starts retired (no job hunting) on this pension a day; a game says otherwise per
+    // person with retired: false (looks for work) or retired: { pension }, or for everyone with eldersStartRetired: false
+    eldersStartRetired: true,
+    startPension: 60,
   },
 
   careers: {

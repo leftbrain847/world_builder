@@ -69,6 +69,10 @@ server.listen(0, '127.0.0.1', async () => {
   const snap = async (label) => { const heap = await heapNow(); const s = { ...(await p.evaluate(() => ({ ...window.__gpu, canv: document.querySelectorAll('canvas').length, c2d: window.__canvas ? window.__canvas() : { mb: 0, n: 0 } }))), heap };
     console.log(`${label.padEnd(28)} gpu ${MB(s.tex + s.buf).padStart(5)} MB (tex ${MB(s.tex)}, buf ${MB(s.buf)})  peak ${MB(s.peak)}  heap ${MB(s.heap)} MB  contexts ${s.ctx}  2d canvases ${s.c2d.n} = ${s.c2d.mb.toFixed(0)} MB`); if (s.c2d.mb > CANVAS_MB) errs.push(`${label}: 2D canvases hold ${s.c2d.mb.toFixed(0)} MB (budget ${CANVAS_MB} MB; iOS caps canvas memory)`); return s; };
   const waitStreet = () => p.waitForFunction(() => document.getElementById('streetwait')?.hidden === true, null, { timeout: 300000 });
+  // GPU memory stops moving (textures and buffers uploaded) before a reading that counts
+  const settle = async () => { let last = -1, t0 = Date.now(); for (;;) { await p.waitForTimeout(WALK.settleMs); const g = await p.evaluate(() => (window.__gpu.tex + window.__gpu.buf) / 1048576); if (Math.abs(g - last) < WALK.settleMb || Date.now() - t0 > WALK.settleMaxMs) return; last = g; } };
+  // every townsperson model asked for has loaded and its far poses are baked (the crowd's pending count is 0)
+  const loaded = async () => { const t0 = Date.now(); let c; while (((c = await p.evaluate(() => window.__wb.street.debug.crowd?.() ?? {})).pending ?? 0) > 0 && Date.now() - t0 < WALK.loadMaxMs) await p.waitForTimeout(1000); return c; };
   let peak = 0;
   try {
     await p.goto(`http://127.0.0.1:${server.address().port}/${ID}/`); await p.waitForTimeout(800);
@@ -93,23 +97,28 @@ server.listen(0, '127.0.0.1', async () => {
     }
     // the character designer opened from the street and closed again, DESIGNS times (the first a warm-up): its stage, its
     // own WebGL context and the shaped model are freed on close (the morph library stays cached: loaded once)
+    // the street keeps filling in (townsperson models, their textures and far poses) on a slow machine like CI's; that is
+    // the street's warm-up, not the designer's, so the town is paused and its uploads settle before every designer reading
     if (MEM.designs > 0) {
-      let d0 = null, ctx0 = null;
+      let d0 = null, ctx0 = null; const speed0 = await p.evaluate(() => document.querySelector('.speeds button.on')?.dataset.s ?? null);
+      await p.evaluate(() => document.querySelector('.speeds button[data-s="0"]')?.click()); await loaded(); await settle();
       for (let c = 0; c < MEM.designs; c++) {
         await p.evaluate(() => { const id = window.__wb.world.beings.find((x) => !x.gone && x.age > 25).id; window.__wb.design(id); });
         const ok = await p.waitForFunction(() => window.__wb.designer?.state().loaded, null, { timeout: MEM.designWaitMs }).then(() => true, () => false);
         if (!ok) errs.push(`designer cycle ${c + 1}: the figure did not load`);
         await p.evaluate((c) => { const d = window.__wb.designer; d?.set('height', 0.4 + 0.3 * c); d?.set('b_head', 1.2); d?.set('ear_elf', 1.5); }, c); await p.waitForTimeout(MEM.designStayMs);
         await snap(`designer ${c + 1} open`);
-        await p.evaluate(() => window.__wb.designer?.close()); await p.waitForTimeout(2500);
+        await p.evaluate(() => window.__wb.designer?.close()); await p.waitForTimeout(2500); await loaded(); await settle();
         const o2 = await snap(`designer ${c + 1} closed`);
-        if (c === MEM.warmRooms) { d0 = o2; ctx0 = o2.canv; } else if (c > MEM.warmRooms) {
+        if (c === MEM.warmRooms) { d0 = o2; d0.seq = await p.evaluate(() => window.__gpuSeq()); ctx0 = o2.canv; } else if (c > MEM.warmRooms) {
           const g = (o2.heap - d0.heap) / 1048576; console.log(`heap growth over ${c - MEM.warmRooms} more designer visits: ${g.toFixed(1)} MB`);
           if (g > MEM.designLeakMb) errs.push(`heap grew ${g.toFixed(1)} MB over designer visits (leak)`);
-          const gg = (o2.tex + o2.buf - d0.tex - d0.buf) / 1048576; if (gg > MEM.designGpuMb) errs.push(`GPU memory grew ${gg.toFixed(1)} MB over designer visits`);
+          const gg = (o2.tex + o2.buf - d0.tex - d0.buf) / 1048576; if (gg > MEM.designGpuMb) { errs.push(`GPU memory grew ${gg.toFixed(1)} MB over designer visits (limit ${MEM.designGpuMb} MB)`);
+            for (const r of await p.evaluate(gpuCensus, d0.seq)) console.log(`  new since designer warm-up and alive: ${r.key.padEnd(40)} x${String(r.n).padStart(3)}  ${r.mb.toFixed(2)} MB`); }
           if (o2.canv > ctx0) errs.push(`designer visits left ${o2.canv - ctx0} canvases in the page`);
         }
       }
+      if (speed0 != null) await p.evaluate((v) => document.querySelector(`.speeds button[data-s="${v}"]`)?.click(), speed0);
     }
     // the Explore ghost through the diner's front wall into its room and back out: built on the way in, freed on the way out
     if (MEM.ghosts > 0) {
@@ -175,10 +184,6 @@ server.listen(0, '127.0.0.1', async () => {
         if (r.room) errs.push(`walk spot ${q.i + 1}: the camera is inside ${r.room}, not on the street`);
         console.log(`  spot ${String(q.i + 1).padStart(2)} (${q.x.toFixed(0)}, ${q.z.toFixed(0)})${q.warm ? ' warm-up' : ''}  rigs in scene ${r.inScene}${r.limit ? `, ${r.live} live / pool ${r.limit}, made ${r.made}, dropped ${r.dropped}, reused ${r.reused}, cloned materials ${r.materials}, models ${r.models}, pending ${r.pending}` : ' (no crowd counter)'}${r.room ? `  INSIDE ${r.room}` : ''}`);
       };
-      // GPU memory stops moving (textures and buffers uploaded) before a reading that counts
-      const settle = async () => { let last = -1, t0 = Date.now(); for (;;) { await p.waitForTimeout(WALK.settleMs); const g = await p.evaluate(() => (window.__gpu.tex + window.__gpu.buf) / 1048576); if (Math.abs(g - last) < WALK.settleMb || Date.now() - t0 > WALK.settleMaxMs) return; last = g; } };
-      // every townsperson model asked for has loaded and its far poses are baked (the crowd's pending count is 0)
-      const loaded = async () => { const t0 = Date.now(); let c; while (((c = await p.evaluate(() => window.__wb.street.debug.crowd?.() ?? {})).pending ?? 0) > 0 && Date.now() - t0 < WALK.loadMaxMs) await p.waitForTimeout(1000); return c; };
       const gpuNow = async () => { const g = await p.evaluate(() => ({ mb: (window.__gpu.tex + window.__gpu.buf) / 1048576, seq: window.__gpuSeq() })); return { ...g, models: (await loaded()).models }; };
       // warm-up: alternating passes until one uploads (almost) nothing new. A model that lands late (a slow machine: CI)
       // is first drawn near on the pass after it lands, and its textures and far poses go up then, once; those are shared
@@ -237,7 +242,9 @@ server.listen(0, '127.0.0.1', async () => {
   } catch (err) { errs.push('test: ' + err.message.slice(0, 200)); }
   await b.close(); server.close();
   if (errs.length) console.log('errors:\n' + errs.slice(0, 8).join('\n'));
-  const ok = !errs.length && (!BUDGET || peak / 1048576 <= BUDGET);
-  console.log(ok ? `PASS peak ${(peak / 1048576).toFixed(0)} MB${BUDGET ? ' <= ' + BUDGET : ''}` : `FAIL peak ${(peak / 1048576).toFixed(0)} MB${BUDGET ? ' > ' + BUDGET + ' MB budget' : ''}`);
+  // the last line names the real reason: the errors above, the peak over the budget, or both
+  const pk = (peak / 1048576).toFixed(0), over = BUDGET && peak / 1048576 > BUDGET, ok = !errs.length && !over;
+  const why = [errs.length ? `${errs.length} error${errs.length > 1 ? 's' : ''} (first: ${errs[0]})` : '', over ? `peak ${pk} MB > ${BUDGET} MB budget` : ''].filter(Boolean).join('; ');
+  console.log(ok ? `PASS peak ${pk} MB${BUDGET ? ' <= ' + BUDGET : ''}` : `FAIL ${why}${over ? '' : ` (peak ${pk} MB${BUDGET ? ', within the ' + BUDGET + ' MB budget' : ''})`}`);
   process.exit(ok ? 0 : 1);
 });

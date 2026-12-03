@@ -38,7 +38,7 @@ export function tilesOf(obj, item) {
 
 export function centerOf(obj, item) {
   const f = footprintOf(obj, item);
-  return { x: f.x0 + f.w / 2, z: f.z0 + f.d / 2 };
+  return { x: f.x0 + f.w / 2, z: f.z0 + f.d / 2, level: obj.level || 0 };
 }
 
 // local (rot 0) point -> lot coordinates
@@ -195,21 +195,35 @@ function externalPath(world, pf, lotId, level, from, to) {
   return null;
 }
 
-// Path from a lot point to a lot point: [{x, z}] of points to walk through (tile centres, then the exact goal).
-// Returns null when unreachable.
+// Path from a lot point to a lot point: [{x, z, level}] of points to walk through (tile centres, then the exact
+// goal). to.level (default: the same level) may be another floor: only a pathfinder function knows the stairs, so
+// it is asked with a sixth argument, toLevel, and answers cells that carry their level (and stairs: true on the
+// flight). Returns null when unreachable.
 export function pathBetween(world, lotId, level, from, to) {
+  const toLevel = to.level ?? level;
   const ft = { x: Math.floor(from.x), z: Math.floor(from.z) };
   const tt = { x: Math.floor(to.x), z: Math.floor(to.z) };
   const pf = env(world).pathfinder;
   let cells;
-  if (pf && typeof pf === 'function') cells = pf(world, lotId, level, ft, tt);
+  if (toLevel !== level) cells = typeof pf === 'function' ? pf(world, lotId, level, ft, tt, toLevel) : null;
+  else if (pf && typeof pf === 'function') cells = pf(world, lotId, level, ft, tt);
   else if (pf && pf.walkGrid && pf.findPath) cells = externalPath(world, pf, lotId, level, ft, tt);
   else cells = findPathGrid(gridFor(world, lotId, level), ft, tt);
   if (!cells) return null;
-  cells = simplifyPath([ft, ...cells]).slice(1);
-  const pts = cells.map((c) => ({ x: c.x + 0.5, z: c.z + 0.5 }));
-  if (pts.length) pts.pop();
-  pts.push({ x: to.x, z: to.z });
+  // straighten each floor's stretch on its own, so the stairs stay in the path
+  const runs = [];
+  let lv = level, run = [{ ...ft, level }];
+  for (const c of cells) {
+    const cl = c.level ?? lv;
+    if (cl !== lv) { runs.push(run); run = []; lv = cl; }
+    run.push({ ...c, level: cl });
+  }
+  runs.push(run);
+  const out = [];
+  runs.forEach((r, i) => out.push(...simplifyPath(r).slice(i ? 0 : 1))); // each floor's first cell (the stairs) stays
+  const pts = out.map((c) => ({ x: c.x + 0.5, z: c.z + 0.5, level: c.level, ...(c.stairs ? { stairs: true } : {}) }));
+  if (pts.length && (pts[pts.length - 1].level === toLevel)) pts.pop();
+  pts.push({ x: to.x, z: to.z, level: toLevel });
   return pts;
 }
 

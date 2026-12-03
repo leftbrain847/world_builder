@@ -136,10 +136,9 @@ function candidates(world, nb, lotObjs) {
 
   // objects
   for (const o of lotObjs) {
-    if ((o.level || 0) !== (nb.pos.level || 0)) continue;
     const item = itemOf(world, o);
     if (!item) continue;
-    const d = dist(nb.pos, centerOf(o, item));
+    const d = dist(nb.pos, centerOf(o, item)) + Math.abs((o.level || 0) - (nb.pos.level || 0)) * SIM.move.levelTiles;
     const ids = new Set(item.interactions || []);
     for (const def of Object.values(INTERACTIONS)) if (def.implicit && def.applies?.(o, world)) ids.add(def.id);
     const anyFree = freeSpots(world, o, nb.id).length > 0;
@@ -205,13 +204,13 @@ function idleOrder(world, nb) {
   const [lo, hi] = A.idleMinutes;
   const dur = randRange(world, lo, hi);
   if (rand(world) < 0.5 && nb.at) {
-    const target = { x: nb.pos.x + randRange(world, -4, 4), z: nb.pos.z + randRange(world, -4, 4) };
+    const target = { x: nb.pos.x + randRange(world, -4, 4), z: nb.pos.z + randRange(world, -4, 4), level: nb.pos.level || 0 };
     const lot = world.lots[nb.at];
     target.x = Math.max(0.5, Math.min(lot.w - 0.5, target.x));
     target.z = Math.max(0.5, Math.min(lot.d - 0.5, target.z));
     const others = presentOn(world, nb.at).filter((n) => n.id !== nb.id);
     const pt = nearestOpen(world, nb.at, nb.pos.level || 0, target, (x, z) => others.some((n) => Math.floor(n.pos.x) === x && Math.floor(n.pos.z) === z));
-    return makeOrder(world, nb, 'wander', { kind: 'self' }, 'auto', { pt, dur, anim: pickIdleAnim(world, nb) });
+    return makeOrder(world, nb, 'wander', { kind: 'self' }, 'auto', { pt: { ...pt, level: nb.pos.level || 0 }, dur, anim: pickIdleAnim(world, nb) });
   }
   return makeOrder(world, nb, 'idle', { kind: 'self' }, 'auto', { dur, anim: pickIdleAnim(world, nb) });
 }
@@ -229,7 +228,7 @@ function panicOrder(world, nb, fire) {
   const lot = world.lots[nb.at];
   away.x = Math.max(0.5, Math.min(lot.w - 0.5, away.x));
   away.z = Math.max(0.5, Math.min(lot.d - 0.5, away.z));
-  return makeOrder(world, nb, 'panic', { kind: 'self' }, 'auto', { pt: nearestOpen(world, nb.at, nb.pos.level || 0, away) });
+  return makeOrder(world, nb, 'panic', { kind: 'self' }, 'auto', { pt: { ...nearestOpen(world, nb.at, nb.pos.level || 0, away), level: nb.pos.level || 0 } });
 }
 
 export { labelOf, isKind };
