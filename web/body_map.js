@@ -143,7 +143,7 @@ export function blend(w, active, dt, C = BODY) {
   const k = C.blend > 0 ? dt / C.blend : 1;
   for (const l of active) if (!w.has(l)) w.set(l, 0);
   for (const [l, v] of w) {
-    const want = active.includes(l) ? 1 : 0, n = want > v ? Math.min(1, v + k) : Math.max(0, v - k);
+    const want = active.includes(l) ? 1 : 0, n = want > v ? Math.min(1, v + k) : want < v ? Math.max(0, v - k) : v; // at its target: stays (a held layer at 1 used to drop by k every other frame)
     if (n === 0 && !want) w.delete(l); else w.set(l, n);
   }
   return w;

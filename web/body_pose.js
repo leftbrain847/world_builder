@@ -25,7 +25,7 @@ export const POSE = {
 };
 
 // small shared props for the hands
-const PROPS = (() => {
+const SHARED_PROPS = (() => { // every crowd's props (each crowd adds its own: createBodies' extend)
   const m = (c, r = 0.6) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
   const P = {
     cup: [new THREE.CylinderGeometry(0.038, 0.032, 0.095, 12), m(0xe9e2d2, 0.35), [0, -0.05, 0.03]],
@@ -41,14 +41,18 @@ const PROPS = (() => {
   for (const v of Object.values(P)) v[0].userData.shared = 1;
   return P;
 })();
-export const PROP_NAMES = Object.keys(PROPS);
+export const PROP_NAMES = Object.keys(SHARED_PROPS);
 
 const BONES = { hips: 'Hips', low: 'LowerBack', spine: 'Spine', chest: 'Spine1', neck: 'Neck', neck1: 'Neck1', head: 'Head',
   lu: 'LeftUpLeg', ll: 'LeftLeg', lf: 'LeftFoot', lt: 'LeftToeBase', ru: 'RightUpLeg', rl: 'RightLeg', rf: 'RightFoot', rt: 'RightToeBase',
   la: 'LeftArm', lfa: 'LeftForeArm', lh: 'LeftHand', lfi: 'LeftFingerBase', ra: 'RightArm', rfa: 'RightForeArm', rh: 'RightHand', rfi: 'RightFingerBase' };
 
 /** The layer machinery for one crowd. parent: the group the people stand in (props are drawn there). */
-export function createBodies(parent, C = BODY, P = POSE) {
+// extend(kit) -> { layers?: { name: fn(n, it, w, t) }, props?: { name: [geometry, material, offset | null, place?(m, n, it, kit)] } }
+// lets a game add layers and hand props in this module's own style (kit: aim, turn, ik, weighted, the body frame and
+// the bone lists) without forking it. With no extend, nothing changes.
+export function createBodies(parent, C = BODY, P = POSE, extend = null) {
+  let kit = null; // the tools extend() is handed (set below, once they exist)
   const v1 = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), dir = new THREE.Vector3();
   const qa = new THREE.Quaternion(), qb = new THREE.Quaternion(), qc = new THREE.Quaternion();
   const UP = new THREE.Vector3(0, 1, 0), DOWN = new THREE.Vector3(0, -1, 0);
@@ -359,6 +363,8 @@ export function createBodies(parent, C = BODY, P = POSE) {
   }
 
   // ---------- props in the hands
+  // this crowd's props are the shared ones plus any extend() adds
+  const PROPS = { ...SHARED_PROPS };
   function prop(n, name, on) {
     n.props ??= {};
     let m = n.props[name];
@@ -381,13 +387,18 @@ export function createBodies(parent, C = BODY, P = POSE) {
       m.position.copy(top).addScaledVector(d.normalize(), len / 2 - 0.1); m.quaternion.setFromUnitVectors(UP, d.clone().negate()); m.scale.set(it.sc, len, it.sc);
       m.bristles.position.copy(foot).addScaledVector(UP, 0.02); m.bristles.rotation.set(0, it.heading, 0); m.bristles.scale.setScalar(it.sc); return;
     }
-    const [, , off] = PROPS[want]; wp(b.rh, v1);
+    const [, , off, place] = PROPS[want]; if (place) { place(m, n, it, kit); return; } // a prop may place itself
+    wp(b.rh, v1);
     if (b.rfi) { wp(b.rfi, v2); v1.lerp(v2, 0.6); }
     m.position.copy(v1).addScaledVector(F, off[2] * it.sc).addScaledVector(UP, off[1] * it.sc).addScaledVector(R, off[0] * it.sc);
     m.rotation.set(0, it.heading, 0);
     if (want === 'cup') m.rotateOnWorldAxis(PITCH, -(n.cupTilt ?? 0) * 0.9);
     if (want === 'pan') { if (n.potAt) { m.bristles.position.copy(n.potAt).addScaledVector(UP, 0.04 * it.sc); m.bristles.scale.setScalar(it.sc); } else m.bristles.visible = false; }
   }
+
+  // a game's own layers, written with the same tools
+  kit = { aim, turn, ik, weighted, wp, surface, within, restPoint, F, R, PITCH, UP, DOWN, LEGS, ARMS, SPINE, HEAD, L, P, C };
+  if (extend) { const x = extend(kit) || {}; Object.assign(L, x.layers || {}); Object.assign(PROPS, x.props || {}); }
 
   const off = new THREE.Vector3();
   return {

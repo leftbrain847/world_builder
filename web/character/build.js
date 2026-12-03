@@ -50,11 +50,25 @@ const GARMENTS = ['suit', 'shirt', 'hat', 'shoes'];
 const WARDROBE = ['suit', 'shirt', 'hat', 'shoes', 'hair', 'brows', 'horns']; // slots a closet item can fill
 const slotOf = (m) => m.userData.slot ?? m.name;
 
+/**
+ * Give each skeleton under root its own inverse bind matrices. SkeletonUtils.clone hands every clone the source's
+ * Matrix4s, and shapeBones edits them in place: shaping one clone reshaped every other (stretched limbs in a crowd).
+ */
+export function ownInverses(root) {
+  const seen = new Set();
+  root.traverse((m) => { if (m.isSkinnedMesh && !seen.has(m.skeleton)) { seen.add(m.skeleton); m.skeleton.boneInverses = m.skeleton.boneInverses.map((x) => x.clone()); } });
+  return root;
+}
+
 // ---------------------------------------------------------------- data
+/** Cache a load's promise, but forget it if it fails, so the next call tries again (a cached rejection never recovered). */
+export function keep(map, key, make) {
+  if (!map.has(key)) { const p = make(); map.set(key, p); p.catch(() => { if (map.get(key) === p) map.delete(key); }); }
+  return map.get(key);
+}
 const files = new Map(); // url -> Promise<ArrayBuffer|object>
 function get(url, type = 'arraybuffer') {
-  if (!files.has(url)) files.set(url, new Promise((res, rej) => { const l = new THREE.FileLoader(); l.setResponseType(type); l.load(url, res, undefined, rej); }));
-  return files.get(url);
+  return keep(files, url, () => new Promise((res, rej) => { const l = new THREE.FileLoader(); l.setResponseType(type); l.load(url, res, undefined, rej); }));
 }
 /** Forget loaded data (the designer closed and nobody wears a design): it is reloaded when next needed. */
 export function dropData() {
@@ -87,8 +101,7 @@ export async function wardrobeOptions(base) {
   return { options, labels };
 }
 function loadDonor(base, person, lib) {
-  if (!donors.has(person)) donors.set(person, Promise.all([loadPersonModel(base, person), loadPerson(base, person)]).then(([g, data]) => ({ scene: g.scene, data, fit: fitOf(g.scene, data, lib) })));
-  return donors.get(person);
+  return keep(donors, person, () => Promise.all([loadPersonModel(base, person), loadPerson(base, person)]).then(([g, data]) => ({ scene: g.scene, data, fit: fitOf(g.scene, data, lib) })));
 }
 /** A loaded model's body on the base mesh (fit.js bodyFit), from its body's bind-space rest positions. */
 function fitOf(root, data, lib) {
@@ -104,7 +117,7 @@ function fitOf(root, data, lib) {
 let libP = null;
 /** The morph library: { targets: Map(name -> { idx: Uint16Array, d: Float32Array (metres) }), joints, count }. */
 export function loadLibrary(base) {
-  return libP ??= (async () => {
+  if (!libP) { const p = libP = (async () => {
     const g = await get(`${base}people/morphs.gltf`, 'json'), bin = await get(`${base}people/${g.buffers[0].uri}`);
     const ms = g.nodes[0].scale?.[0] ?? CHAR.morphScale, prim = g.meshes[0].primitives[0], ex = g.meshes[0].extras, targets = new Map();
     prim.targets.forEach((t, k) => {
@@ -118,14 +131,15 @@ export function loadLibrary(base) {
     const pa = g.accessors[prim.attributes.POSITION], pv = g.bufferViews[pa.bufferView], pq = new Int16Array(bin, pv.byteOffset || 0, pa.count * 3), canon = new Float32Array(pa.count * 3);
     for (let i = 0; i < canon.length; i++) canon[i] = (pq[i] / 32767) * ms;
     return { targets, joints: ex.joints || {}, count: ex.vertices, base: canon };
-  })();
+  })(); p.catch(() => { if (libP === p) libP = null; }); } // a failed load is tried again next time
+  return libP;
 }
 
 const persons = new Map();
 /** A packed person's designer data: meta (<name>.json) and each mesh's fit on the base mesh (<name>.map.bin: the
  * body's vertex, MakeHuman's three reference vertices and weights for everything fitted to it). */
 export function loadPerson(base, name) {
-  if (!persons.has(name)) persons.set(name, (async () => {
+  return keep(persons, name, async () => {
     const meta = await get(`${base}people/${name}.json`, 'json'), map = await get(`${base}people/${name}/${name}.map.bin`), meshes = {};
     for (const t of meta.map || []) {
       if (t.kind === 1) { meshes[t.mesh] = { kind: 1, idx: new Uint16Array(map, t.offset, t.count) }; continue; }
@@ -135,8 +149,7 @@ export function loadPerson(base, name) {
       meshes[t.mesh] = { kind: 3, k: 3, refs: new Uint16Array(map, t.offset, t.count * 3), w };
     }
     return { meta, meshes };
-  })());
-  return persons.get(name);
+  });
 }
 
 // ---------------------------------------------------------------- colour helpers
@@ -170,6 +183,7 @@ const isWhite = (hex) => /^#f{6}$/i.test(hex);
  */
 export function makeShaper(root, data, lib, o = {}) {
   root.updateMatrixWorld(true);
+  ownInverses(root);
   const base = o.base;
   const meshes = [];
   const fit = fitOf(root, data, lib); // the body on the base mesh, before anything is shaped (fit.js)
