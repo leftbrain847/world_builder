@@ -58,7 +58,15 @@ export function leftLot(world, nb, then) {
 
 // every tick for guests on the active lot
 export function visitorTick(world, nb) {
-  if (!nb.visit || nb.visit.leaving) return;
+  if (!nb.visit) return;
+  if (nb.visit.leaving) {
+    // the walk out was interrupted (a fire, a panic): head out again
+    if (nb.action?.base !== 'leave_lot' && !nb.queue.some((q) => q.base === 'leave_lot')) {
+      nb.visit.leaving = false;
+      sendHome(world, nb);
+    }
+    return;
+  }
   const tired = nb.needs.energy < 15 || nb.needs.hunger < 12 || nb.needs.bladder < 8;
   if (world.t >= nb.visit.until || tired) {
     emit(world, 'visitor_leaves', nb.id);

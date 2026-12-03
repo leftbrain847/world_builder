@@ -99,6 +99,15 @@ export function goalMet(world, nb, goal) {
   }
 }
 
+// a new person's milestones and wish that are already true (a parent's "have a child") are simply done
+export function settleAspiration(world, nb) {
+  const asp = ASPIRATIONS[nb.aspiration];
+  if (!asp || nb.npc) return;
+  asp.milestones.forEach((m, i) => { if (!nb.milestones.includes(i) && goalMet(world, nb, m.goal)) nb.milestones.push(i); });
+  const wish = asp.wishes.find((w) => w.id === nb.lifetimeWish);
+  if (wish && goalMet(world, nb, wish.goal)) nb.wishDone = true;
+}
+
 export function checkAspiration(world, nb) {
   if (nb.npc || nb.age === 'baby' || nb.deceased) return;
   const asp = ASPIRATIONS[nb.aspiration];
