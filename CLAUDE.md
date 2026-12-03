@@ -77,3 +77,4 @@ An app built on app_builder. The platform rules live in `platform/SPEC.md`: read
 - Tuning lives in `DEFAULT_TUNING` (engine) and the `CFG` block (web/app.js); change knobs there, not inline.
 - `npm test`, `npm run build`, `node tools/probe.mjs <seed> <days>` for a headless read of what happens.
 - System fonts only. Never Google Fonts or other external fonts.
+- `engine/household/` is the household engine (needs, free will, action queue, socials, careers, life stages) for games that vendor it. It must stay wordless and catalog-free: games pass `createWorld({ game, catalog })`, see `game.js`. It reuses `mold.js`'s rng and `skills.js`'s `xpForLevel`, so changing either changes its histories too. `engine/life.js` (Boomtown's generations) is not shared with it; `engine/household/life.js` says why.

@@ -38,6 +38,14 @@ Eight primitives in three groups. Everything else is a combination of them.
 - **Generations:** a game week is a year of age. Couples have children who inherit temperament and a head start in their parents' best skills; people die past a span drawn at birth and leave estates. When the person you run dies, carry on as someone in their family.
 - **Saves:** the whole world is saved next to the touch log for instant reloads; `web/save_shape.json` versions it and a test fails if the world's shape changes without a bump (`node tools/save_shape.mjs --write`).
 
+## The household engine
+
+`engine/household/` is a second, smaller-scale engine for dollhouse life sims: one home at a time, minute by minute. It is lens-agnostic like the mold, and uses the mold's seeded rng and its skill XP curve. Boomtown does not use it. It is there for games that vendor it, such as the life sim.
+
+- **What it does:** eight needs with decay by age, trait and activity. Moods come from needs plus moodlets. Free will scores what objects advertise against an urgency curve, distance, traits, boredom and a body-first gate, then picks among the top few with the seeded rng. It also covers the action queue (player orders first), grid A* paths through doors, the failure states (passing out, an accident leaving a puddle, a starving warning), relationship labels and life steps (partner, engaged, married, moving in, a baby), careers and school, bills, life stages with gentle passing, wants and aspirations, and versioned save/load.
+- **What the caller supplies (`createWorld({ game, catalog })`):** the interaction table, socials, traits, skills, moodlets, careers, goals, names, the words (`texts`), extra tuning and a few hooks. The full shape is in `engine/household/game.js`. Without a text table every event and label comes back as its key. Games write interactions against `engine/household/kit.js`.
+- **Test:** `node --test tests/household.test.mjs` runs it with the toy game in `tests/household_game.mjs`.
+
 ## Run
 ```
 npm ci
