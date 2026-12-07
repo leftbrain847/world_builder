@@ -4,6 +4,7 @@
 // sidewalk side, climbing a ladder (with a climb pose), walking a roof and climbing back down.
 // The street view calls: tap(ndc) before its own door/ground picking, walkTo(x, z) before its own, step(dt, eye) each
 // frame, camTarget() for the camera, dress(item, walker) for each person drawn.
+import './engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import * as THREE from 'three';
 import { createTownTraffic, laneNetworkSteps } from './town_traffic.js';
 import { placeLadders, CLIMB } from './town_ladders.js';

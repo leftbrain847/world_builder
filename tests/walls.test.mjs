@@ -1,6 +1,7 @@
 // Walls Up / Cutaway / Down (web/walls.js): which walls of a room drop for a camera, which buildings stand between the
 // camera and the person, which buildings open in Down (radius, hysteresis, budget), and that a room's place in the
 // street (interior_plan.roomPlacement) lies in its building's footprint and matches the Explore ghost's frame.
+import '../web/engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, step } from '../engine/mold.js';

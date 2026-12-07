@@ -64,10 +64,15 @@ export function faceNormals(P, I, out = new Float32Array(P.length)) {
  * surface turned: n = normalize(n_rest + (n'(morphed) - n'(rest))), with n' the unwelded face normals. Authored normals
  * (smooth across UV seams) are kept where nothing moves. A quantized geometry is first given float attributes.
  */
-export function bakeGeometry(geo, weights) {
+export function bakeGeometry(geo, weights, o = {}) {
   const sm = geo.userData.sparseMorphs; if (!sm) return false;
   const pos = floatAttr(geo, 'position'), nor = geo.attributes.normal && floatAttr(geo, 'normal');
   bakeMorphs(sm, weights, pos.array);
+  // o.blend: { weights, mask(x, y, z) -> 0..1 at a rest position }: a second set of weights where the mask says
+  if (o.blend) {
+    const B = bakeMorphs(sm, o.blend.weights), P = pos.array, R = sm.rest;
+    for (let i = 0; i < P.length; i += 3) { const t = o.blend.mask(R[i], R[i + 1], R[i + 2]); if (t > 0) { P[i] += (B[i] - P[i]) * t; P[i + 1] += (B[i + 1] - P[i + 1]) * t; P[i + 2] += (B[i + 2] - P[i + 2]) * t; } }
+  }
   pos.needsUpdate = true;
   if (nor && geo.index) {
     sm.restNormals ||= Float32Array.from(nor.array);

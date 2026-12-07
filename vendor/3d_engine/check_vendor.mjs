@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 export const VENDOR = {
   folder: 'vendor/3d_engine', // default place in a game repo
-  manifest: 'VERSION.json', // holds {engine, version, commit, branch, dirty, files: {path: sha256}}; not listed in itself
+  manifest: 'VERSION.json', // holds {engine, version, commit, branch, dirty, kits, kitsLeftOut, files: {path: sha256}}; not listed in itself
 };
 
 export const sha256 = (buf) => createHash('sha256').update(buf).digest('hex');
@@ -24,7 +24,8 @@ export function listFiles(dir) {
   return out.sort();
 }
 
-/** Check a vendored folder (path or file URL). Returns {ok, problems: [string], version, commit}. */
+/** Check a vendored folder (path or file URL). Returns {ok, problems: [string], version, commit, kits, kitsLeftOut}.
+ * kits / kitsLeftOut (0.11.0+) must account for every kits/<name>/ folder in the manifest; left-out kits are stubs. */
 export function checkVendor(dir) {
   dir = typeof dir === 'string' ? dir : fileURLToPath(dir);
   const mf = join(dir, VENDOR.manifest);
@@ -38,7 +39,13 @@ export function checkVendor(dir) {
     if (sha256(readFileSync(join(dir, f))) !== hash) problems.push(`changed: ${f}`);
   }
   for (const f of have) problems.push(`not in the manifest: ${f}`);
-  return { ok: problems.length === 0, problems, version: v.version, commit: v.commit };
+  if (v.kits !== undefined) {
+    const listed = [...(v.kits || []), ...(v.kitsLeftOut || [])];
+    const folders = new Set(Object.keys(v.files).filter((f) => f.startsWith('kits/')).map((f) => f.split('/')[1]));
+    for (const k of folders) if (!listed.includes(k)) problems.push(`kit not in ${VENDOR.manifest} kits: ${k}`);
+    for (const k of listed) if (!folders.has(k)) problems.push(`kit has no files: ${k}`);
+  }
+  return { ok: problems.length === 0, problems, version: v.version, commit: v.commit, kits: v.kits, kitsLeftOut: v.kitsLeftOut };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
@@ -46,6 +53,6 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   if (!target) { console.error('usage: node check_vendor.mjs <game repo path | vendored folder> [folder]'); process.exit(2); }
   const dir = existsSync(join(target, VENDOR.manifest)) ? target : join(target, folder); // the folder itself, or a game repo
   const r = checkVendor(resolve(dir));
-  if (r.ok) console.log(`vendor ok: 3d_engine ${r.version} @ ${String(r.commit).slice(0, 7)} (${dir})`);
+  if (r.ok) console.log(`vendor ok: 3d_engine ${r.version} @ ${String(r.commit).slice(0, 7)} (${dir})${r.kits ? `, kits: ${r.kits.join(', ')}` : ''}`);
   else { console.error(`vendor drift in ${dir}:\n  ${r.problems.join('\n  ')}\nRe-vendor from the engine (node scripts/vendor.mjs <game repo>) instead of editing the copy.`); process.exit(1); }
 }

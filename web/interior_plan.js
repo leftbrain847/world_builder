@@ -3,6 +3,7 @@
 // (vendor/3d_engine/interiors.js); its frame is the room's own: floor at y = 0, centred on x = 0, z = 0, the entrance
 // in the front wall (+z) and you walk in facing -z. Seen from the street the facade's +x is the room's +x, so the
 // inside door sits where the outside one does.
+import './engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import { interiorFor } from '../vendor/3d_engine/interiors.js';
 import { NAV, isBusy } from '../vendor/3d_engine/nav.js';
 
