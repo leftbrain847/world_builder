@@ -1,5 +1,6 @@
 // Ladders onto roofs (web/town_ladders.js): each stands on the pavement against a wall, its top lands on the roof,
 // up there you walk inside the roof's bounds, and climbing back down leaves you on the ground outside the building.
+import '../web/engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';

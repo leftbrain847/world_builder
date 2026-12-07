@@ -8,6 +8,7 @@
 //   is an obstacle.
 // - The player can take the wheel: tap a spot and the car drives there along the lanes (routeTo), or steer by hand
 //   (driveInput), then get out on the sidewalk side.
+import './engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import { makeVehicle, makeTraffic, stepVehicles, board, alight, park, driveInput, driveTo, laneAt, laneProject, specOf, vehicleBox, boxOverlap, VEHICLES, TRAFFIC } from '../vendor/3d_engine/vehicles.js';
 import { cutInterval } from './town_plan.js';
 

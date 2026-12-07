@@ -2,6 +2,7 @@
 // its own that the street view swaps in (one renderer, one WebGL context). Lit by the room's lamps, a soft sky fill by
 // day and a warmer one at night. Everything built here is freed again by dispose(); the town's textures are shared,
 // not copied, and are left alone.
+import './engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import * as THREE from 'three';
 import { buildInterior } from '../vendor/3d_engine/interiors.js';
 import { roomGrid } from './interior_plan.js';

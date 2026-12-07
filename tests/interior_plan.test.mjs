@@ -1,5 +1,6 @@
 // Inside a place (web/interior_plan.js): which room kit each place gets, who goes to which spot, the walk round the
 // furniture, and where you come out again. The rooms are the 3D engine's buildInterior, run here headless.
+import '../web/engine_kit.js'; // the engine starts empty: register the 1924 kit first
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorld, step } from '../engine/mold.js';
