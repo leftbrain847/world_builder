@@ -61,6 +61,7 @@ An app built on app_builder. The platform rules live in `platform/SPEC.md`: read
 - **Small PRs.** One purpose each. Split anything J can't check from a phone in about a minute.
 - **Check before explaining.** Read the log, run the test, open the file. A guess is labeled as a guess.
 - **Include a ready-to-paste Claude Code prompt** in each PR, as the alternative to merging.
+- **3D: engine first.** Before building any 3D piece (people, faces, motion, towns, rooms, props, vehicles, cameras, controls), check 3D_engine's `docs/CATALOG.md` (https://github.com/leftbrain847/3D_engine/blob/main/docs/CATALOG.md) and use what is there. A missing piece gets built in 3D_engine, with its CATALOG line, and vendored here, not built locally.
 - **Use the skills, and say so.** Open, review and merge every PR with the ship-pr skill; homepage and tile changes use the homepage skill; one change across many repos uses fleet-sweep. Whenever a skill runs, tell J in one line ("Using skill: ship-pr") and add `Skill: <name>` to the PR body, so J sees which skills run.
 
 ## App-specific notes
